@@ -211,6 +211,27 @@ pub fn findings(
     out
 }
 
+/// The `remote` finding (R7): from the live `trustedHosts`, not the start-up config.
+pub fn remote_finding(trusted_hosts: &[String]) -> Finding {
+    if trusted_hosts.is_empty() {
+        return f(
+            "remote",
+            true,
+            "Remote access",
+            "not reachable through a proxy: trustedHosts is empty",
+        );
+    }
+    f(
+        "remote",
+        false,
+        "Remote access",
+        format!(
+            "reachable through a proxy as {}: signed-in browsers have full rights until device pairing exists; open websockets survive sign-out until they reconnect; the user token cannot be rotated yet; Tailscale Funnel, or any public proxy, puts xherd on the internet with only the user token in the way: use `serve`, not `funnel`",
+            trusted_hosts.join(", ")
+        ),
+    )
+}
+
 impl Daemon {
     pub async fn security_check(&self) -> Vec<Finding> {
         use xherd_core::Status;
@@ -236,13 +257,15 @@ impl Daemon {
                 }),
             })
             .collect();
-        findings(
+        let mut out = findings(
             &self.config,
             self.sandbox,
             self.sandbox && xherd_core::runner::runner_socket().is_some(),
             &external,
             &levels,
-        )
+        );
+        out.insert(1, remote_finding(&self.settings.get().trusted_hosts));
+        out
     }
 }
 
@@ -263,6 +286,23 @@ mod tests {
         assert!(!get(&v, "sensitive-paths").ok);
         assert!(!get(&v, "budgets").ok);
         assert!(!get(&v, "user-split").ok);
+    }
+
+    #[test]
+    fn remote_finding_is_ok_when_empty_and_warns_naming_each_host() {
+        let r = remote_finding(&[]);
+        assert!(r.ok && r.detail.contains("not reachable through a proxy"));
+        let r = remote_finding(&["box.tail1234.ts.net".into(), "xherd.example:8443".into()]);
+        assert!(!r.ok);
+        for s in [
+            "box.tail1234.ts.net, xherd.example:8443",
+            "full rights until device pairing exists",
+            "survive sign-out until they reconnect",
+            "cannot be rotated yet",
+            "use `serve`, not `funnel`",
+        ] {
+            assert!(r.detail.contains(s), "{s}: {}", r.detail);
+        }
     }
 
     #[test]
