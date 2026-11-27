@@ -90,6 +90,7 @@ pub struct TokenRow {
     pub subject: Option<String>,
     pub scopes: Vec<String>,
     pub revoked: bool,
+    pub created_at: Millis,
 }
 
 #[derive(Clone)]
@@ -1341,7 +1342,7 @@ impl Store {
         self.read(move |c| {
             let row = c
                 .query_row(
-                    "SELECT id, kind, subject, scopes, revoked_at IS NOT NULL FROM tokens WHERE token_hash = ?1",
+                    "SELECT id, kind, subject, scopes, revoked_at IS NOT NULL, created_at FROM tokens WHERE token_hash = ?1",
                     [hash],
                     |r| {
                         Ok((
@@ -1350,17 +1351,19 @@ impl Store {
                             r.get::<_, Option<String>>(2)?,
                             r.get::<_, String>(3)?,
                             r.get::<_, bool>(4)?,
+                            r.get::<_, Millis>(5)?,
                         ))
                     },
                 )
                 .optional()?;
             Ok(match row {
-                Some((id, kind, subject, scopes, revoked)) => Some(TokenRow {
+                Some((id, kind, subject, scopes, revoked, created_at)) => Some(TokenRow {
                     id,
                     kind,
                     subject,
                     scopes: serde_json::from_str(&scopes)?,
                     revoked,
+                    created_at,
                 }),
                 None => None,
             })
@@ -1388,6 +1391,62 @@ impl Store {
                 "UPDATE tokens SET revoked_at = ?1 WHERE kind = ?2 AND subject = ?3 AND revoked_at IS NULL",
                 params![now, kind, subject],
             )?)
+        })
+        .await
+    }
+
+    /// Revoke one live token by id; true when it was live.
+    pub async fn revoke_token_id(&self, id: &str, now: Millis) -> Result<bool> {
+        let id = id.to_string();
+        self.write(move |c| {
+            Ok(c.execute(
+                "UPDATE tokens SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL",
+                params![now, id],
+            )? > 0)
+        })
+        .await
+    }
+
+    /// Revoke every live token of `kind`, whatever its subject.
+    pub async fn revoke_kind(&self, kind: &str, now: Millis) -> Result<usize> {
+        let kind = kind.to_string();
+        self.write(move |c| {
+            Ok(c.execute(
+                "UPDATE tokens SET revoked_at = ?1 WHERE kind = ?2 AND revoked_at IS NULL",
+                params![now, kind],
+            )?)
+        })
+        .await
+    }
+
+    /// Revoke every live token of `kind` except those whose subject is in `keep`
+    /// (a token with no subject is revoked).
+    pub async fn revoke_kind_except(
+        &self,
+        kind: &str,
+        keep: &[String],
+        now: Millis,
+    ) -> Result<usize> {
+        let (kind, keep) = (kind.to_string(), keep.to_vec());
+        self.write(move |c| {
+            let mut n = 0;
+            let rows: Vec<(String, Option<String>)> = {
+                let mut st = c.prepare(
+                    "SELECT id, subject FROM tokens WHERE kind = ?1 AND revoked_at IS NULL",
+                )?;
+                st.query_map([&kind], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<std::result::Result<_, _>>()?
+            };
+            for (id, subject) in rows {
+                if subject.as_ref().is_some_and(|s| keep.contains(s)) {
+                    continue;
+                }
+                n += c.execute(
+                    "UPDATE tokens SET revoked_at = ?1 WHERE id = ?2",
+                    params![now, id],
+                )?;
+            }
+            Ok(n)
         })
         .await
     }
@@ -1946,6 +2005,34 @@ mod tests {
         assert_eq!(s.revoke_tokens("agent", "a1", 2).await.unwrap(), 1);
         assert!(s.find_token("h1").await.unwrap().unwrap().revoked);
         assert_eq!(s.find_token("nope").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn token_created_at_and_targeted_revocation() {
+        let (_d, s) = open();
+        for (id, kind, subj, h) in [
+            ("s1", "session", Some("a.ts.net"), "h1"),
+            ("s2", "session", Some("b.ts.net"), "h2"),
+            ("s3", "session", None, "h3"),
+            ("u1", "user", None, "h4"),
+        ] {
+            s.insert_token(id, kind, subj, &["*"], h, 42).await.unwrap();
+        }
+        assert_eq!(s.find_token("h1").await.unwrap().unwrap().created_at, 42);
+        assert!(s.revoke_token_id("s1", 50).await.unwrap());
+        assert!(!s.revoke_token_id("s1", 51).await.unwrap());
+        assert!(!s.revoke_token_id("nope", 51).await.unwrap());
+        let keep = vec!["a.ts.net".to_string()];
+        // s1 already revoked; s2 (not kept) and s3 (no subject) go.
+        assert_eq!(s.revoke_kind_except("session", &keep, 60).await.unwrap(), 2);
+        assert!(!s.find_token("h4").await.unwrap().unwrap().revoked);
+        s.insert_token("s4", "session", Some("a.ts.net"), &["*"], "h5", 70)
+            .await
+            .unwrap();
+        assert_eq!(s.revoke_kind_except("session", &keep, 80).await.unwrap(), 0);
+        assert_eq!(s.revoke_kind("session", 90).await.unwrap(), 1);
+        assert!(s.find_token("h5").await.unwrap().unwrap().revoked);
+        assert!(!s.find_token("h4").await.unwrap().unwrap().revoked);
     }
 
     #[tokio::test]
