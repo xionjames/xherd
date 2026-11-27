@@ -613,7 +613,7 @@ Supported: Docker Desktop (reference), and OrbStack, Colima, Podman Desktop, Ran
 | ID | Requirement |
 |---|---|
 | R-671 | The UI offers only the Open-in entries that work in the current mode and client. |
-| R-672 | Remote modes require HTTPS and device pairing; a Compose + Caddy variant and a Helm chart (one pod per user, PVCs for workspace and home, `Recreate` strategy) are shipped. |
+| R-672 | Remote modes require HTTPS and device pairing; a Compose + Caddy variant and a Helm chart (one pod per user, PVCs for workspace and home, `Recreate` strategy) are shipped. Part 1 (#230) is done: a browser reaches the daemon through a local HTTPS proxy (`tailscale serve`, Caddy) under a host named in `trustedHosts`, signs in with the user token and gets a 30-day session cookie with full rights; proxied requests are refused otherwise, wrong sign-ins are rate-limited, and removing a host revokes its sessions. Still open: pairing with one-time codes and phone steering rights (part 2), a layout checked on a phone (part 3), push notifications beyond the browser's (part 4), the Helm chart. |
 | R-673 | Remote credentials come from secrets; the Welcome screen asks for them. |
 
 ### 12.6 Open in…
