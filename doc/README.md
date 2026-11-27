@@ -8,6 +8,7 @@ What xherd is and what it looks like: the [project README](../README.md).
 - [Tour](user/tour.md): every screen and the CLI, with mocked data
 - [Using xherd](user/guide.md): the screens, gates and reviews, autonomy, pull requests, tickets, TODOs, notifications, backups, the everyday CLI
 - [Docker](user/docker.md): how the container is laid out, its two users, git access, toolchains, operating it
+- [Remote access](user/remote.md): reach xherd from a phone or another computer through `tailscale serve` or Caddy, and sign in with the user token
 - [Security model](user/security.md): what xherd protects, what it does not, how to check your setup
 
 ## Reference
