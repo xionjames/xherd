@@ -45,7 +45,15 @@ pub async fn plugin_file(
         }
     };
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
-    locked(view::content_type(path), view::csp(host, &name), bytes)
+    // Host only: these files are unauthenticated and the flag just picks the scheme.
+    let https = host
+        .and_then(|h| xherd_core::config::normalize_host(h).ok())
+        .is_some_and(|h| d.settings.get().trusted_hosts.contains(&h));
+    locked(
+        view::content_type(path),
+        view::csp(host, &name, https),
+        bytes,
+    )
 }
 
 /// `GET /api/v1/view-kit/{file}`: `xherd.css` or `xherd-view.js`.
