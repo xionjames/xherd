@@ -104,5 +104,15 @@ export async function getImage(path: string): Promise<{ url: string; blob: strin
 export const downloadUrl = (jobId: string, path: string) =>
   `/api/v1/jobs/${encodeURIComponent(jobId)}/files?path=${encodeURIComponent(path)}`;
 
+/** A request through a trusted host without a valid session or token: the UI shows the sign-in screen (R5). */
+export const needsSignIn = (e: unknown): boolean => e instanceof ApiError && e.status === 401 && e.code === 'auth_required';
+
+/** Sign in with the user token; the daemon answers with the session cookie. A wrong token is `ApiError` `bad_token`. */
+export const signIn = (token: string) => post<{ ok?: boolean }>('/session', { token });
+/** Ends this browser's session and clears its cookie. */
+export const signOut = () => del<unknown>('/session');
+/** `session` is true when this browser is signed in with a cookie (so Settings shows "Sign out"). */
+export const sessionInfo = () => get<{ session: boolean }>('/session');
+
 /** Re-executes the daemon in place; `waitForRestart` (restart.ts) polls `/api/v1/healthz` until it answers again. */
 export const restartDaemon = () => post<{ restarting: boolean }>('/admin/restart');

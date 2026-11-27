@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, getImage } from './api';
+import { ApiError, getImage, needsSignIn, signIn } from './api';
 
 const reply = (body: BodyInit, init: ResponseInit) => vi.fn().mockResolvedValue(new Response(body, init));
 
@@ -37,5 +37,31 @@ describe('getImage', () => {
     vi.stubGlobal('fetch', reply('<html>bad gateway</html>', { status: 502, statusText: 'Bad Gateway' }));
     const err = await getImage('/jobs/j1/image?path=.%2Fa.png').catch((e) => e);
     expect(err).toMatchObject({ status: 502, code: 'http', message: 'Bad Gateway' });
+  });
+});
+
+describe('needsSignIn', () => {
+  it('is true only for 401 auth_required', () => {
+    expect(needsSignIn(new ApiError(401, 'auth_required', 'sign in'))).toBe(true);
+    expect(needsSignIn(new ApiError(401, 'bad_token', 'wrong token'))).toBe(false);
+    expect(needsSignIn(new ApiError(429, 'too_many_attempts', 'wait'))).toBe(false);
+    expect(needsSignIn(new ApiError(403, 'bad_origin', 'origin'))).toBe(false);
+    expect(needsSignIn(new Error('network'))).toBe(false);
+    expect(needsSignIn(undefined)).toBe(false);
+  });
+});
+
+describe('signIn', () => {
+  it('posts the token to /session', async () => {
+    const f = reply('{}', { status: 200 });
+    vi.stubGlobal('fetch', f);
+    await signIn('tok');
+    expect(f).toHaveBeenCalledWith('/api/v1/session', expect.objectContaining({ method: 'POST', body: JSON.stringify({ token: 'tok' }) }));
+  });
+
+  it('throws bad_token for a wrong token', async () => {
+    vi.stubGlobal('fetch', reply(JSON.stringify({ code: 'bad_token', error: 'wrong token' }), { status: 401 }));
+    const err = await signIn('nope').catch((e) => e);
+    expect(err).toMatchObject({ status: 401, code: 'bad_token' });
   });
 });
