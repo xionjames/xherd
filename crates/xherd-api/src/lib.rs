@@ -11,7 +11,7 @@ use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -144,6 +144,11 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/install", post(install))
         .route("/api/v1/install/review", get(install_review))
         .route("/api/v1/install/resolve", post(install_resolve))
+        .route(
+            "/api/v1/session",
+            get(session_info).post(sign_in).delete(sign_out),
+        )
+        .route("/api/v1/sessions", delete(sign_out_all))
         .route("/api/v1/config", get(get_config).put(put_config))
         .route("/api/v1/checks", get(checks))
         .route("/api/v1/security", get(security))
@@ -893,7 +898,120 @@ async fn put_config(
     State(d): State<Daemon>,
     Json(patch): Json<xherd_daemon::settings::ConfigPatch>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(d.save_config(patch)?))
+    let saved = d.save_config(patch)?;
+    // A host that left `trustedHosts` loses its sessions (R4a).
+    d.revoke_untrusted_sessions()
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(saved))
+}
+
+// ---- browser sessions (#230, R4) ------------------------------------------------
+
+impl FromRequestParts<Daemon> for Auth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, d: &Daemon) -> Result<Auth, ApiError> {
+        authenticate(parts, d).await
+    }
+}
+
+/// `{"session": true}` when the request is a signed-in browser session.
+async fn session_info(auth: Auth) -> Json<Value> {
+    Json(json!({"session": matches!(auth, Auth::Session { .. })}))
+}
+
+#[derive(Deserialize)]
+struct SignIn {
+    token: String,
+}
+
+/// Sign in with the user token: a session cookie for the request's host.
+/// Cookies on the request are ignored, so a stale one cannot lock sign-in out.
+async fn sign_in(
+    mut parts: Parts,
+    State(d): State<Daemon>,
+    Json(body): Json<SignIn>,
+) -> ApiResult<Response> {
+    let host = if peer_local(&mut parts, &d).await {
+        host_of(&parts.headers).filter(|h| d.settings.get().trusted_hosts.contains(h))
+    } else {
+        None
+    };
+    let Some(host) = host else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "not_proxied",
+            "sign-in is only for requests through a trusted host",
+        ));
+    };
+    if !origin_matches(&parts.headers, &host)? {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "bad_origin",
+            "this request needs an Origin header",
+        ));
+    }
+    let now = d.clock.now();
+    if d.auth_limit.blocked(now) {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "too many failed attempts, try again in a minute",
+        ));
+    }
+    let row = d
+        .store
+        .find_token(&hash_token(&body.token))
+        .await
+        .map_err(ApiError::internal)?;
+    if !row.is_some_and(|r| r.kind == TOKEN_USER && !r.revoked) {
+        d.auth_limit.fail(now);
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "bad_token",
+            "invalid or revoked token",
+        ));
+    }
+    let session = xherd_daemon::support::mint_token(&d.store, TOKEN_SESSION, Some(&host), &[], now)
+        .await
+        .map_err(ApiError::internal)?;
+    let cookie = format!(
+        "xherd_session={session}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={}",
+        SESSION_DAYS * 86_400
+    );
+    let mut res = Json(json!({"ok": true})).into_response();
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        header::HeaderValue::from_str(&cookie).map_err(ApiError::internal)?,
+    );
+    Ok(res)
+}
+
+/// Revoke the current session (when there is one) and clear the cookie.
+async fn sign_out(auth: Auth, State(d): State<Daemon>) -> ApiResult<Response> {
+    if let Auth::Session { id } = auth {
+        d.store
+            .revoke_token_id(&id, d.clock.now())
+            .await
+            .map_err(ApiError::internal)?;
+    }
+    let mut res = Json(json!({"ok": true})).into_response();
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        header::HeaderValue::from_static(CLEAR_SESSION_COOKIE),
+    );
+    Ok(res)
+}
+
+/// Revoke every browser session.
+async fn sign_out_all(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    let n = d
+        .store
+        .revoke_kind(TOKEN_SESSION, d.clock.now())
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({"revoked": n})))
 }
 
 async fn profiles_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {

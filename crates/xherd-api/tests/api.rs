@@ -3148,3 +3148,245 @@ async fn proxied_websockets_need_the_cookie() {
         assert_eq!(connect(path, None).await, 401, "{path}");
     }
 }
+
+// ---- browser sessions (#230, T09) -------------------------------------------------
+
+fn origin() -> String {
+    format!("https://{BOX}")
+}
+
+fn sign_in_req(token: &str, origin: Option<&str>) -> Request<Body> {
+    let mut b = proxied("POST", "/api/v1/session").header("content-type", "application/json");
+    if let Some(o) = origin {
+        b = b.header("origin", o);
+    }
+    b.body(Body::from(json!({"token": token}).to_string()))
+        .unwrap()
+}
+
+/// Sign in and return the cookie's `name=value`, with the whole header.
+async fn sign_in_ok(r: &Remote) -> (String, String) {
+    let res = r
+        .app
+        .clone()
+        .oneshot(sign_in_req(&r.user, Some(&origin())))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let set = res
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    (set.split(';').next().unwrap().to_string(), set)
+}
+
+fn with_cookie(method: &str, uri: &str, cookie: &str) -> Request<Body> {
+    proxied(method, uri)
+        .header("cookie", cookie)
+        .header("origin", origin())
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sign_in_sets_the_session_cookie() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let (cookie, set) = sign_in_ok(&r).await;
+    for attr in [
+        "HttpOnly",
+        "Secure",
+        "SameSite=Strict",
+        "Path=/",
+        "Max-Age=2592000",
+    ] {
+        assert!(set.contains(attr), "{attr} in {set}");
+    }
+    assert!(cookie.starts_with("xherd_session=xh_"), "{cookie}");
+    // The new cookie works, and shows as a session; a bearer does not.
+    let (s, v) = status_of(&r.app, with_cookie("GET", "/api/v1/session", &cookie)).await;
+    assert_eq!((s, v["session"].clone()), (StatusCode::OK, json!(true)));
+    let req = proxied("GET", "/api/v1/session")
+        .header("authorization", format!("Bearer {}", r.user))
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = status_of(&r.app, req).await;
+    assert_eq!((s, v["session"].clone()), (StatusCode::OK, json!(false)));
+    // Only the hash is stored, and it is a session row of this host.
+    let value = cookie.strip_prefix("xherd_session=").unwrap();
+    let row = r.d.store.find_token(&hash_token(value)).await.unwrap();
+    let row = row.unwrap();
+    assert_eq!(
+        (row.kind.as_str(), row.subject.as_deref()),
+        (TOKEN_SESSION, Some(BOX))
+    );
+}
+
+#[tokio::test]
+async fn sign_in_needs_a_proxied_request_with_an_origin() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let code = |(s, v): (StatusCode, Value)| (s, v["code"].as_str().unwrap_or("").to_string());
+    // No Origin, or another one.
+    let got = code(status_of(&r.app, sign_in_req(&r.user, None)).await);
+    assert_eq!(got, (StatusCode::FORBIDDEN, "bad_origin".into()));
+    let got = code(status_of(&r.app, sign_in_req(&r.user, Some("https://evil.example"))).await);
+    assert_eq!(got, (StatusCode::FORBIDDEN, "bad_origin".into()));
+    // A local request, and a request whose Host is not trusted.
+    let local = Request::builder()
+        .method("POST")
+        .uri("/api/v1/session")
+        .header("host", "127.0.0.1:4740")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"token": r.user}).to_string()))
+        .unwrap();
+    let got = code(status_of(&r.app, local).await);
+    assert_eq!(got, (StatusCode::FORBIDDEN, "not_proxied".into()));
+    let other = Request::builder()
+        .method("POST")
+        .uri("/api/v1/session")
+        .header("host", "nobody.example")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"token": r.user}).to_string()))
+        .unwrap();
+    let got = code(status_of(&r.app, other).await);
+    assert_eq!(got, (StatusCode::FORBIDDEN, "not_proxied".into()));
+    // None of them counted as a failed credential.
+    let (s, _) = status_of(&r.app, sign_in_req(&r.user, Some(&origin()))).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn wrong_sign_in_tokens_are_limited() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    // A session token is not a user token.
+    for i in 0..5 {
+        let token = if i == 0 { &r.session } else { "nope" };
+        let (s, v) = status_of(&r.app, sign_in_req(token, Some(&origin()))).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::UNAUTHORIZED, json!("bad_token")),
+            "{i}"
+        );
+    }
+    let (s, v) = status_of(&r.app, sign_in_req(&r.user, Some(&origin()))).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::TOO_MANY_REQUESTS, json!("too_many_attempts"))
+    );
+    let req = get("/api/v1/jobs").body(Body::empty()).unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn sign_in_ignores_a_stale_cookie() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let mut req = sign_in_req(&r.user, Some(&origin()));
+    req.headers_mut()
+        .insert("cookie", "xherd_session=stale".parse().unwrap());
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn sign_out_revokes_the_session_and_clears_the_cookie() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let (cookie, _) = sign_in_ok(&r).await;
+    let res = r
+        .app
+        .clone()
+        .oneshot(with_cookie("DELETE", "/api/v1/session", &cookie))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let set = res.headers().get("set-cookie").unwrap().to_str().unwrap();
+    assert!(set.starts_with("xherd_session=;") && set.contains("Max-Age=0"));
+    let (s, _) = status_of(&r.app, with_cookie("GET", "/api/v1/jobs", &cookie)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // The other cookies are untouched.
+    let other = format!("xherd_session={}", r.session);
+    let (s, _) = status_of(&r.app, with_cookie("GET", "/api/v1/jobs", &other)).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn sign_out_all_revokes_every_session() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let (cookie, _) = sign_in_ok(&r).await;
+    let req = proxied("DELETE", "/api/v1/sessions")
+        .header("authorization", format!("Bearer {}", r.user))
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = status_of(&r.app, req).await;
+    assert_eq!((s, v["revoked"].clone()), (StatusCode::OK, json!(3)));
+    for c in [
+        cookie,
+        format!("xherd_session={}", r.session),
+        format!("xherd_session={}", r.other_session),
+    ] {
+        let req = proxied("GET", "/api/v1/jobs")
+            .header("cookie", &c)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(status_of(&r.app, req).await.0, StatusCode::UNAUTHORIZED);
+        // Each 401 above counts: stay under the limit of five.
+    }
+}
+
+#[tokio::test]
+async fn a_signed_in_session_expires() {
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    let r = remote_setup(clock.clone()).await;
+    let (cookie, _) = sign_in_ok(&r).await;
+    clock.advance(29 * 86_400_000);
+    let (s, _) = status_of(&r.app, with_cookie("GET", "/api/v1/jobs", &cookie)).await;
+    assert_eq!(s, StatusCode::OK);
+    clock.advance(2 * 86_400_000);
+    let (s, _) = status_of(&r.app, with_cookie("GET", "/api/v1/jobs", &cookie)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn trusted_hosts_follow_a_config_save_and_revoke_their_sessions() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let (cookie, _) = sign_in_ok(&r).await;
+    let remote_finding = |v: &Value| {
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == "remote")
+            .unwrap()["ok"]
+            .clone()
+    };
+    let (_, v) = status_of(&r.app, get("/api/v1/security").body(Body::empty()).unwrap()).await;
+    assert_eq!(remote_finding(&v), json!(false));
+    let put = |hosts: Value| {
+        send(
+            "PUT",
+            "/api/v1/config",
+            Some(json!({"trustedHosts": hosts})),
+        )
+    };
+    // Remove BOX (a local request: it needs no credential).
+    let (s, _) = status_of(&r.app, put(json!(["other.example"]))).await;
+    assert_eq!(s, StatusCode::OK);
+    // The next request already sees it: BOX is no longer proxied, so the
+    // cookie gets nothing.
+    let (s, _) = status_of(&r.app, with_cookie("GET", "/api/v1/jobs", &cookie)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // Add it back: the old cookie stays dead, the other host's lives on.
+    let (s, _) = status_of(&r.app, put(json!([BOX, "other.example"]))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = status_of(&r.app, with_cookie("GET", "/api/v1/jobs", &cookie)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (_, v) = status_of(&r.app, get("/api/v1/security").body(Body::empty()).unwrap()).await;
+    assert_eq!(remote_finding(&v), json!(false));
+    // Empty list: not reachable through a proxy any more.
+    let (s, _) = status_of(&r.app, put(json!([]))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, v) = status_of(&r.app, get("/api/v1/security").body(Body::empty()).unwrap()).await;
+    assert_eq!(remote_finding(&v), json!(true));
+    let (s, _) = status_of(&r.app, put(json!(["localhost"]))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
