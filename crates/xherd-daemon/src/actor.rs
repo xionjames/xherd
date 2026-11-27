@@ -489,6 +489,9 @@ pub struct ActorSettings {
     pub max_actions_per_job: usize,
     /// Longest a permission request waits for an answer (`permissionWaitSec`, R19).
     pub permission_wait: Duration,
+    /// Host names a local proxy serves xherd under (`trustedHosts`, #230);
+    /// only values `normalize_host` accepts.
+    pub trusted_hosts: Vec<String>,
 }
 
 impl ActorSettings {
@@ -521,6 +524,11 @@ impl ActorSettings {
             job_actions: c.job_actions,
             max_actions_per_job: c.max_actions_per_job,
             permission_wait: Duration::from_secs(c.permission_wait_sec),
+            trusted_hosts: c
+                .trusted_hosts
+                .iter()
+                .filter_map(|h| xherd_core::config::normalize_host(h).ok())
+                .collect(),
             ..base
         }
     }
@@ -668,6 +676,7 @@ impl Default for ActorSettings {
             job_actions: true,
             max_actions_per_job: 12,
             permission_wait: Duration::from_secs(900),
+            trusted_hosts: Vec::new(),
         }
     }
 }

@@ -69,10 +69,16 @@ pub struct ConfigPatch {
     /// Replaces the plugin catalogue sources (`github` or `https://` index
     /// URLs; at most 20, R1).
     pub plugin_catalogs: Option<Vec<String>>,
+    /// Replaces the host names a local proxy serves xherd under (#230, R1);
+    /// each is cleaned with `normalize_host`, duplicates dropped.
+    pub trusted_hosts: Option<Vec<String>>,
 }
 
 /// Most catalogue sources a save accepts.
 const MAX_CATALOGS: usize = 20;
+
+/// Most trusted host names a save accepts.
+const MAX_TRUSTED_HOSTS: usize = 20;
 
 fn bad(message: impl Into<String>) -> ActionError {
     ActionError {
@@ -357,6 +363,26 @@ pub fn apply(c: &mut Config, p: ConfigPatch) -> Result<(), ActionError> {
             });
         }
         c.plugin_catalogs = out;
+    }
+    if let Some(list) = p.trusted_hosts {
+        let mut out: Vec<String> = Vec::new();
+        for s in list {
+            let s = s.trim();
+            if s.is_empty() {
+                continue;
+            }
+            let h = xherd_core::config::normalize_host(s)
+                .map_err(|why| bad(format!("trustedHosts: {why}")))?;
+            if !out.contains(&h) {
+                out.push(h);
+            }
+        }
+        if out.len() > MAX_TRUSTED_HOSTS {
+            return Err(bad(format!(
+                "trustedHosts: at most {MAX_TRUSTED_HOSTS} hosts"
+            )));
+        }
+        c.trusted_hosts = out;
     }
     if let Some(v) = p.ntfy_server {
         let v = v.trim().trim_end_matches('/');
@@ -819,6 +845,35 @@ mod tests {
             c.plugin_catalogs.is_empty(),
             "a refused save changes nothing"
         );
+    }
+
+    #[test]
+    fn trusted_hosts_are_normalised_and_validated() {
+        let patch = |v: Value| -> ConfigPatch {
+            serde_json::from_value(json!({ "trustedHosts": v })).unwrap()
+        };
+        let mut c = Config::default();
+        apply(
+            &mut c,
+            patch(json!([
+                " Mac.Tail1234.ts.net. ",
+                "",
+                "mac.tail1234.ts.net:443",
+                "x.example.com"
+            ])),
+        )
+        .unwrap();
+        assert_eq!(c.trusted_hosts, ["mac.tail1234.ts.net", "x.example.com"]);
+        for bad in [
+            json!(["https://x.com"]),
+            json!(["localhost"]),
+            json!(["*.x.com"]),
+        ] {
+            assert_eq!(apply(&mut c, patch(bad)).unwrap_err().code, "bad_config");
+        }
+        assert_eq!(c.trusted_hosts.len(), 2, "a refused save changes nothing");
+        apply(&mut c, patch(json!([]))).unwrap();
+        assert!(c.trusted_hosts.is_empty());
     }
 
     #[test]
