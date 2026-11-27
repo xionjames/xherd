@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use xherd_core::paths::Paths;
 use xherd_core::{Job, Status};
-use xherd_daemon::support::{SCOPE_HOOKS, SCOPE_XAP, TOKEN_AGENT, TOKEN_USER, mint_token};
+use xherd_daemon::support::{
+    SCOPE_HOOKS, SCOPE_XAP, TOKEN_AGENT, TOKEN_SESSION, TOKEN_USER, mint_token,
+};
 use xherd_daemon::*;
 
 async fn setup() -> (tempfile::TempDir, Daemon, Job) {
@@ -2771,4 +2773,378 @@ async fn permission_and_question_routes() {
     )
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+// ---- proxied requests (#230, T08) -----------------------------------------------
+
+const BOX: &str = "box.tail1234.ts.net";
+
+/// A daemon that trusts `BOX` and `other.example`, a user token, and a
+/// session cookie for each host.
+struct Remote {
+    _dir: tempfile::TempDir,
+    d: Daemon,
+    app: axum::Router,
+    user: String,
+    session: String,
+    other_session: String,
+}
+
+async fn remote_setup(clock: Arc<dyn Clock>) -> Remote {
+    let (dir, d, _a) = setup_opts(|o| o.clock = clock, |_| {}).await;
+    d.save_config(xherd_daemon::settings::ConfigPatch {
+        trusted_hosts: Some(vec![BOX.into(), "other.example".into()]),
+        ..Default::default()
+    })
+    .unwrap();
+    let now = d.clock.now();
+    let user = mint_token(&d.store, TOKEN_USER, None, &["*"], now)
+        .await
+        .unwrap();
+    let session = mint_token(&d.store, TOKEN_SESSION, Some(BOX), &[], now)
+        .await
+        .unwrap();
+    let other_session = mint_token(&d.store, TOKEN_SESSION, Some("other.example"), &[], now)
+        .await
+        .unwrap();
+    let app = xherd_api::router(d.clone())
+        .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))));
+    Remote {
+        _dir: dir,
+        d,
+        app,
+        user,
+        session,
+        other_session,
+    }
+}
+
+fn proxied(method: &str, uri: &str) -> axum::http::request::Builder {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", BOX)
+        .header("x-forwarded-for", "100.64.0.7")
+}
+
+async fn status_of(app: &axum::Router, req: Request<Body>) -> (StatusCode, Value) {
+    call(app.clone(), req).await
+}
+
+#[tokio::test]
+async fn proxied_requests_need_a_credential() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let cookie = format!("xherd_session={}", r.session);
+    let empty = || Body::empty();
+
+    let (s, v) = status_of(
+        &r.app,
+        proxied("GET", "/api/v1/jobs").body(empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::UNAUTHORIZED, json!("auth_required"))
+    );
+    // Without proxy headers too: a trusted Host is never local.
+    let req = Request::get("/api/v1/jobs")
+        .header("host", BOX)
+        .body(empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::UNAUTHORIZED);
+
+    let req = proxied("GET", "/api/v1/jobs")
+        .header("authorization", format!("Bearer {}", r.user))
+        .body(empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::OK);
+    let req = proxied("GET", "/api/v1/jobs")
+        .header("cookie", &cookie)
+        .body(empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::OK);
+
+    // A session token is no bearer; a user token is no cookie.
+    let req = proxied("GET", "/api/v1/jobs")
+        .header("authorization", format!("Bearer {}", r.session))
+        .body(empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::UNAUTHORIZED);
+    let req = proxied("GET", "/api/v1/jobs")
+        .header("cookie", format!("xherd_session={}", r.user))
+        .body(empty())
+        .unwrap();
+    let res = r.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        res.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0"),
+        "an invalid cookie is cleared"
+    );
+
+    // The cookie of another trusted host.
+    let req = proxied("GET", "/api/v1/jobs")
+        .header("cookie", format!("xherd_session={}", r.other_session))
+        .body(empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::UNAUTHORIZED);
+
+    // A bearer wins: a good cookie does not rescue a bad bearer.
+    let req = proxied("GET", "/api/v1/jobs")
+        .header("authorization", "Bearer nope")
+        .header("cookie", &cookie)
+        .body(empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::UNAUTHORIZED);
+
+    // An untrusted Host from loopback: the cookie counts for nothing.
+    let req = Request::get("/api/v1/jobs")
+        .header("host", "evil.example")
+        .header("cookie", &cookie)
+        .body(empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::UNAUTHORIZED);
+
+    // Host written differently is the same host.
+    let req = Request::get("/api/v1/jobs")
+        .header("host", format!("{}.:443", BOX.to_uppercase()))
+        .header("cookie", &cookie)
+        .body(empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::OK);
+
+    // A plain local request is unchanged.
+    let req = get("/api/v1/jobs").body(empty()).unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn proxied_origin_rules() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let cookie = format!("xherd_session={}", r.session);
+    let good = format!("https://{BOX}");
+    for origin in ["https://evil.example", "null", "http://box.tail1234.ts.net"] {
+        let req = proxied("GET", "/api/v1/jobs")
+            .header("origin", origin)
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let (s, v) = status_of(&r.app, req).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("bad_origin")),
+            "{origin}"
+        );
+    }
+    // Even with no credential.
+    let req = proxied("GET", "/api/v1/jobs")
+        .header("origin", "https://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::FORBIDDEN);
+    // On the websocket route.
+    let req = proxied("GET", "/api/v1/ws")
+        .header("origin", "https://evil.example")
+        .header("connection", "upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::FORBIDDEN);
+
+    // R2a: a cookie GET needs no Origin, a cookie POST does, a bearer POST does not.
+    let req = proxied("GET", "/api/v1/jobs")
+        .header("cookie", &cookie)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::OK);
+    let post = |with_origin: bool, auth: (&str, String)| {
+        let mut b = proxied("POST", "/api/v1/jobs/SC-1/pause").header(auth.0, auth.1);
+        if with_origin {
+            b = b.header("origin", good.clone());
+        }
+        b.body(Body::empty()).unwrap()
+    };
+    let (s, v) = status_of(&r.app, post(false, ("cookie", cookie.clone()))).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("bad_origin"))
+    );
+    let (s, _) = status_of(&r.app, post(true, ("cookie", cookie.clone()))).await;
+    assert_ne!(s, StatusCode::FORBIDDEN);
+    assert_ne!(s, StatusCode::UNAUTHORIZED);
+    let (s, _) = status_of(
+        &r.app,
+        post(false, ("authorization", format!("Bearer {}", r.user))),
+    )
+    .await;
+    assert_ne!(s, StatusCode::FORBIDDEN);
+    assert_ne!(s, StatusCode::UNAUTHORIZED);
+    // A cookie websocket upgrade with no Origin.
+    let req = proxied("GET", "/api/v1/ws")
+        .header("cookie", &cookie)
+        .header("connection", "upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_non_local_peer_with_a_trusted_host_is_not_proxied() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let far = xherd_api::router(r.d.clone())
+        .layer(MockConnectInfo(SocketAddr::from(([192, 168, 1, 5], 5555))));
+    let req = Request::get("/api/v1/jobs")
+        .header("host", BOX)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(status_of(&far, req).await.0, StatusCode::UNAUTHORIZED);
+    // The cookie is never accepted off a proxied request.
+    let req = Request::get("/api/v1/jobs")
+        .header("host", BOX)
+        .header("cookie", format!("xherd_session={}", r.session))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(status_of(&far, req).await.0, StatusCode::UNAUTHORIZED);
+    // A bad bearer there says bad_token, as before.
+    let req = Request::get("/api/v1/jobs")
+        .header("host", BOX)
+        .header("authorization", "Bearer nope")
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = status_of(&far, req).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::UNAUTHORIZED, json!("bad_token"))
+    );
+    let req = Request::get("/api/v1/jobs")
+        .header("host", BOX)
+        .header("authorization", format!("Bearer {}", r.user))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(status_of(&far, req).await.0, StatusCode::OK);
+}
+
+/// R4b: a proxy that rewrote `Host` to a local name but left one of these.
+#[tokio::test]
+async fn via_and_tailscale_headers_remove_local_rights() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    for (name, value) in [
+        ("tailscale-user-login", "me@example.com"),
+        ("Tailscale-Funnel-Request", "?1"),
+        ("via", "1.1 proxy"),
+    ] {
+        let req = get("/api/v1/jobs")
+            .header(name, value)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            status_of(&r.app, req).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_credentials_are_limited_and_local_requests_are_not() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    for i in 0..5 {
+        let req = if i % 2 == 0 {
+            proxied("GET", "/api/v1/jobs").header("authorization", "Bearer nope")
+        } else {
+            proxied("GET", "/api/v1/jobs").header("cookie", "xherd_session=nope")
+        }
+        .body(Body::empty())
+        .unwrap();
+        assert_eq!(
+            status_of(&r.app, req).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{i}"
+        );
+    }
+    // Blocked, even with a good credential; no credential is still 401.
+    let req = proxied("GET", "/api/v1/jobs")
+        .header("authorization", format!("Bearer {}", r.user))
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = status_of(&r.app, req).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::TOO_MANY_REQUESTS, json!("too_many_attempts"))
+    );
+    let req = proxied("GET", "/api/v1/jobs").body(Body::empty()).unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::UNAUTHORIZED);
+    let req = get("/api/v1/jobs").body(Body::empty()).unwrap();
+    assert_eq!(status_of(&r.app, req).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_expired_session_is_refused() {
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    let r = remote_setup(clock.clone()).await;
+    let req = || {
+        proxied("GET", "/api/v1/jobs")
+            .header("cookie", format!("xherd_session={}", r.session))
+            .body(Body::empty())
+            .unwrap()
+    };
+    clock.advance(29 * 86_400_000);
+    assert_eq!(status_of(&r.app, req()).await.0, StatusCode::OK);
+    clock.advance(2 * 86_400_000);
+    assert_eq!(status_of(&r.app, req()).await.0, StatusCode::UNAUTHORIZED);
+}
+
+/// The three websockets, through a real listener whose peer is loopback.
+#[tokio::test]
+async fn proxied_websockets_need_the_cookie() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(xherd_api::serve(
+        r.d.clone(),
+        listener,
+        std::future::pending(),
+    ));
+    let connect = |path: &'static str, cookie: Option<String>| async move {
+        // The URL's host is what the browser typed; the socket is loopback.
+        let mut req = format!("ws://{BOX}{path}").into_client_request().unwrap();
+        req.headers_mut()
+            .insert("origin", format!("https://{BOX}").parse().unwrap());
+        req.headers_mut()
+            .insert("x-forwarded-for", "100.64.0.7".parse().unwrap());
+        if let Some(c) = cookie {
+            req.headers_mut().insert("cookie", c.parse().unwrap());
+        }
+        let stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        match tokio_tungstenite::client_async(req, stream).await {
+            Ok(_) => 101,
+            Err(tokio_tungstenite::tungstenite::Error::Http(res)) => res.status().as_u16(),
+            Err(e) => panic!("{path}: {e}"),
+        }
+    };
+    let cookie = format!("xherd_session={}", r.session);
+    for path in [
+        "/api/v1/ws",
+        "/api/v1/ws/term/SC-1?cols=80&rows=24",
+        "/api/v1/ws/chat/SC-1",
+    ] {
+        // The terminal needs a real tmux session, so past authentication
+        // it may still be refused (409); only 101 is asserted for the stream.
+        let with = connect(path, Some(cookie.clone())).await;
+        if path == "/api/v1/ws" {
+            assert_eq!(with, 101);
+        }
+        assert!(with != 401 && with != 403, "{path}: {with}");
+        assert_eq!(connect(path, None).await, 401, "{path}");
+    }
 }
