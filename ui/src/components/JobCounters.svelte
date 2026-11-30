@@ -13,7 +13,7 @@
 
 <div class="ctr">
   {#each GROUPS as g (g)}
-    <a class="cnt" class:g={g === 'needs' && by[g].length > 0} class:on={f === g} href={to(g)}>
+    <a class="cnt" class:g={g === 'needs' && by[g].length > 0} class:on={f === g} href={to(g)} title={g === 'waiting' && by.waiting.length ? waitingDetail(by.waiting) : undefined}>
       <b>{by[g].length}</b>{GROUP_LABEL[g]}
       {#if g === 'waiting' && by.waiting.length}<span class="sub">{waitingDetail(by.waiting)}</span>{/if}
     </a>
