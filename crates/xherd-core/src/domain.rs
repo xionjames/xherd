@@ -408,6 +408,13 @@ pub enum Gate {
     Question {
         text: String,
     },
+    /// Triage picked a flow and the autonomy asks the user to confirm or
+    /// change it (R6, R10).
+    FlowPick {
+        pack: String,
+        flow: String,
+        reason: String,
+    },
 }
 
 impl Gate {
@@ -416,7 +423,7 @@ impl Gate {
         match self {
             Gate::Commit(_) => 0,
             Gate::PrTriage { .. } | Gate::PrReplies { .. } => 1,
-            Gate::Docs { .. } => 2,
+            Gate::Docs { .. } | Gate::FlowPick { .. } => 2,
             Gate::Question { .. } => 3,
         }
     }
@@ -429,6 +436,7 @@ impl Gate {
             Gate::Commit(c) => format!("commit {}", c.id),
             Gate::PrTriage { .. } | Gate::PrReplies { .. } => "PR comments".into(),
             Gate::Question { .. } => "a question".into(),
+            Gate::FlowPick { .. } => "flow choice".into(),
         }
     }
 
@@ -446,7 +454,10 @@ impl Gate {
                     .then(|| "the document has open questions".into())
             }),
             Gate::Commit(c) => c.needs_human.clone(),
-            Gate::PrTriage { .. } | Gate::PrReplies { .. } | Gate::Question { .. } => None,
+            Gate::PrTriage { .. }
+            | Gate::PrReplies { .. }
+            | Gate::Question { .. }
+            | Gate::FlowPick { .. } => None,
         }
     }
 }
@@ -464,6 +475,18 @@ mod tests {
             serde_json::to_value(&g).unwrap(),
             serde_json::json!({"kind": "question", "text": "which db?"})
         );
+        let f = Gate::FlowPick {
+            pack: "xherd".into(),
+            flow: "bugfix".into(),
+            reason: "stack trace".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&f).unwrap(),
+            serde_json::json!({"kind": "flow-pick", "pack": "xherd", "flow": "bugfix", "reason": "stack trace"})
+        );
+        assert_eq!(f.priority(), 2);
+        assert_eq!(f.label(), "flow choice");
+        assert_eq!(f.hold(), None);
         let c = Gate::Commit(Commit {
             id: "C1".into(),
             subject: "add store".into(),
