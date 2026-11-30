@@ -73,6 +73,28 @@ fn clean_name(raw: &str) -> Result<String, ActionError> {
     Ok(name.to_string())
 }
 
+/// The pairing URL as an SVG image, dark modules on a white ground with a
+/// quiet zone, for the UI's data: URL (R2).
+pub fn qr_svg(url: &str) -> Result<String, ActionError> {
+    let qr = qrcode::QrCode::new(url.as_bytes()).map_err(|e| err("qr", e.to_string()))?;
+    Ok(qr
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(220, 220)
+        .dark_color(qrcode::render::svg::Color("#000000"))
+        .light_color(qrcode::render::svg::Color("#ffffff"))
+        .build())
+}
+
+/// The pairing URL as terminal text (two QR rows per line), for the CLI (R2).
+pub fn qr_text(url: &str) -> Result<String, ActionError> {
+    let qr = qrcode::QrCode::new(url.as_bytes()).map_err(|e| err("qr", e.to_string()))?;
+    Ok(qr
+        .render::<qrcode::render::unicode::Dense1x2>()
+        .dark_color(qrcode::render::unicode::Dense1x2::Light)
+        .light_color(qrcode::render::unicode::Dense1x2::Dark)
+        .build())
+}
+
 impl Daemon {
     /// A new pairing code for `host` (the first trusted host by default); it
     /// replaces any older one and lasts 10 minutes (R1, R2).
@@ -193,5 +215,32 @@ impl Daemon {
             return Err(err("unknown_device", format!("no paired device {id}")));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const URL: &str = "https://xherd.example.ts.net/#/pair/ABCDEFGHJK";
+
+    #[test]
+    fn qr_svg_is_an_svg_document() {
+        let svg = qr_svg(URL).unwrap();
+        assert!(svg.contains("<svg"), "{svg}");
+        assert!(svg.contains("#000000") && svg.contains("#ffffff"));
+    }
+
+    #[test]
+    fn qr_text_has_several_rows_of_block_characters() {
+        let text = qr_text(URL).unwrap();
+        assert!(text.lines().count() > 10, "{text}");
+        assert!(text.contains('█') || text.contains('▀') || text.contains('▄'));
+    }
+
+    #[test]
+    fn qr_of_a_huge_input_is_an_error() {
+        let e = qr_svg(&"x".repeat(10_000)).unwrap_err();
+        assert_eq!(e.code, "qr");
     }
 }
