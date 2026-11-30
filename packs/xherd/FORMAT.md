@@ -21,6 +21,12 @@ Every gate document (`spec.md`, `design.md`, `tasks.md`, `review.md`,
 `pr.md`) ends with `## Assumptions`: what you assumed without being told.
 Write "None." when there are none.
 
+## Diagrams
+
+In a Mermaid flowchart, quote node and edge labels with `"…"` so characters
+like `{}`, `()` or a leading `@` do not break the diagram: `A["run(x)"]`,
+`B{"is {id} set?"}`, `A -->|"@Async"| B`.
+
 ## ticket.md
 
 What the ticket says, copied or summarised from the tracker (or from the
