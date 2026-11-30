@@ -629,6 +629,21 @@ fn origin_local(headers: &HeaderMap) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
+/// The job actions a paired device may run (R5).
+const DEVICE_ACTIONS: [&str; 7] = [
+    "send",
+    "ask",
+    "finish",
+    "approve",
+    "request-changes",
+    "pause",
+    "resume",
+];
+
+/// What the UI needs of the config to show jobs; a device sees nothing more (R5).
+const DEVICE_CONFIG_KEYS: [&str; 4] =
+    ["ui", "maxConcurrentJobs", "freshSessions", "defaultRuntime"];
+
 /// The local user: full rights.
 pub struct User;
 
@@ -737,7 +752,7 @@ async fn healthz() -> Json<Value> {
     }))
 }
 
-async fn state(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     let agents = d.store.list_jobs().await.map_err(ApiError::internal)?;
     let records = d.store.plugin_records().await.map_err(ApiError::internal)?;
     let mut config = serde_json::to_value(&*d.config).map_err(ApiError::internal)?;
@@ -748,6 +763,9 @@ async fn state(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
         if let Ok(saved) = d.saved_config() {
             c.insert("ui".into(), json!(saved.ui));
         }
+        if steer.device {
+            c.retain(|k, _| DEVICE_CONFIG_KEYS.contains(&k.as_str()));
+        }
     }
     let plugins: Vec<Value> = d
         .plugins
@@ -757,6 +775,7 @@ async fn state(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
                 .manifest
                 .settings
                 .iter()
+                .filter(|_| !steer.device)
                 .map(|s| {
                     json!({"key": s.key, "label": s.label, "type": s.kind, "default": s.default,
                            "secret": s.secret, "required": s.required})
@@ -851,7 +870,7 @@ fn flows(d: &Daemon) -> Vec<Value> {
         .collect()
 }
 
-async fn list_jobs(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn list_jobs(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     let agents = d.store.list_jobs().await.map_err(ApiError::internal)?;
     Ok(Json(json!({"jobs": agents})))
 }
@@ -1128,7 +1147,7 @@ async fn profiles_import(
     Ok(Json(d.import_profiles(i).await?))
 }
 
-async fn todos_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn todos_list(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"todos": d.todos().await?})))
 }
 
@@ -1159,7 +1178,7 @@ async fn todo_delete(
 }
 
 async fn todo_complete(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -1181,7 +1200,7 @@ struct RescheduleBody {
 }
 
 async fn todo_reschedule(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Json(b): Json<RescheduleBody>,
@@ -1224,7 +1243,7 @@ async fn user_time(
 }
 
 /// `GET /api/v1/reviews` (R-111): what xherd approved by itself, newest first.
-async fn reviews(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn reviews(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     let events =
         d.store.auto_approvals(100).await.map_err(|e| {
             ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "store", e.to_string())
@@ -1282,7 +1301,7 @@ struct SeenBody {
 /// `POST /api/v1/reviews/seen` (R-111, "Mark seen"): the listed
 /// auto-approvals are marked as looked at.
 async fn reviews_seen(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Json(b): Json<SeenBody>,
 ) -> ApiResult<Json<Value>> {
@@ -1815,7 +1834,7 @@ async fn git_credential(
 }
 
 async fn get_job(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -1843,7 +1862,7 @@ struct DiffQuery {
 /// `GET /jobs/:id/diff`: the open commit proposal's diff, else every
 /// uncommitted change (`Daemon::diff`).
 async fn diff(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(q): Query<DiffQuery>,
@@ -1864,7 +1883,7 @@ struct SourceQuery {
 /// `GET /jobs/:id/diff/source`: the whole new-side file of a diff, so the
 /// Changes panel can expand context around hunks (`Daemon::diff_source`).
 async fn diff_source(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(q): Query<SourceQuery>,
@@ -1878,7 +1897,7 @@ async fn diff_source(
 /// `GET /jobs/:id/pr-review`: this round's PR comments, the agent's
 /// proposals and the user's decisions (R-306).
 async fn pr_review(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -1893,7 +1912,7 @@ struct DecisionsReq {
 /// `PUT /jobs/:id/pr-decisions`: replace the user's decisions on the
 /// comments of this round (R-306).
 async fn put_pr_decisions(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Json(req): Json<DecisionsReq>,
@@ -1904,7 +1923,7 @@ async fn put_pr_decisions(
 
 /// `GET /jobs/:id/findings`: the findings of `review.md`.
 async fn findings(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -1913,7 +1932,7 @@ async fn findings(
 
 /// `GET /jobs/:id/memory`: the pending shared-memory proposal (§16.6).
 async fn memory(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -1977,7 +1996,7 @@ async fn suggestion_dismiss(
 }
 
 /// `GET /jobs/:id/docs`: the agent's documents, open gate's first.
-async fn docs(_: User, State(d): State<Daemon>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+async fn docs(_: Steer, State(d): State<Daemon>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"docs": d.docs(&id).await?})))
 }
 
@@ -2013,7 +2032,7 @@ struct ImageQuery {
 /// SVG opened as a page runs nothing, loads nothing and is never cached. No
 /// CORS header: only the UI's own origin reads it.
 async fn image(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(q): Query<ImageQuery>,
@@ -2156,7 +2175,7 @@ async fn download(
 
 /// `GET /jobs/:id/viewed`: the files of the Changes panel marked viewed.
 async fn get_viewed(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -2173,7 +2192,7 @@ struct ViewedBody {
 
 /// `POST /jobs/:id/viewed`: mark a file viewed, or clear the mark.
 async fn post_viewed(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Json(b): Json<ViewedBody>,
@@ -2397,11 +2416,18 @@ async fn gone_job(
 }
 
 async fn agent_action(
-    _: User,
+    steer: Steer,
     State(d): State<Daemon>,
     Path((id, action)): Path<(String, String)>,
     body: Option<Json<ActionBody>>,
 ) -> ApiResult<Json<Value>> {
+    if steer.device && !DEVICE_ACTIONS.contains(&action.as_str()) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "steer_only",
+            "a paired device may not do this",
+        ));
+    }
     let b = body.map(|Json(b)| b).unwrap_or_default();
     let required = |v: Option<String>, field: &str| {
         v.ok_or_else(|| {
@@ -2579,7 +2605,7 @@ struct PermissionAnswerBody {
 
 /// `POST /api/v1/jobs/{id}/permissions/{pid}` (R20).
 async fn permission_answer(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path((id, pid)): Path<(String, String)>,
     Json(b): Json<PermissionAnswerBody>,
@@ -2611,7 +2637,7 @@ struct QuestionAnswerBody {
 
 /// `POST /api/v1/jobs/{id}/questions/{qid}` (R22): `option` is the 0-based index.
 async fn question_answer(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path((id, qid)): Path<(String, String)>,
     Json(b): Json<QuestionAnswerBody>,

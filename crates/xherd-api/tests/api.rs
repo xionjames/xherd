@@ -3510,3 +3510,103 @@ async fn a_device_unused_for_90_days_is_refused_and_revoked() {
         "the idle device is revoked"
     );
 }
+
+// ---- steer routes (#230 part 2, T06) -------------------------------------------
+
+#[tokio::test]
+async fn a_device_reaches_the_steer_routes_and_nothing_else() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    // No job exists, so a steer route answers 404 or 4xx of its own, never the
+    // authorisation refusal; what counts is `steer_only` or not.
+    let steer = [
+        ("GET", "/api/v1/state"),
+        ("GET", "/api/v1/jobs"),
+        ("GET", "/api/v1/jobs/x"),
+        ("GET", "/api/v1/jobs/x/diff"),
+        ("GET", "/api/v1/jobs/x/diff/source"),
+        ("GET", "/api/v1/jobs/x/docs"),
+        ("GET", "/api/v1/jobs/x/findings"),
+        ("GET", "/api/v1/jobs/x/memory"),
+        ("GET", "/api/v1/jobs/x/pr-review"),
+        ("GET", "/api/v1/jobs/x/image"),
+        ("GET", "/api/v1/jobs/x/viewed"),
+        ("POST", "/api/v1/jobs/x/viewed"),
+        ("GET", "/api/v1/reviews"),
+        ("POST", "/api/v1/reviews/seen"),
+        ("GET", "/api/v1/todos"),
+        ("POST", "/api/v1/todos/x/complete"),
+        ("POST", "/api/v1/todos/x/reschedule"),
+        ("POST", "/api/v1/jobs/x/permissions/p"),
+        ("POST", "/api/v1/jobs/x/questions/q"),
+        ("PUT", "/api/v1/jobs/x/pr-decisions"),
+        ("POST", "/api/v1/jobs/x/send"),
+        ("POST", "/api/v1/jobs/x/ask"),
+        ("POST", "/api/v1/jobs/x/finish"),
+        ("POST", "/api/v1/jobs/x/approve"),
+        ("POST", "/api/v1/jobs/x/request-changes"),
+        ("POST", "/api/v1/jobs/x/pause"),
+        ("POST", "/api/v1/jobs/x/resume"),
+    ];
+    for (m, p) in steer {
+        let (s, v) = status_of(&r.app, device_req(m, p, &device)).await;
+        assert_ne!(v["code"], json!("steer_only"), "{m} {p} -> {s}");
+        assert_ne!(s, StatusCode::UNAUTHORIZED, "{m} {p}");
+    }
+    let closed = [
+        ("GET", "/api/v1/config"),
+        ("PUT", "/api/v1/config"),
+        ("GET", "/api/v1/plugins"),
+        ("GET", "/api/v1/backups"),
+        ("GET", "/api/v1/security"),
+        ("GET", "/api/v1/git/hosts"),
+        ("GET", "/api/v1/agents"),
+        ("POST", "/api/v1/jobs"),
+        ("POST", "/api/v1/jobs/pause-all"),
+        ("POST", "/api/v1/admin/restart"),
+        ("GET", "/api/v1/jobs/x/file"),
+        ("GET", "/api/v1/jobs/x/files"),
+        ("GET", "/api/v1/jobs/x/actions"),
+        ("POST", "/api/v1/jobs/x/actions/a/run"),
+        ("POST", "/api/v1/jobs/x/mode"),
+        ("POST", "/api/v1/jobs/x/cancel"),
+        ("POST", "/api/v1/jobs/x/memory-accept"),
+        ("POST", "/api/v1/jobs/x/push"),
+        ("POST", "/api/v1/jobs/x/promote"),
+        ("GET", "/api/v1/ws/term/x"),
+        ("GET", "/api/v1/ws/setup/x"),
+    ];
+    for (m, p) in closed {
+        let (s, v) = status_of(&r.app, device_req(m, p, &device)).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only")),
+            "{m} {p}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_device_sees_a_reduced_state() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let (s, v) = status_of(&r.app, device_req("GET", "/api/v1/state", &device)).await;
+    assert_eq!(s, StatusCode::OK);
+    let mut keys: Vec<_> = v["config"].as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert!(
+        keys.iter().all(
+            |k| ["ui", "maxConcurrentJobs", "freshSessions", "defaultRuntime"]
+                .contains(&k.as_str())
+        ),
+        "{keys:?}"
+    );
+    assert!(v["config"].get("port").is_none());
+    for p in v["plugins"].as_array().unwrap() {
+        assert_eq!(p["settings"], json!([]), "{}", p["name"]);
+    }
+    // A session keeps the full state.
+    let session = format!("xherd_session={}", r.session);
+    let (_, v) = status_of(&r.app, with_cookie("GET", "/api/v1/state", &session)).await;
+    assert!(v["config"].get("port").is_some());
+}
