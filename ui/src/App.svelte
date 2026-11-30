@@ -6,6 +6,7 @@
   import Settings from './pages/Settings.svelte';
   import Setup from './pages/Setup.svelte';
   import Welcome from './pages/Welcome.svelte';
+  import SignIn from './pages/SignIn.svelte';
   import NewJob from './pages/NewJob.svelte';
   import Inbox from './pages/Inbox.svelte';
   import SkillsPage from './pages/SkillsPage.svelte';
@@ -50,7 +51,9 @@
   });
 </script>
 
-{#if route.path === '/welcome'}
+{#if app.signIn}
+  <SignIn />
+{:else if route.path === '/welcome'}
   <Welcome />
 {:else}
   <div class="x">

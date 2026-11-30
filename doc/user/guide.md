@@ -281,6 +281,10 @@ Settings → Notifications → *Which ones* mutes kinds everywhere. Automatic ap
 
 From a terminal, `xherd attach`, `xherd shell` and `xherd open` still work.
 
+## Remote access
+
+To use xherd from a phone or another computer on your private network, run `tailscale serve` (or Caddy) on the machine that runs it, add its name under Settings → General → Remote access, and sign in with the user token. Setup and limits: [Remote access](remote.md).
+
 ## Backups
 
 Settings → Backups (or `xherd backup create`) writes one archive with the database (which holds your saved agents, their versions and memories), the skills library, the configuration (no secrets), and for each unfinished job its `.xherd/` notes, its commits as a git bundle, its uncommitted changes and untracked files. `xherd docker update` takes one before updating. `xherd backup restore` brings the jobs back paused, on this machine or another (`--workspace`, `--map`). Tokens and logins are entered again after a restore.

@@ -9,16 +9,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use xherd_core::chat::{AnsweredFrom, PermOption};
 use xherd_core::report::Report;
 use xherd_core::xap::XapCall;
-use xherd_daemon::support::{SCOPE_HOOKS, SCOPE_XAP, TOKEN_AGENT, TOKEN_JOB, TOKEN_USER};
+use xherd_daemon::support::{
+    SCOPE_HOOKS, SCOPE_XAP, SESSION_DAYS, TOKEN_AGENT, TOKEN_JOB, TOKEN_SESSION, TOKEN_USER,
+};
 use xherd_daemon::{ActionError, Daemon, PermRequest, UserAction, hash_token};
 
 mod chat;
@@ -142,6 +144,11 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/install", post(install))
         .route("/api/v1/install/review", get(install_review))
         .route("/api/v1/install/resolve", post(install_resolve))
+        .route(
+            "/api/v1/session",
+            get(session_info).post(sign_in).delete(sign_out),
+        )
+        .route("/api/v1/sessions", delete(sign_out_all))
         .route("/api/v1/config", get(get_config).put(put_config))
         .route("/api/v1/checks", get(checks))
         .route("/api/v1/security", get(security))
@@ -263,7 +270,13 @@ pub struct ApiError {
     code: String,
     message: String,
     location: Option<String>,
+    /// Also tell the browser to drop its `xherd_session` cookie (#230).
+    clear_session: bool,
 }
+
+/// `Set-Cookie` value that removes the session cookie.
+const CLEAR_SESSION_COOKIE: &str =
+    "xherd_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0";
 
 impl ApiError {
     fn new(status: StatusCode, code: &str, message: impl Into<String>) -> ApiError {
@@ -272,6 +285,7 @@ impl ApiError {
             code: code.into(),
             message: message.into(),
             location: None,
+            clear_session: false,
         }
     }
     fn internal(e: impl std::fmt::Display) -> ApiError {
@@ -322,7 +336,14 @@ impl IntoResponse for ApiError {
         if let Some(l) = self.location {
             body["location"] = json!(l);
         }
-        (self.status, Json(body)).into_response()
+        let mut res = (self.status, Json(body)).into_response();
+        if self.clear_session {
+            res.headers_mut().insert(
+                header::SET_COOKIE,
+                header::HeaderValue::from_static(CLEAR_SESSION_COOKIE),
+            );
+        }
+        res
     }
 }
 
@@ -345,12 +366,7 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 /// counts: only the gateway the published port arrives from (`local_peers`)
 /// is the local user (R-1203, T2). The CLI there uses its token.
 async fn is_local(parts: &mut Parts, d: &Daemon) -> bool {
-    let peer_local = ConnectInfo::<SocketAddr>::from_request_parts(parts, d)
-        .await
-        .is_ok_and(|ConnectInfo(a)| {
-            let ip = a.ip().to_canonical();
-            (!d.sandbox && ip.is_loopback()) || d.local_peers.contains(&ip)
-        });
+    let peer_local = peer_local(parts, d).await;
     let host = parts
         .headers
         .get(header::HOST)
@@ -364,15 +380,201 @@ async fn is_local(parts: &mut Parts, d: &Daemon) -> bool {
         }
     });
     let host_local = matches!(host_name, "localhost" | "127.0.0.1" | "[::1]");
+    // `via` and `tailscale-*` catch a proxy that rewrote `Host` to a local
+    // name (#230, R4b); the guard is partial, see doc/user/security.md.
     let proxied = [
         "forwarded",
         "x-forwarded-for",
         "x-forwarded-host",
         "x-real-ip",
+        "via",
     ]
     .iter()
-    .any(|h| parts.headers.contains_key(*h));
+    .any(|h| parts.headers.contains_key(*h))
+        || parts
+            .headers
+            .keys()
+            .any(|k| k.as_str().starts_with("tailscale-"));
     peer_local && host_local && !proxied && origin_local(&parts.headers)
+}
+
+/// The peer is where a local proxy or the local user arrives from.
+async fn peer_local(parts: &mut Parts, d: &Daemon) -> bool {
+    ConnectInfo::<SocketAddr>::from_request_parts(parts, d)
+        .await
+        .is_ok_and(|ConnectInfo(a)| {
+            let ip = a.ip().to_canonical();
+            (!d.sandbox && ip.is_loopback()) || d.local_peers.contains(&ip)
+        })
+}
+
+/// The `Host` header, normalised as `trustedHosts` values are; `None` when it
+/// does not normalise (a local name, for one).
+fn host_of(headers: &HeaderMap) -> Option<String> {
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    xherd_core::config::normalize_host(host).ok()
+}
+
+/// `Origin` is absent or `https://<host>` (R2). `Err` is the 403 to send.
+fn origin_matches(headers: &HeaderMap, host: &str) -> Result<bool, ApiError> {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return Ok(false);
+    };
+    let ok = origin
+        .to_str()
+        .ok()
+        .and_then(|o| o.strip_prefix("https://"))
+        .and_then(|h| xherd_core::config::normalize_host(h).ok())
+        .is_some_and(|h| h == host);
+    if ok {
+        Ok(true)
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "bad_origin",
+            "request origin is not this host",
+        ))
+    }
+}
+
+fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| c.trim().strip_prefix("xherd_session="))
+}
+
+/// How a request proved its rights (#230).
+pub enum Auth {
+    /// Local address, no credential.
+    Local,
+    /// A user-kind bearer token (or an unknown one on a local request).
+    Bearer,
+    /// A browser session cookie on a proxied request.
+    Session { id: String },
+}
+
+/// Who the request is. A request is *proxied* when its peer is local and its
+/// `Host` is in the live `trustedHosts` (R2): it then needs a credential and
+/// never gets local rights by address. Any other request is judged as before.
+async fn authenticate(parts: &mut Parts, d: &Daemon) -> Result<Auth, ApiError> {
+    let host = if peer_local(parts, d).await {
+        host_of(&parts.headers).filter(|h| d.settings.get().trusted_hosts.contains(h))
+    } else {
+        None
+    };
+    if let Some(host) = host {
+        return authenticate_proxied(parts, d, &host).await;
+    }
+    if let Some(t) = bearer(&parts.headers) {
+        let row = d
+            .store
+            .find_token(&hash_token(t))
+            .await
+            .map_err(ApiError::internal)?;
+        match row {
+            Some(row) if row.kind == TOKEN_USER && !row.revoked => {
+                let _ = d.store.touch_token(&row.id, d.clock.now()).await;
+                return Ok(Auth::Bearer);
+            }
+            // A token this daemon never issued (e.g. the host CLI's token
+            // of a native install talking to the container) adds nothing
+            // to a local request, which needs none.
+            None if is_local(parts, d).await => return Ok(Auth::Local),
+            _ => {}
+        }
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "bad_token",
+            "invalid or revoked token",
+        ));
+    }
+    if is_local(parts, d).await {
+        return Ok(Auth::Local);
+    }
+    Err(ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "auth_required",
+        "authentication required",
+    ))
+}
+
+async fn authenticate_proxied(parts: &Parts, d: &Daemon, host: &str) -> Result<Auth, ApiError> {
+    let origin_present = origin_matches(&parts.headers, host)?;
+    let now = d.clock.now();
+    let token = bearer(&parts.headers);
+    let cookie = session_cookie(&parts.headers);
+    if token.is_none() && cookie.is_none() {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "auth_required",
+            "authentication required",
+        ));
+    }
+    if d.auth_limit.blocked(now) {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "too many failed attempts, try again in a minute",
+        ));
+    }
+    let denied = |clear_session: bool| {
+        d.auth_limit.fail(now);
+        let mut e = ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "auth_required",
+            "authentication required",
+        );
+        e.clear_session = clear_session;
+        e
+    };
+    // A bearer takes precedence: the cookie is then ignored.
+    if let Some(t) = token {
+        let row = d
+            .store
+            .find_token(&hash_token(t))
+            .await
+            .map_err(ApiError::internal)?;
+        return match row {
+            Some(row) if row.kind == TOKEN_USER && !row.revoked => {
+                let _ = d.store.touch_token(&row.id, now).await;
+                Ok(Auth::Bearer)
+            }
+            _ => Err(denied(false)),
+        };
+    }
+    let row = d
+        .store
+        .find_token(&hash_token(cookie.unwrap_or_default()))
+        .await
+        .map_err(ApiError::internal)?;
+    let Some(row) = row.filter(|r| {
+        r.kind == TOKEN_SESSION
+            && !r.revoked
+            && r.subject.as_deref() == Some(host)
+            && now < r.created_at + SESSION_DAYS * 86_400_000
+    }) else {
+        return Err(denied(true));
+    };
+    // A cookie is sent by the browser on its own: state changes and
+    // websocket upgrades must prove their origin (R2a).
+    let upgrade = parts
+        .headers
+        .get(header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
+    let safe = matches!(parts.method, Method::GET | Method::HEAD) && !upgrade;
+    if !safe && !origin_present {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "bad_origin",
+            "this request needs an Origin header",
+        ));
+    }
+    let _ = d.store.touch_token(&row.id, now).await;
+    Ok(Auth::Session { id: row.id })
 }
 
 /// A browser request from another site carries its `Origin`: only local
@@ -399,37 +601,7 @@ impl FromRequestParts<Daemon> for User {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, d: &Daemon) -> Result<User, ApiError> {
-        if let Some(t) = bearer(&parts.headers) {
-            let row = d
-                .store
-                .find_token(&hash_token(t))
-                .await
-                .map_err(ApiError::internal)?;
-            match row {
-                Some(row) if row.kind == TOKEN_USER && !row.revoked => {
-                    let _ = d.store.touch_token(&row.id, d.clock.now()).await;
-                    return Ok(User);
-                }
-                // A token this daemon never issued (e.g. the host CLI's token
-                // of a native install talking to the container) adds nothing
-                // to a local request, which needs none.
-                None if is_local(parts, d).await => return Ok(User),
-                _ => {}
-            }
-            return Err(ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "bad_token",
-                "invalid or revoked token",
-            ));
-        }
-        if is_local(parts, d).await {
-            return Ok(User);
-        }
-        Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "auth_required",
-            "authentication required",
-        ))
+        authenticate(parts, d).await.map(|_| User)
     }
 }
 
@@ -726,7 +898,120 @@ async fn put_config(
     State(d): State<Daemon>,
     Json(patch): Json<xherd_daemon::settings::ConfigPatch>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(d.save_config(patch)?))
+    let saved = d.save_config(patch)?;
+    // A host that left `trustedHosts` loses its sessions (R4a).
+    d.revoke_untrusted_sessions()
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(saved))
+}
+
+// ---- browser sessions (#230, R4) ------------------------------------------------
+
+impl FromRequestParts<Daemon> for Auth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, d: &Daemon) -> Result<Auth, ApiError> {
+        authenticate(parts, d).await
+    }
+}
+
+/// `{"session": true}` when the request is a signed-in browser session.
+async fn session_info(auth: Auth) -> Json<Value> {
+    Json(json!({"session": matches!(auth, Auth::Session { .. })}))
+}
+
+#[derive(Deserialize)]
+struct SignIn {
+    token: String,
+}
+
+/// Sign in with the user token: a session cookie for the request's host.
+/// Cookies on the request are ignored, so a stale one cannot lock sign-in out.
+async fn sign_in(
+    mut parts: Parts,
+    State(d): State<Daemon>,
+    Json(body): Json<SignIn>,
+) -> ApiResult<Response> {
+    let host = if peer_local(&mut parts, &d).await {
+        host_of(&parts.headers).filter(|h| d.settings.get().trusted_hosts.contains(h))
+    } else {
+        None
+    };
+    let Some(host) = host else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "not_proxied",
+            "sign-in is only for requests through a trusted host",
+        ));
+    };
+    if !origin_matches(&parts.headers, &host)? {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "bad_origin",
+            "this request needs an Origin header",
+        ));
+    }
+    let now = d.clock.now();
+    if d.auth_limit.blocked(now) {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            "too many failed attempts, try again in a minute",
+        ));
+    }
+    let row = d
+        .store
+        .find_token(&hash_token(&body.token))
+        .await
+        .map_err(ApiError::internal)?;
+    if !row.is_some_and(|r| r.kind == TOKEN_USER && !r.revoked) {
+        d.auth_limit.fail(now);
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "bad_token",
+            "invalid or revoked token",
+        ));
+    }
+    let session = xherd_daemon::support::mint_token(&d.store, TOKEN_SESSION, Some(&host), &[], now)
+        .await
+        .map_err(ApiError::internal)?;
+    let cookie = format!(
+        "xherd_session={session}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={}",
+        SESSION_DAYS * 86_400
+    );
+    let mut res = Json(json!({"ok": true})).into_response();
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        header::HeaderValue::from_str(&cookie).map_err(ApiError::internal)?,
+    );
+    Ok(res)
+}
+
+/// Revoke the current session (when there is one) and clear the cookie.
+async fn sign_out(auth: Auth, State(d): State<Daemon>) -> ApiResult<Response> {
+    if let Auth::Session { id } = auth {
+        d.store
+            .revoke_token_id(&id, d.clock.now())
+            .await
+            .map_err(ApiError::internal)?;
+    }
+    let mut res = Json(json!({"ok": true})).into_response();
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        header::HeaderValue::from_static(CLEAR_SESSION_COOKIE),
+    );
+    Ok(res)
+}
+
+/// Revoke every browser session.
+async fn sign_out_all(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    let n = d
+        .store
+        .revoke_kind(TOKEN_SESSION, d.clock.now())
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({"revoked": n})))
 }
 
 async fn profiles_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {

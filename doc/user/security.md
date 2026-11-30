@@ -21,7 +21,7 @@ xherd runs coding agents that can read, write and execute. This page says what i
 - The pre-push guard stops mistakes. `git push --no-verify` skips it; branch protection on the host is the real boundary.
 - Jobs can reach the network from the container. There is no egress filtering.
 - Docker-in-Docker is not available, and the container shares one network between jobs.
-- It is a single-user tool. There is no sign-in, no roles and no remote access story yet; do not expose the port.
+- It is a single-user tool. There are no roles, and the only remote access is the [proxy setup](#remote-access-through-a-proxy); do not expose the port itself.
 
 ## Approval integrity
 
@@ -42,6 +42,25 @@ xherd runs coding agents that can read, write and execute. This page says what i
 - Local rights (the local browser, the CLI) come from the peer address plus a local or absent `Origin`. In the container loopback is where the jobs are, so only the gateway the published port arrives from counts as local, and the CLI there needs its token.
 - Changing `bind` to a non-loopback address makes the daemon reachable from the network. Requests from other machines do not get the local user's rights, but the daemon is not built to face a network. `xherd security check` warns about it.
 - Open in → Terminal uses the `xherd-term://` link handler you install on your computer. Any web page can fire that link; your browser asks first (unless you chose "Always allow" for a site), and the handler opens only a folder that is itself a job worktree under xherd's worktrees folder (no subfolder, no symlink leading elsewhere), runs nothing taken from the link, and starts a plain shell there. That shell's own start-up (a git prompt, `direnv`) then runs in a folder a job wrote, as when you `cd` there yourself. Nothing on your computer runs a command sent by the daemon: every Open-in entry is a link.
+
+## Remote access through a proxy
+
+Setup is in [Remote access](remote.md). The rules:
+
+- A request is *proxied* when its peer is where a local proxy arrives from (loopback natively, the gateway in the container) and its `Host` is in `trustedHosts`. A proxied request never gets local rights by address. A request from any other peer with a trusted `Host` is not proxied and is handled as before, so a non-loopback `bind` exposes nothing new.
+- A proxied request needs a credential, else 401 `auth_required`: a bearer user token, or the `xherd_session` cookie created for that same host. A session token is never accepted as a bearer, and the cookie is never accepted on a request that is not proxied. Sessions are rows in the database, stored as hashes, and last 30 days.
+- Its `Origin` must be absent or `https://<host>`; any other (including `null`) gets 403 `bad_origin`, websockets included. A cookie request that is not a `GET` or `HEAD`, or that upgrades to a websocket, must carry the matching `Origin`, so a request from another page in the same tailnet cannot ride on the cookie.
+- Sign-in (`POST /api/v1/session`) takes the user token. Wrong tokens, unknown bearers and invalid cookies on proxied requests count together: five in a minute and every proxied request with a credential gets 429 for a minute. Local requests are never limited.
+- Removing a host from `trustedHosts` revokes its sessions.
+- `Via` and `Tailscale-*` headers count as proxy headers, like `Forwarded` and `X-Forwarded-*`. This guard is **partial**: a proxy that rewrites `Host` to a local name and adds none of those headers still gives local rights, because browsers leave `Origin` off same-origin `GET`s. Use a proxy that keeps `Host`.
+
+Limits of part one of remote access:
+
+- A signed-in browser has the local user's full rights. There is no device pairing, no limited scope and no per-device revoke.
+- The user token cannot be rotated, and open websockets survive sign-out until they reconnect.
+- `tailscale funnel`, or any proxy open to the internet, leaves the user token as the only defence. Use `tailscale serve`.
+
+`xherd security check` reports a *Remote access* finding: fine when `trustedHosts` is empty, a warning naming each host otherwise.
 
 ## Uploads and downloads
 

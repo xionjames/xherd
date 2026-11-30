@@ -2,7 +2,7 @@
   // Settings: General, Gates & autonomy, Git access and Plugins. Saved to
   // config.json; most apply at once.
   import { app, reload } from '../lib/store.svelte';
-  import { put, restartDaemon } from '../lib/api';
+  import { put, restartDaemon, sessionInfo, signOut } from '../lib/api';
   import { startId, waitForRestart } from '../lib/restart';
   import { route, href, go } from '../lib/router.svelte';
   import { setup, loadConfig } from '../lib/setup.svelte';
@@ -28,7 +28,7 @@
   const broken = $derived(app.state?.brokenPlugins ?? []);
 
   type Form = Record<string, string | boolean>;
-  const FIELDS = ['maxConcurrentJobs', 'pauseTimeoutSec', 'workspace', 'eventRetentionDays', 'idleAlertMinutes', 'gateParkMinutes', 'freshSessions', 'autonomy', 'permissionMode', 'defaultRuntime', 'maxAutoApprovalsInRow', 'ntfyServer', 'ntfyTopic', 'mutedNotifications', 'desktopNotifications', 'suggestAgents', 'uploadMaxBytes', 'uploadMaxJobBytes', 'uploadMaxFiles', 'pluginCatalogs'];
+  const FIELDS = ['maxConcurrentJobs', 'pauseTimeoutSec', 'workspace', 'eventRetentionDays', 'idleAlertMinutes', 'gateParkMinutes', 'freshSessions', 'autonomy', 'permissionMode', 'defaultRuntime', 'maxAutoApprovalsInRow', 'ntfyServer', 'ntfyTopic', 'mutedNotifications', 'desktopNotifications', 'suggestAgents', 'uploadMaxBytes', 'uploadMaxJobBytes', 'uploadMaxFiles', 'pluginCatalogs', 'trustedHosts'];
   // Upload sizes are shown in MiB and stored in bytes (R3a).
   const MIB = ['uploadMaxBytes', 'uploadMaxJobBytes'];
   const shown = (c: Record<string, unknown>, k: string): string | boolean =>
@@ -63,7 +63,7 @@
   async function save() {
     saving = true;
     const body: Record<string, unknown> = {};
-    for (const k of changed) body[k] = typeof form[k] === 'boolean' ? form[k] : k === 'mutedNotifications' ? String(form[k]).split(',').filter(Boolean) : k === 'pluginCatalogs' ? String(form[k]).split('\n').map((l) => l.trim()).filter(Boolean) : k === 'workspace' || k === 'autonomy' || k === 'permissionMode' || k === 'defaultRuntime' || k === 'ntfyServer' || k === 'ntfyTopic' ? form[k] : MIB.includes(k) ? Math.round(Number(form[k]) * 1048576) : Number(form[k]);
+    for (const k of changed) body[k] = typeof form[k] === 'boolean' ? form[k] : k === 'mutedNotifications' ? String(form[k]).split(',').filter(Boolean) : k === 'pluginCatalogs' || k === 'trustedHosts' ? String(form[k]).split('\n').map((l) => l.trim()).filter(Boolean) : k === 'workspace' || k === 'autonomy' || k === 'permissionMode' || k === 'defaultRuntime' || k === 'ntfyServer' || k === 'ntfyTopic' ? form[k] : MIB.includes(k) ? Math.round(Number(form[k]) * 1048576) : Number(form[k]);
     try {
       setup.config = await put<ConfigView>('/config', body);
       fill(setup.config);
@@ -71,6 +71,17 @@
       showError('Could not save settings', e);
     } finally {
       saving = false;
+    }
+  }
+  // Sign out (R5): shown only when this browser is signed in with a session cookie (through a proxy).
+  let hasSession = $state(false);
+  $effect(() => { sessionInfo().then((s) => { hasSession = s.session; }).catch(() => {}); });
+  async function leave() {
+    try {
+      await signOut();
+      location.reload();
+    } catch (e) {
+      showError('Could not sign out', e);
     }
   }
   // Restart the daemon in place (R7a): ask, wait until /api/v1/healthz stops answering and
@@ -159,6 +170,14 @@
           <span class="hint">Total size of a job's uploads.</span></label>
         <label class="f">Max files per job
           <span class="unit"><input type="number" min="1" bind:value={form.uploadMaxFiles} /><span>files</span></span></label>
+      </Panel>
+      <Panel title="Remote access" hint="Reaching xherd through a local HTTPS proxy such as tailscale serve or Caddy.">
+        <label class="f">Trusted hosts
+          <textarea class="mono" rows="3" bind:value={form.trustedHosts} placeholder="box.tail1234.ts.net"></textarea>
+          <span class="hint">One host name per line, as the browser shows it (<span class="mono">xherd.example:8443</span> with a port). Requests through the proxy then sign in with the user token. A removed host loses its sessions. Applies at once.</span></label>
+        {#if hasSession}
+          <div class="row"><button class="btn sm" onclick={leave}>Sign out</button><span class="hint">This browser is signed in through the proxy.</span></div>
+        {/if}
       </Panel>
     </div>
   {:else if tab === 'gates'}

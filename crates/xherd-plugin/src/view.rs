@@ -79,15 +79,20 @@ pub fn content_type(path: &str) -> &'static str {
 /// and the view kit, path-restricted from the request's `Host` so a view
 /// cannot load `/api/v1/…` JSON as a script or image; a `Host` with other
 /// characters than `[A-Za-z0-9.:[]-]` falls back to `'self'`. No fetches,
-/// forms, frames, workers or inline scripts.
-pub fn csp(host: Option<&str>, name: &str) -> String {
+/// forms, frames, workers or inline scripts. `https` is true when `host` is a
+/// trusted host (R6): the proxy in front serves it over TLS, so the sources
+/// use `https://`.
+pub fn csp(host: Option<&str>, name: &str, https: bool) -> String {
+    let scheme = if https { "https" } else { "http" };
     let plain = |h: &&str| {
         !h.is_empty()
             && h.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '[' | ']' | '-'))
     };
     let src = match host.filter(plain) {
-        Some(h) => format!("http://{h}/api/v1/plugins/{name}/view/ http://{h}/api/v1/view-kit/"),
+        Some(h) => {
+            format!("{scheme}://{h}/api/v1/plugins/{name}/view/ {scheme}://{h}/api/v1/view-kit/")
+        }
         None => "'self'".into(),
     };
     format!(
@@ -186,7 +191,7 @@ mod tests {
 
     #[test]
     fn csp_restricts_sources_to_the_view_and_the_kit() {
-        let p = csp(Some("127.0.0.1:4740"), "herd-tiles");
+        let p = csp(Some("127.0.0.1:4740"), "herd-tiles", false);
         assert!(p.starts_with("sandbox allow-scripts; default-src 'none';"));
         assert!(p.contains(
             "script-src http://127.0.0.1:4740/api/v1/plugins/herd-tiles/view/ \
@@ -195,11 +200,23 @@ mod tests {
         assert!(p.contains("connect-src 'none'"));
         assert!(p.contains("frame-ancestors 'self'"));
         assert!(!p.contains("script-src 'self'"));
-        assert!(csp(Some("[::1]:4740"), "v").contains("http://[::1]:4740/"));
+        assert!(csp(Some("[::1]:4740"), "v", false).contains("http://[::1]:4740/"));
         for odd in [Some("evil.com/ x"), Some("a;b"), Some(""), None] {
-            let p = csp(odd, "v");
-            assert!(p.contains("script-src 'self';"), "{odd:?}");
-            assert!(!p.contains("http://"), "{odd:?}");
+            for https in [false, true] {
+                let p = csp(odd, "v", https);
+                assert!(p.contains("script-src 'self';"), "{odd:?}");
+                assert!(!p.contains("http://") && !p.contains("https://"), "{odd:?}");
+            }
         }
+    }
+
+    #[test]
+    fn csp_uses_https_for_a_trusted_host() {
+        let p = csp(Some("box.tail.ts.net"), "herd-tiles", true);
+        assert!(p.contains(
+            "script-src https://box.tail.ts.net/api/v1/plugins/herd-tiles/view/ \
+             https://box.tail.ts.net/api/v1/view-kit/;"
+        ));
+        assert!(!p.contains("http://"));
     }
 }

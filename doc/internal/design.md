@@ -416,6 +416,7 @@ Errors are `{error, code}` with an HTTP status; request bodies are validated str
 | Local | Loopback address, local Host header, no proxy headers | Full (user token injected into the served page) |
 | Phone | Private LAN address with LAN access on | Steering rights (spec §17.3) |
 | Device | Configured remote hostname over HTTPS, matching Origin | Full or phone rights; authenticated by a device cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), renewed when older than a day; paired with a one-time code (10 min, in memory) |
+| Proxied browser (#230, built) | A request through a local HTTPS proxy (it carries `X-Forwarded-*`, `Via` or `Tailscale-*`), `Host` and `Origin` in `config.trustedHosts` | Full; user token signed in once (`POST /session`) for a 30-day `session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`); a `tokens` row of kind `session` whose subject is the host; 5 wrong sign-ins in 60 s block sign-in for 60 s; removing a host revokes its sessions. Not the device pairing above, which is still to build. |
 | Job | `Authorization: Bearer` job token | `POST /hooks`, `POST /xap` for its job only |
 | Plugin | `Authorization: Bearer` plugin token | Declared scopes |
 | CLI | Token from `config.json` (local) or a device token from `xherd login` | Full |
@@ -787,6 +788,10 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [x] Gate notices (#133) and no notices for automatic approvals (#135)
   - [x] Job actions (#193, branch `193-dynamic-job-actions`; §5.1, R-609…R-613): `xherd action add|rm|ls|log`, one tmux session per action with approval by command hash, ports kept while an action runs, output logs, repo-profile actions and the Save card, job menu groups, action page, Herd and ⌘K marks, CLI `actions|run|stop|attach --action`, config `jobActions`/`maxActionsPerJob`. Not checked with a real runtime
   - [ ] Phones
+    - [x] Part 1 (#230, R-672): remote access behind a local HTTPS proxy: `trustedHosts`, proxied-request authentication (user token to a session cookie), failure limiter, session routes, sign-in screen, Settings field, `xherd user-token`, `doc/user/remote.md`. Not checked through a real `tailscale serve` or Caddy
+    - [ ] Part 2: device pairing (`xherd pair`, one-time codes) and phone steering rights
+    - [ ] Part 3: a layout checked on a phone
+    - [ ] Part 4: push notifications beyond the browser's
 - [ ] **v1.x**
   - [ ] Stage hooks (R-401…R-404): `pre.<role>`, `post.<role>`, `gate.<role>`, `pr.opened`, `pr.merged`, `job.created` declared by profiles and pack `stageHooks`; kinds command, job, builtin
   - [x] Repo profiles, first slice (branch `m5-profiles`): `profiles` table, CRUD/import/export API, Settings → Repo profiles; matched by remote URL then path; base branch, autonomy, `sensitivePaths`, `maxDiffLines`, per-job token budget, test command tripwire (R-115) and repo instructions, each falling back to the global setting

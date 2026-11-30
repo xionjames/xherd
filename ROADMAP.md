@@ -145,7 +145,8 @@ by theme; update it together with them.
 
 - [x] Job actions (#193, R-609…R-613): a job registers named commands (`xherd action add|rm|ls|log`), you approve and run them from the job page, `xherd run` or the API (own tmux session, `XHERD_PORT_BASE`, output kept), save them to the repo profile, and see running services on Herd cards and in ⌘K
 - [ ] Dynamic job actions, remaining: actions declared by plugins and flow packs (`runCommand`, R-1105), a Ports panel, and per-state or per-stage visibility. Job actions themselves (registered by the job, saved on repo profiles, run by you) are done, checked above
-- [ ] Mobile access (R-672, T7): bind xherd beyond loopback with HTTPS and device pairing (`xherd pair`, one-time codes, phones with steering rights only, token rotation revokes them), a layout checked on a phone, push notifications beyond the browser's
+- [x] Mobile access, part 1 (#230, R-672): remote access behind a local HTTPS proxy (`tailscale serve`, Caddy): `trustedHosts`, sign in with the user token for a 30-day session cookie, `xherd user-token`, sign-out in Settings; see `doc/user/remote.md`. Not checked through a real `tailscale serve` or Caddy
+- [ ] Mobile access, parts 2-4 (R-672, T7): device pairing (`xherd pair`, one-time codes, phones with steering rights only, token rotation revokes them), a layout checked on a phone, push notifications beyond the browser's
 - [ ] Windows: native binary and WSL2 guidance
 - [x] Chat view (terminal driver, #202, R-515…R-519): Claude Code jobs open in a chat that follows the session transcript, with permission and question cards (chat, Inbox, strip above the Terminal), a composer, and Appearance in Welcome and Settings → General. Not run against a real Claude Code yet (question keys unverified)
 - [ ] Chat view for opencode and Codex, and a "needs the terminal" card for other TUI states

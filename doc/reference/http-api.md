@@ -17,6 +17,13 @@ There are two kinds of caller.
 
 A token the daemon never issued adds nothing to a local request; a revoked one is refused.
 
+**A proxied browser** reaches the daemon through a local HTTPS proxy ([Remote access](../user/remote.md)): the peer is where a local proxy arrives from and the `Host` is in `trustedHosts`. It never gets local rights by address; it has the local user's rights only with a credential, else 401 `auth_required`:
+
+- `Authorization: Bearer <userToken>`; or
+- the `xherd_session` cookie from `POST /session`, created for the same host, not revoked and under 30 days old. A session token is not accepted as a bearer, and the cookie is not accepted on a request that is not proxied. A bearer wins when both are present.
+
+Its `Origin` must be absent or `https://<host>`, else 403 `bad_origin` (websockets included). A cookie request that is not a `GET` or `HEAD`, or that upgrades to a websocket, must carry the matching `Origin`. Wrong sign-in tokens, unknown bearers and invalid cookies count together: after 5 in a minute every proxied request that presents a credential gets 429 `too_many_attempts` for a minute. Local requests are never limited. A request from a peer that is not local, even with a trusted `Host`, is not proxied.
+
 **Jobs** get a token at creation (`XHERD_JOB_TOKEN` in their session) bound to that job, with the scopes `hooks`, `xap` and `credential`. It works on `/hooks`, `/xap` and `/git/credential` only. No job token can approve anything.
 
 `GET /healthz` needs no authentication.
@@ -38,6 +45,15 @@ All paths are under `/api/v1`. `{id}` is a job id or name.
 | `POST /install/resolve` | Body `{choices: [{pack?, runtime, path, choice}]}` (`pack` absent = `xherd`; a path owned by another pack is refused as `path_taken`), `choice` one of `use-new`, `keep-mine` (edited files) or `remove`, `keep` (obsolete files). Answers `{checks}`. 409 `not_pending` when a choice does not match the review; nothing changes then |
 | `GET /security` | The `xherd security check` findings |
 | `GET /config`, `PUT /config` | The saved and running configuration (`restartNeeded`), and a partial update with range checks; unknown keys are refused. See [Configuration](configuration.md) |
+
+### Sessions
+
+| Method and path | Does |
+|---|---|
+| `POST /session` | Body `{token}` (the user token). Needs a proxied request with a matching `Origin` (403 `not_proxied`, 403 `bad_origin`). Cookies on the request are ignored. Answers `{ok: true}` and sets `xherd_session` (`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=2592000`), a random token stored only as a hash with the host. 401 `bad_token`, 429 `too_many_attempts` |
+| `GET /session` | `{session: bool}`: whether this request authenticates by session cookie (the UI shows *Sign out* when true) |
+| `DELETE /session` | Revoke the current session and clear the cookie |
+| `DELETE /sessions` | Revoke every browser session: `{revoked: n}`. Removing a host from `trustedHosts` also revokes that host's sessions |
 
 ### Jobs
 

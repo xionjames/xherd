@@ -283,6 +283,8 @@ pub struct Daemon {
     pub plugin_state: Arc<std::sync::Mutex<BTreeMap<String, String>>>,
     /// Woken by `request_restart` (R7a); the daemon process re-executes.
     pub restart: Arc<tokio::sync::Notify>,
+    /// Failed credentials on proxied requests (#230, R4).
+    pub auth_limit: Arc<support::AuthLimit>,
 }
 
 /// `GET /runtimes/{name}/models`.
@@ -297,6 +299,15 @@ pub struct RuntimeModels {
 }
 
 impl Daemon {
+    /// Revoke the sessions whose host is not in the live `trustedHosts` (R4a);
+    /// returns how many. Run at start and after each config save.
+    pub async fn revoke_untrusted_sessions(&self) -> Result<usize, xherd_store::StoreError> {
+        let keep = self.settings.get().trusted_hosts.clone();
+        self.store
+            .revoke_kind_except(support::TOKEN_SESSION, &keep, self.clock.now())
+            .await
+    }
+
     /// Prepare the data root, migrate config and database, load plugins and
     /// agents, replay queued reports, reconcile sessions, start the scheduler.
     pub async fn start(paths: Paths, opts: Options) -> Result<Daemon, StartError> {
@@ -479,9 +490,12 @@ impl Daemon {
             plugin_state: Arc::new(std::sync::Mutex::new(loaded_plugins.clone())),
             loaded_plugins: Arc::new(loaded_plugins),
             restart: Arc::default(),
+            auth_limit: Arc::default(),
             chat: chat_hubs,
             runtimes,
         };
+        // A host removed while the daemon was down loses its sessions (R4a).
+        d.revoke_untrusted_sessions().await?;
         d.import_ledgers().await;
         d.repair_restored().await;
         let replayed = d.replay_queue().await?;

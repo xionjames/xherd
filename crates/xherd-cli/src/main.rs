@@ -65,6 +65,8 @@ enum Cmd {
     Docker(DockerCmd),
     /// Is the daemon up?
     Status,
+    /// Print the user token (what a browser signs in with behind a proxy).
+    UserToken,
     /// Create a job: worktree, branch and `.xherd/`.
     New {
         /// Job name: lowercase letters, digits and `-` (also the tmux session and worktree folder).
@@ -472,6 +474,7 @@ fn main() -> ExitCode {
             with_client(|c| docker::update(c, force, !no_pull))
         }
         Cmd::Status => status(),
+        Cmd::UserToken => user_token(),
         Cmd::Ls => ls(),
         Cmd::Agent(c) => agent::run(c, json),
         Cmd::Flow(c) => flow::run(c, json),
@@ -997,6 +1000,27 @@ fn status() -> i32 {
             );
             0
         }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// `xherd user-token`: the token the sign-in screen asks for (R5). Reads
+/// `config.json`, so it needs the same rights as reading that file.
+fn user_token() -> i32 {
+    match Config::load(&Paths::from_env().config()) {
+        Ok((cfg, _)) => match cfg.user_token.filter(|t| !t.is_empty()) {
+            Some(t) => {
+                println!("{t}");
+                0
+            }
+            None => {
+                eprintln!("no user token yet: start the daemon once");
+                1
+            }
+        },
         Err(e) => {
             eprintln!("{e}");
             1

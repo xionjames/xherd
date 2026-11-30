@@ -161,6 +161,10 @@ pub struct Config {
     /// Git access per host (R-685). Tokens live in `secrets.json` under `git`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub git_hosts: Vec<GitHost>,
+    /// Host names (`box.tail1234.ts.net`, `xherd.example:8443`) a local proxy
+    /// serves xherd under (#230 R1); see [`normalize_host`]. Live.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trusted_hosts: Vec<String>,
     /// Keys this version does not know, kept on save.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -190,6 +194,7 @@ impl Default for Config {
             git_user_email: None,
             git_identities: Vec::new(),
             git_hosts: Vec::new(),
+            trusted_hosts: Vec::new(),
             ntfy_server: None,
             ntfy_topic: None,
             muted_notifications: Vec::new(),
@@ -475,6 +480,7 @@ impl Config {
         self.ui = s.ui;
         self.permission_wait_sec = s.permission_wait_sec;
         self.git_hosts = s.git_hosts;
+        self.trusted_hosts = s.trusted_hosts;
         self.user_token = s.user_token;
     }
 
@@ -549,6 +555,82 @@ impl Config {
     }
 }
 
+/// Normalises a host as a browser sends it (`Host` header) or as the user
+/// types it in `trustedHosts` (#230 R1): lower-case, no trailing dot, and no
+/// `:443`. A name with a scheme, path, wildcard, space or other odd character,
+/// a bad port, or a loopback name or address is refused with the reason.
+pub fn normalize_host(raw: &str) -> Result<String, String> {
+    use std::net::{IpAddr, Ipv6Addr};
+    let bad = |why: &str| Err(format!("host \"{raw}\": {why}"));
+    if raw.is_empty() {
+        return bad("empty");
+    }
+    if raw.contains("://") {
+        return bad("no scheme, only the host name");
+    }
+    if raw.contains('*') {
+        return bad("no wildcard");
+    }
+    if raw.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        return bad("no spaces");
+    }
+    if raw.contains(['/', '?', '#', '@', '\\']) {
+        return bad("no path, user or query");
+    }
+    let (name, port) = if let Some(rest) = raw.strip_prefix('[') {
+        let Some((addr, after)) = rest.split_once(']') else {
+            return bad("unclosed bracket");
+        };
+        let port = match after {
+            "" => None,
+            _ => match after.strip_prefix(':') {
+                Some(p) => Some(p),
+                None => return bad("expected a port after the bracket"),
+            },
+        };
+        let Ok(ip) = addr.parse::<Ipv6Addr>() else {
+            return bad("not an IPv6 address");
+        };
+        if ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()) {
+            return bad("loopback is already local, it needs no trust");
+        }
+        (format!("[{ip}]"), port)
+    } else {
+        let (name, port) = match raw.split_once(':') {
+            Some((n, p)) if !p.contains(':') => (n, Some(p)),
+            Some(_) => return bad("put an IPv6 address in brackets"),
+            None => (raw, None),
+        };
+        let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+        if name.is_empty()
+            || name.starts_with('.')
+            || name.contains("..")
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+        {
+            return bad("not a valid name");
+        }
+        let loopback = name == "localhost"
+            || name.ends_with(".localhost")
+            || name.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        if loopback {
+            return bad("loopback is already local, it needs no trust");
+        }
+        (name, port)
+    };
+    match port {
+        None => Ok(name),
+        Some(p) => match p.parse::<u16>() {
+            Ok(n) if n != 0 && p.bytes().all(|b| b.is_ascii_digit()) => match n {
+                443 => Ok(name),
+                _ => Ok(format!("{name}:{n}")),
+            },
+            _ => bad("bad port"),
+        },
+    }
+}
+
 /// Key of git host tokens in `secrets.json` (host → token).
 pub const GIT_SECRETS: &str = "git";
 
@@ -603,6 +685,70 @@ impl Secrets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trusted_hosts_default_empty_and_live() {
+        let mut c = Config::default();
+        assert!(c.trusted_hosts.is_empty());
+        let v = serde_json::to_value(&c).unwrap();
+        assert!(v.get("trustedHosts").is_none());
+        let saved = Config {
+            trusted_hosts: vec!["box.ts.net".into()],
+            ..Config::default()
+        };
+        c.apply_live_from(&saved);
+        assert_eq!(c.trusted_hosts, ["box.ts.net"]);
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!(v["trustedHosts"][0], "box.ts.net");
+    }
+
+    #[test]
+    fn normalize_host_accepts_and_cleans() {
+        let ok = |a: &str, b: &str| assert_eq!(normalize_host(a).as_deref(), Ok(b), "{a}");
+        ok("box.tail1234.ts.net", "box.tail1234.ts.net");
+        ok("Box.Tail1234.TS.net", "box.tail1234.ts.net");
+        ok("box.ts.net.", "box.ts.net");
+        ok("box.ts.net:443", "box.ts.net");
+        ok("Box.ts.net.:443", "box.ts.net");
+        ok("xherd.example:8443", "xherd.example:8443");
+        ok("192.168.1.5", "192.168.1.5");
+        ok("[2001:DB8::1]:8443", "[2001:db8::1]:8443");
+        ok("[2001:db8::1]:443", "[2001:db8::1]");
+    }
+
+    #[test]
+    fn normalize_host_refuses() {
+        for raw in [
+            "",
+            "https://box.ts.net",
+            "box.ts.net/path",
+            "*.ts.net",
+            "box ts.net",
+            "box.ts.net\t",
+            "user@box.ts.net",
+            "box.ts.net?x=1",
+            ".ts.net",
+            "box..ts.net",
+            ":8443",
+            "box.ts.net:",
+            "box.ts.net:0",
+            "box.ts.net:65536",
+            "box.ts.net:+443",
+            "box.ts.net:80a",
+            "2001:db8::1",
+            "[2001:db8::1",
+            "[not-ip]",
+            "localhost",
+            "LOCALHOST:8080",
+            "app.localhost",
+            "127.0.0.1",
+            "127.1.2.3:8443",
+            "[::1]",
+            "[::ffff:127.0.0.1]",
+        ] {
+            assert!(normalize_host(raw).is_err(), "{raw:?} should be refused");
+        }
+    }
 
     #[test]
     fn missing_file_gives_defaults() {

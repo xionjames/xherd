@@ -1,5 +1,7 @@
 //! Clock, change hub and tokens.
 
+use std::collections::VecDeque;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use serde::Serialize;
@@ -74,6 +76,9 @@ pub const TOKEN_USER: &str = "user";
 /// #141 hold; it is still accepted but never minted.
 pub const TOKEN_JOB: &str = "job";
 pub const TOKEN_AGENT: &str = "agent";
+/// A browser's signed-in session on a trusted host (#230); the subject is the host.
+pub const TOKEN_SESSION: &str = "session";
+pub const SESSION_DAYS: i64 = 30;
 pub const SCOPE_HOOKS: &str = "hooks";
 pub const SCOPE_XAP: &str = "xap";
 /// `xherd credential` from the agent's session (R-684).
@@ -110,4 +115,72 @@ pub async fn mint_token(
         )
         .await?;
     Ok(token)
+}
+
+const LIMIT_FAILURES: usize = 5;
+const LIMIT_WINDOW_MS: Millis = 60_000;
+
+/// Failed credentials on proxied requests, in memory (#230, R4): 5 failures
+/// within 60 s block every credentialed proxied request for 60 s. One counter
+/// for all clients, since they share the proxy's address. The mutex is held
+/// only for a few steps, never across an `.await`.
+#[derive(Default)]
+pub struct AuthLimit(Mutex<LimitState>);
+
+#[derive(Default)]
+struct LimitState {
+    fails: VecDeque<Millis>,
+    blocked_until: Millis,
+}
+
+impl AuthLimit {
+    pub fn blocked(&self, now: Millis) -> bool {
+        now < self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .blocked_until
+    }
+
+    pub fn fail(&self, now: Millis) {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        while s.fails.front().is_some_and(|t| now - t >= LIMIT_WINDOW_MS) {
+            s.fails.pop_front();
+        }
+        s.fails.push_back(now);
+        if s.fails.len() >= LIMIT_FAILURES {
+            s.blocked_until = now + LIMIT_WINDOW_MS;
+            s.fails.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn five_failures_in_a_minute_block_for_a_minute() {
+        let l = AuthLimit::default();
+        for i in 0..4 {
+            l.fail(i * 1000);
+            assert!(!l.blocked(i * 1000));
+        }
+        l.fail(4000);
+        assert!(l.blocked(4001));
+        assert!(l.blocked(63_999));
+        assert!(!l.blocked(64_000));
+        l.fail(64_000);
+        assert!(!l.blocked(64_001), "the count starts again after a block");
+    }
+
+    #[test]
+    fn old_failures_expire() {
+        let l = AuthLimit::default();
+        for i in 0..4 {
+            l.fail(i);
+        }
+        l.fail(60_000);
+        assert!(!l.blocked(60_001));
+    }
 }
