@@ -3392,6 +3392,28 @@ async fn trusted_hosts_follow_a_config_save_and_revoke_their_sessions() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn the_remote_finding_counts_paired_devices() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let detail = |v: &Value| {
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == "remote")
+            .unwrap()["detail"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (_, v) = status_of(&r.app, get("/api/v1/security").body(Body::empty()).unwrap()).await;
+    assert!(detail(&v).contains("0 paired device(s), which have steering rights only"));
+    mint_device(&r, BOX).await;
+    mint_device(&r, BOX).await;
+    let (_, v) = status_of(&r.app, get("/api/v1/security").body(Body::empty()).unwrap()).await;
+    assert!(detail(&v).contains("2 paired device(s), which have steering rights only"));
+}
+
 // ---- device cookie (#230 part 2, T05) -------------------------------------------
 
 async fn mint_device(r: &Remote, host: &str) -> String {
