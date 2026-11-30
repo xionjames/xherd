@@ -68,6 +68,11 @@ fn done(id: &str, sha: &str) -> Commit {
 /// `SC-1` with two commits recorded as done (`C01`, `C02`). The job is
 /// running; nothing is pushed.
 async fn setup() -> T {
+    setup_with(false).await
+}
+
+/// As `setup`; with `memory`, the job has a shared-memory proposal waiting.
+async fn setup_with(memory: bool) -> T {
     let home = tempfile::tempdir().unwrap();
     let ws = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -117,6 +122,19 @@ async fn setup() -> T {
     a.base = Some("main".into());
     a.branch = "SC-1".into();
     a.commits = vec![done("C01", &shas[0]), done("C02", &shas[1])];
+    if memory {
+        std::fs::write(
+            wt.join(".xherd/AGENTS.proposed.md"),
+            "# Agents\n- run `make t`\n",
+        )
+        .unwrap();
+        a.memory_proposal = Some(xherd_core::job::MemoryProposal {
+            file: "./.xherd/AGENTS.proposed.md".into(),
+            reason: "Adds the test command".into(),
+            at: 0,
+            agent: None,
+        });
+    }
     let id = d.create_job(a).await.unwrap().id;
     for _ in 0..200 {
         if d.action("SC-1", UserAction::Get).await.unwrap().status == Status::Running {
@@ -389,5 +407,53 @@ async fn a_refused_push_leaves_the_job_unchanged() {
     assert_eq!(refusal(&t).await, "push_failed");
     assert_eq!(git(&t.bare(), &["rev-parse", "SC-1"]), theirs);
     assert_eq!(pushed_flags(&t).await, vec![Some(true), Some(false)]);
+    assert_eq!(push_events(&t).await, 0);
+}
+
+/// The sha recorded for the shared-memory commit `M01`.
+async fn memory_sha(t: &T) -> String {
+    get(t)
+        .await
+        .commits
+        .iter()
+        .find(|c| c.id == "M01")
+        .and_then(|c| c.sha.clone())
+        .expect("M01 recorded")
+}
+
+/// Accepting shared memory after the branch was pushed (the job watches its
+/// PR): xherd pushes the new commit, no agent stop needed.
+#[tokio::test]
+async fn a_memory_accept_after_the_push_pushes_it() {
+    let t = setup_with(true).await;
+    git(&t.wt(), &["push", "-q", "origin", "SC-1"]);
+    stopped(&t, 1).await;
+
+    t.d.memory_accept("SC-1", None).await.unwrap();
+    let m01 = memory_sha(&t).await;
+    for _ in 0..200 {
+        if pushed_flags(&t).await == [Some(true), Some(true), Some(true)] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(git(&t.bare(), &["rev-parse", "SC-1"]), m01);
+    assert_eq!(push_events(&t).await, 1);
+    assert_eq!(
+        pushed_flags(&t).await,
+        vec![Some(true), Some(true), Some(true)]
+    );
+}
+
+/// Before the first push the ship step takes the commit along: nothing is
+/// pushed behind the user's back.
+#[tokio::test]
+async fn a_memory_accept_before_the_first_push_does_not_push() {
+    let t = setup_with(true).await;
+    stopped(&t, 1).await;
+
+    t.d.memory_accept("SC-1", None).await.unwrap();
+    let _ = memory_sha(&t).await;
+    assert!(git(&t.bare(), &["branch", "--list", "SC-1"]).is_empty());
     assert_eq!(push_events(&t).await, 0);
 }

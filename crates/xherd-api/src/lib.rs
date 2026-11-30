@@ -2083,6 +2083,10 @@ async fn agent_action(
         let job = d.push(&id).await?;
         return Ok(Json(json!({"job": job})));
     }
+    if action == "memory-accept" {
+        let job = d.memory_accept(&id, b.text).await?;
+        return Ok(Json(json!({"job": job})));
+    }
     if action == "finish-local" {
         let job = d.finish_local(&id).await?;
         return Ok(Json(json!({"job": job})));
@@ -2106,7 +2110,6 @@ async fn agent_action(
             expect: b.expect.unwrap_or_default(),
             message: b.message,
         },
-        "memory-accept" => UserAction::MemoryAccept { text: b.text },
         "memory-dismiss" => UserAction::MemoryDismiss,
         "agent-memory-dismiss" => UserAction::AgentMemoryClear,
         "mark-done" => UserAction::MarkDone,
