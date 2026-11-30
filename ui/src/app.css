@@ -581,6 +581,11 @@ label.f.chk.top { align-items: flex-start; }
 .x a.cnt.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .x a.cnt.g { border-color: var(--gate-line); background: var(--gate-wash); }
 .x a.cnt.g b { color: var(--gate); }
+/* In the page head the counters are compact chips. */
+.x .pa .ctr { flex-wrap: nowrap; gap: 6px; }
+.x .pa a.cnt { flex: none; flex-direction: row; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 999px; }
+.x .pa a.cnt b { font-size: 14px; }
+.x .pa a.cnt .sub { display: none; }
 
 .jcols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
 .jcols.inbox { grid-template-columns: 380px minmax(0, 1fr); }

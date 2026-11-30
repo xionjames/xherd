@@ -1,10 +1,9 @@
 <script lang="ts">
-  // What the By stage layout shows above its body: the same counters as the
-  // list (`JobCounters`, filter `?f=`) and the slots in use. What waits for
+  // What the By stage layout shows above its body: the filter `?f=` (counters
+  // are in the page head) and the slots in use. What waits for
   // you is in the Inbox. The filtered jobs, newest activity first, go to the
   // view's `children`.
   import type { Snippet } from 'svelte';
-  import JobCounters from './JobCounters.svelte';
   import { app } from '../lib/store.svelte';
   import { route } from '../lib/router.svelte';
   import { filterJobs, isFilter, type JobFilter } from '../lib/jobs';
@@ -19,7 +18,6 @@
 </script>
 
 <div class="stack">
-  <JobCounters {agents} />
   {#if slots}<div class="row"><span class="grow"></span><span class="muted num">{busy} of {slots} slots busy</span></div>{/if}
   {@render children(shown)}
 </div>

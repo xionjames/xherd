@@ -3,6 +3,7 @@
   // `lib/herdViews.ts`). Each view draws the whole body; the page keeps the
   // title, the Layout switch and the kill switch.
   import PageHead from '../components/PageHead.svelte';
+  import JobCounters from '../components/JobCounters.svelte';
   import Seg from '../components/Seg.svelte';
   import Dialog from '../components/Dialog.svelte';
   import { app } from '../lib/store.svelte';
@@ -37,6 +38,7 @@
 
 <PageHead title="Jobs">
   {#snippet actions()}
+    <JobCounters {agents} />
     <Seg label="Layout" value={view.id} onchange={setLayout}
       options={views.map((v) => ({ value: v.id, label: v.label }))} />
     {#if pausable}<button class="btn" onclick={() => (confirmPause = true)} title="Kill switch: pause every running and queued job now">Pause all</button>{/if}

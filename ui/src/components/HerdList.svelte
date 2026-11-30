@@ -3,7 +3,6 @@
   // by what you must do (Needs you · Running · Waiting; Done hidden until
   // asked), each job with its stage track, and who in the team is busy.
   import StageTrack from './StageTrack.svelte';
-  import JobCounters from './JobCounters.svelte';
   import TicketPill from './TicketPill.svelte';
   import Seg from './Seg.svelte';
   import { href, route, go } from '../lib/router.svelte';
@@ -50,8 +49,6 @@
 </script>
 
 <div class="stack">
-  <JobCounters {agents} />
-
   <div class="row">
     {#if filter !== 'all'}<a class="btn ghost sm" href={href('/')}>Show all</a>{/if}
     <span class="grow"></span>
