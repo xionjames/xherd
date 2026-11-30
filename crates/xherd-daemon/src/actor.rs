@@ -4157,6 +4157,35 @@ impl Actor {
             .map_err(|e| refuse("flow", e))?
             .trim_end()
             .to_string();
+        self.switch_flow(
+            FLOW_FEATURE,
+            "spec",
+            command,
+            stage_agents,
+            fresh_checks,
+            agents,
+            "promoted to feature",
+        )
+        .await;
+        Ok(())
+    }
+
+    /// The tail shared by every flow switch (R5): drop the open commit
+    /// proposals, end the session and restart the job at `stage` of `flow` in
+    /// a new session that types `command`. The worktree, branch, done commits
+    /// and `memory.md` stay.
+    #[allow(clippy::too_many_arguments)]
+    async fn switch_flow(
+        &mut self,
+        flow: &str,
+        stage: &str,
+        command: String,
+        stage_agents: &BTreeMap<String, xherd_core::agent_def::StageAgent>,
+        fresh_checks: &BTreeSet<String>,
+        agents: &BTreeMap<String, xherd_core::agent_def::JobAgent>,
+        drop_reason: &str,
+    ) {
+        let from = self.job.flow.clone();
         let open: Vec<String> = self
             .job
             .commits
@@ -4171,7 +4200,7 @@ impl Actor {
             self.log(
                 None,
                 "commit-dropped",
-                Some(json!({"id": id, "reason": "promoted to feature"})),
+                Some(json!({"id": id, "reason": drop_reason})),
             )
             .await;
             self.write_commit_progress(&id);
@@ -4180,8 +4209,8 @@ impl Actor {
             self.end_session().await;
         }
         self.job.gate = None;
-        self.job.flow = Some(FLOW_FEATURE.to_string());
-        self.job.stage = Some("spec".to_string());
+        self.job.flow = Some(flow.to_string());
+        self.job.stage = Some(stage.to_string());
         self.job.stage_agents = stage_agents.clone();
         self.job.fresh_checks = fresh_checks.clone();
         for (id, a) in agents {
@@ -4197,7 +4226,12 @@ impl Actor {
         self.job.next_prompt = Some(command);
         self.write_instructions().await;
         self.job.fire(Trigger::Promote, self.now());
-        Ok(())
+        self.log(
+            None,
+            "flow-switched",
+            Some(json!({"from": from, "to": flow, "stage": stage})),
+        )
+        .await;
     }
 
     /// Remove the agent's worktree (R14): `git worktree remove --force` as the
