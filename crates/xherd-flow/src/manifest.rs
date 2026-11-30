@@ -92,6 +92,10 @@ pub struct InstallSet {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Flow {
+    /// One line telling what the flow is for; triage shows it to the agent
+    /// and the UI shows it as a hint. Flows without one are not candidates.
+    #[serde(default)]
+    pub description: Option<String>,
     /// First prompt: `{prefix}`, `{key}`, `{prompt}`.
     pub start: String,
     pub stages: Vec<StageDef>,
@@ -401,6 +405,19 @@ impl Pack {
 
     pub fn flow(&self, name: &str) -> Option<&Flow> {
         self.flows.get(name)
+    }
+
+    /// The flows triage may pick from: those with a description, never the
+    /// `auto` flow itself. Returns `(name, description)` in name order.
+    pub fn triage_candidates(&self) -> Vec<(&str, &str)> {
+        let mut v: Vec<(&str, &str)> = self
+            .flows
+            .iter()
+            .filter(|(name, _)| name.as_str() != "auto")
+            .filter_map(|(name, f)| Some((name.as_str(), f.description.as_deref()?)))
+            .collect();
+        v.sort_unstable();
+        v
     }
 
     /// Render a command template for `runtime` (fills `{prefix}`).
@@ -824,6 +841,24 @@ mod tests {
         Pack::parse(&format!(
             "name: t\nversion: 1.0.0\nprotocol: 1\ninstall: {{ rt: {{ prefix: '/t:' }} }}\nflows:\n  f:\n    start: '{{prefix}}go'\n    stages:\n{stages}"
         ))
+    }
+
+    #[test]
+    fn flow_description_and_triage_candidates() {
+        let stage = "      - { id: a, role: spec, class: critical, gate: { docs: [a.md] } }\n";
+        let p = Pack::parse(&format!(
+            "name: t\nversion: 1.0.0\nprotocol: 1\ninstall: {{ rt: {{ prefix: '/t:' }} }}\nflows:\n  \
+             zeta:\n    description: Fix a bug\n    start: '{{prefix}}go'\n    stages:\n{stage}  \
+             auto:\n    description: Pick\n    start: '{{prefix}}go'\n    stages:\n{stage}  \
+             plain:\n    start: '{{prefix}}go'\n    stages:\n{stage}  \
+             alpha:\n    description: Add a feature\n    start: '{{prefix}}go'\n    stages:\n{stage}"
+        ))
+        .unwrap();
+        assert_eq!(p.flow("plain").unwrap().description, None);
+        assert_eq!(
+            p.triage_candidates(),
+            [("alpha", "Add a feature"), ("zeta", "Fix a bug")]
+        );
     }
 
     #[test]
