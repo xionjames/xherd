@@ -3610,3 +3610,245 @@ async fn a_device_sees_a_reduced_state() {
     let (_, v) = status_of(&r.app, with_cookie("GET", "/api/v1/state", &session)).await;
     assert!(v["config"].get("port").is_some());
 }
+
+// ---- pairing routes (#230 part 2, T07) ------------------------------------------
+
+fn pair_req(code: &str, name: &str, origin: Option<&str>) -> Request<Body> {
+    let mut b = proxied("POST", "/api/v1/pair").header("content-type", "application/json");
+    if let Some(o) = origin {
+        b = b.header("origin", o);
+    }
+    b.body(Body::from(json!({"code": code, "name": name}).to_string()))
+        .unwrap()
+}
+
+fn user_req(r: &Remote, method: &str, uri: &str, body: Value) -> Request<Body> {
+    proxied(method, uri)
+        .header("authorization", format!("Bearer {}", r.user))
+        .header("origin", origin())
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_code_pairs_a_device_and_the_cookie_steers() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    // The user asks for a code; the answer carries the URL and a QR image.
+    let (s, v) = status_of(
+        &r.app,
+        user_req(&r, "POST", "/api/v1/devices/pair", json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let code = v["code"].as_str().unwrap().to_string();
+    assert_eq!(v["url"], json!(format!("https://{BOX}/#/pair/{code}")));
+    assert!(v["qrSvg"].as_str().unwrap().contains("<svg"));
+    // The phone redeems it with no credential.
+    let res = r
+        .app
+        .clone()
+        .oneshot(pair_req(&code, "Pixel", Some(&origin())))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let sets: Vec<String> = res
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect();
+    assert_eq!(sets.len(), 2, "{sets:?}");
+    let device = sets
+        .iter()
+        .find(|c| c.starts_with("xherd_device=xh_"))
+        .unwrap();
+    for attr in [
+        "HttpOnly",
+        "Secure",
+        "SameSite=Strict",
+        "Path=/",
+        "Max-Age=7776000",
+    ] {
+        assert!(device.contains(attr), "{attr} in {device}");
+    }
+    assert!(sets.iter().any(|c| c.starts_with("xherd_session=;")));
+    // The cookie is a device named Pixel; the code is used up.
+    let cookie = device.split(';').next().unwrap();
+    let (s, v) = status_of(&r.app, with_cookie("GET", "/api/v1/session", cookie)).await;
+    assert_eq!(
+        (s, v),
+        (
+            StatusCode::OK,
+            json!({"session": false, "device": true, "name": "Pixel"})
+        )
+    );
+    let (s, v) = status_of(&r.app, pair_req(&code, "Again", Some(&origin()))).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::UNAUTHORIZED, json!("bad_code"))
+    );
+}
+
+#[tokio::test]
+async fn redeeming_needs_a_trusted_host_an_origin_and_a_right_code() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let code = r.d.pair_code(Some(BOX)).unwrap().code;
+    let code_of = |(s, v): (StatusCode, Value)| (s, v["code"].as_str().unwrap_or("").to_string());
+    // No Origin, a local request, an untrusted Host.
+    let got = code_of(status_of(&r.app, pair_req(&code, "x", None)).await);
+    assert_eq!(got, (StatusCode::FORBIDDEN, "bad_origin".into()));
+    let mut local = pair_req(&code, "x", Some(&origin()));
+    *local.headers_mut() = {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("host", "127.0.0.1:4740".parse().unwrap());
+        h.insert("content-type", "application/json".parse().unwrap());
+        h
+    };
+    let got = code_of(status_of(&r.app, local).await);
+    assert_eq!(got, (StatusCode::FORBIDDEN, "not_proxied".into()));
+    // A bad name is the phone's mistake and keeps the code.
+    let got = code_of(status_of(&r.app, pair_req(&code, "  ", Some(&origin()))).await);
+    assert_eq!(got, (StatusCode::UNPROCESSABLE_ENTITY, "bad_name".into()));
+    // None counted as a failed attempt: four wrong codes, then the right one.
+    for _ in 0..4 {
+        let got = code_of(status_of(&r.app, pair_req("WRONGCODE0", "x", Some(&origin()))).await);
+        assert_eq!(got, (StatusCode::UNAUTHORIZED, "bad_code".into()));
+    }
+    let (s, _) = status_of(&r.app, pair_req(&code, "ok", Some(&origin()))).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn wrong_pairing_codes_are_limited() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let code = r.d.pair_code(Some(BOX)).unwrap().code;
+    for _ in 0..5 {
+        let (s, _) = status_of(&r.app, pair_req("WRONGCODE0", "x", Some(&origin()))).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+    }
+    let (s, v) = status_of(&r.app, pair_req(&code, "x", Some(&origin()))).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::TOO_MANY_REQUESTS, json!("too_many_attempts"))
+    );
+}
+
+#[tokio::test]
+async fn devices_are_listed_and_revoked_by_the_user_only() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let code = r.d.pair_code(Some(BOX)).unwrap().code;
+    let token = r.d.redeem_pair(&code, BOX, "Pixel").await.unwrap();
+    let cookie = format!("xherd_device={token}");
+    // A device cannot pair, list or revoke.
+    for (m, p) in [
+        ("POST", "/api/v1/devices/pair"),
+        ("GET", "/api/v1/devices"),
+        ("DELETE", "/api/v1/devices/x"),
+        ("POST", "/api/v1/user-token/rotate"),
+        ("DELETE", "/api/v1/sessions"),
+    ] {
+        let (s, v) = status_of(&r.app, with_cookie(m, p, &cookie)).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only")),
+            "{m} {p}"
+        );
+    }
+    let (s, v) = status_of(&r.app, user_req(&r, "GET", "/api/v1/devices", json!({}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let list = v["devices"].as_array().unwrap();
+    assert_eq!((list.len(), list[0]["name"].clone()), (1, json!("Pixel")));
+    let id = list[0]["id"].as_str().unwrap().to_string();
+    let path = format!("/api/v1/devices/{id}");
+    let (s, _) = status_of(&r.app, user_req(&r, "DELETE", &path, json!({}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v) = status_of(&r.app, user_req(&r, "DELETE", &path, json!({}))).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::NOT_FOUND, json!("unknown_device"))
+    );
+    let (s, _) = status_of(&r.app, with_cookie("GET", "/api/v1/session", &cookie)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn pairing_needs_a_trusted_host() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let (s, v) = status_of(
+        &r.app,
+        user_req(
+            &r,
+            "POST",
+            "/api/v1/devices/pair",
+            json!({"host": "evil.example"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("unknown_host"))
+    );
+}
+
+#[tokio::test]
+async fn sign_out_and_sign_in_clear_the_other_cookie_and_tell_sockets() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let mut rx = r.d.revocations.subscribe();
+    rx.mark_unchanged();
+    // Sign out of a device: revoked, both cookies cleared, sockets told.
+    let res = r
+        .app
+        .clone()
+        .oneshot(device_req("DELETE", "/api/v1/session", &device))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let sets: Vec<_> = res.headers().get_all("set-cookie").iter().collect();
+    assert_eq!(sets.len(), 2);
+    assert!(rx.has_changed().unwrap());
+    let (s, _) = status_of(&r.app, device_req("GET", "/api/v1/session", &device)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // Sign-in also clears a device cookie.
+    let res = r
+        .app
+        .clone()
+        .oneshot(sign_in_req(&r.user, Some(&origin())))
+        .await
+        .unwrap();
+    let sets: Vec<_> = res
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect();
+    assert_eq!(sets.len(), 2, "{sets:?}");
+    assert!(sets.iter().any(|c| c.starts_with("xherd_device=;")));
+    // Sign out of every session tells sockets too.
+    rx.mark_unchanged();
+    let (s, _) = status_of(
+        &r.app,
+        user_req(&r, "DELETE", "/api/v1/sessions", json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(rx.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn rotating_the_user_token_never_returns_it_and_ends_the_old_one() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let (s, v) = status_of(
+        &r.app,
+        user_req(&r, "POST", "/api/v1/user-token/rotate", json!({})),
+    )
+    .await;
+    assert_eq!((s, v.clone()), (StatusCode::OK, json!({"ok": true})));
+    // The old token, the sessions and the devices no longer work.
+    let (s, _) = status_of(&r.app, user_req(&r, "GET", "/api/v1/devices", json!({}))).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let session = format!("xherd_session={}", r.session);
+    let (s, _) = status_of(&r.app, with_cookie("GET", "/api/v1/jobs", &session)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}

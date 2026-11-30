@@ -150,6 +150,11 @@ pub fn router(d: Daemon) -> Router {
             get(session_info).post(sign_in).delete(sign_out),
         )
         .route("/api/v1/sessions", delete(sign_out_all))
+        .route("/api/v1/pair", post(redeem_pair))
+        .route("/api/v1/devices", get(devices_list))
+        .route("/api/v1/devices/pair", post(device_pair))
+        .route("/api/v1/devices/{id}", delete(device_revoke))
+        .route("/api/v1/user-token/rotate", post(rotate_user_token))
         .route("/api/v1/config", get(get_config).put(put_config))
         .route("/api/v1/checks", get(checks))
         .route("/api/v1/security", get(security))
@@ -1007,9 +1012,17 @@ impl FromRequestParts<Daemon> for Auth {
     }
 }
 
-/// `{"session": true}` when the request is a signed-in browser session.
-async fn session_info(auth: Auth) -> Json<Value> {
-    Json(json!({"session": matches!(auth, Auth::Session { .. })}))
+/// `{"session": bool, "device": bool, "name"?: string}`: what the credential is
+/// and, for a device, the name it was paired under.
+async fn session_info(auth: Auth, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    Ok(Json(match auth {
+        Auth::Session { .. } => json!({"session": true, "device": false}),
+        Auth::Device { id } => {
+            let name = d.devices().await?.into_iter().find(|x| x.id == id);
+            json!({"session": false, "device": true, "name": name.map(|x| x.name)})
+        }
+        Auth::Local | Auth::Bearer => json!({"session": false, "device": false}),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -1017,14 +1030,11 @@ struct SignIn {
     token: String,
 }
 
-/// Sign in with the user token: a session cookie for the request's host.
-/// Cookies on the request are ignored, so a stale one cannot lock sign-in out.
-async fn sign_in(
-    mut parts: Parts,
-    State(d): State<Daemon>,
-    Json(body): Json<SignIn>,
-) -> ApiResult<Response> {
-    let host = if peer_local(&mut parts, &d).await {
+/// The trusted host of a request that may sign in or pair: a local peer on a
+/// trusted `Host`, with its `Origin`, and not blocked by the failure limiter.
+/// Cookies on the request are ignored, so a stale one cannot lock it out.
+async fn proxied_host(parts: &mut Parts, d: &Daemon) -> Result<String, ApiError> {
+    let host = if peer_local(parts, d).await {
         host_of(&parts.headers).filter(|h| d.settings.get().trusted_hosts.contains(h))
     } else {
         None
@@ -1033,7 +1043,7 @@ async fn sign_in(
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "not_proxied",
-            "sign-in is only for requests through a trusted host",
+            "this is only for requests through a trusted host",
         ));
     };
     if !origin_matches(&parts.headers, &host)? {
@@ -1043,14 +1053,24 @@ async fn sign_in(
             "this request needs an Origin header",
         ));
     }
-    let now = d.clock.now();
-    if d.auth_limit.blocked(now) {
+    if d.auth_limit.blocked(d.clock.now()) {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many_attempts",
             "too many failed attempts, try again in a minute",
         ));
     }
+    Ok(host)
+}
+
+/// Sign in with the user token: a session cookie for the request's host.
+async fn sign_in(
+    mut parts: Parts,
+    State(d): State<Daemon>,
+    Json(body): Json<SignIn>,
+) -> ApiResult<Response> {
+    let host = proxied_host(&mut parts, &d).await?;
+    let now = d.clock.now();
     let row = d
         .store
         .find_token(&hash_token(&body.token))
@@ -1071,26 +1091,39 @@ async fn sign_in(
         "xherd_session={session}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={}",
         SESSION_DAYS * 86_400
     );
+    // Signing in as the user drops a device cookie of this browser.
     let mut res = Json(json!({"ok": true})).into_response();
-    res.headers_mut().insert(
+    let h = res.headers_mut();
+    h.append(
         header::SET_COOKIE,
         header::HeaderValue::from_str(&cookie).map_err(ApiError::internal)?,
+    );
+    h.append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_static(CLEAR_DEVICE_COOKIE),
     );
     Ok(res)
 }
 
-/// Revoke the current session (when there is one) and clear the cookie.
+/// Revoke the current session or device (when there is one) and clear both
+/// cookies; open sockets of it close (R9a).
 async fn sign_out(auth: Auth, State(d): State<Daemon>) -> ApiResult<Response> {
-    if let Auth::Session { id } = auth {
+    if let Auth::Session { id } | Auth::Device { id } = auth {
         d.store
             .revoke_token_id(&id, d.clock.now())
             .await
             .map_err(ApiError::internal)?;
+        d.revoked();
     }
     let mut res = Json(json!({"ok": true})).into_response();
-    res.headers_mut().insert(
+    let h = res.headers_mut();
+    h.append(
         header::SET_COOKIE,
         header::HeaderValue::from_static(CLEAR_SESSION_COOKIE),
+    );
+    h.append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_static(CLEAR_DEVICE_COOKIE),
     );
     Ok(res)
 }
@@ -1102,7 +1135,98 @@ async fn sign_out_all(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>
         .revoke_kind(TOKEN_SESSION, d.clock.now())
         .await
         .map_err(ApiError::internal)?;
+    d.revoked();
     Ok(Json(json!({"revoked": n})))
+}
+
+// ---- paired devices (#230 part 2) -----------------------------------------------
+
+#[derive(Deserialize)]
+struct PairBody {
+    host: Option<String>,
+}
+
+/// A new pairing code with its URL and QR code (R1, R2). Full rights only.
+async fn device_pair(
+    _: User,
+    State(d): State<Daemon>,
+    body: Option<Json<PairBody>>,
+) -> ApiResult<Json<Value>> {
+    let host = body.and_then(|Json(b)| b.host);
+    let p = d.pair_code(host.as_deref())?;
+    let qr = xherd_daemon::devices::qr_svg(&p.url)?;
+    let mut v = serde_json::to_value(&p).map_err(ApiError::internal)?;
+    v["qrSvg"] = json!(qr);
+    Ok(Json(v))
+}
+
+async fn devices_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"devices": d.devices().await?})))
+}
+
+async fn device_revoke(
+    _: User,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    d.revoke_device(&id).await.map_err(|e| {
+        if e.code == "unknown_device" {
+            ApiError::new(StatusCode::NOT_FOUND, e.code, e.message)
+        } else {
+            e.into()
+        }
+    })?;
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct RedeemBody {
+    code: String,
+    name: String,
+}
+
+/// Redeem a pairing code: a device cookie for the request's host (R3). It
+/// takes no credential, so it repeats `sign_in`'s guards; a wrong code counts
+/// as a failed attempt. The response also clears a session cookie.
+async fn redeem_pair(
+    mut parts: Parts,
+    State(d): State<Daemon>,
+    Json(body): Json<RedeemBody>,
+) -> ApiResult<Response> {
+    let host = proxied_host(&mut parts, &d).await?;
+    let token = d
+        .redeem_pair(&body.code, &host, &body.name)
+        .await
+        .map_err(|e| {
+            if e.code == "bad_code" {
+                d.auth_limit.fail(d.clock.now());
+                ApiError::new(StatusCode::UNAUTHORIZED, e.code, e.message)
+            } else {
+                e.into()
+            }
+        })?;
+    let cookie = format!(
+        "xherd_device={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={}",
+        DEVICE_IDLE_DAYS * 86_400
+    );
+    let mut res = Json(json!({"ok": true})).into_response();
+    let h = res.headers_mut();
+    h.append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_str(&cookie).map_err(ApiError::internal)?,
+    );
+    h.append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_static(CLEAR_SESSION_COOKIE),
+    );
+    Ok(res)
+}
+
+/// Rotate the user token (R10). The new token is never returned: it is in
+/// `config.json` for the CLI.
+async fn rotate_user_token(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    d.rotate_user_token().await?;
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn profiles_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
