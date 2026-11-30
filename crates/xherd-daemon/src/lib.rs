@@ -288,6 +288,9 @@ pub struct Daemon {
     pub auth_limit: Arc<support::AuthLimit>,
     /// The one live pairing code, memory only (#230, R1).
     pub pairing: Arc<std::sync::Mutex<Option<devices::LiveCode>>>,
+    /// Bumped on every revocation of a session, device or user token; open
+    /// websockets re-check their credential when it changes (#230, R9).
+    pub revocations: Arc<tokio::sync::watch::Sender<u64>>,
 }
 
 /// `GET /runtimes/{name}/models`.
@@ -306,9 +309,25 @@ impl Daemon {
     /// returns how many. Run at start and after each config save.
     pub async fn revoke_untrusted_sessions(&self) -> Result<usize, xherd_store::StoreError> {
         let keep = self.settings.get().trusted_hosts.clone();
-        self.store
-            .revoke_kind_except(support::TOKEN_SESSION, &keep, self.clock.now())
-            .await
+        let now = self.clock.now();
+        let mut n = self
+            .store
+            .revoke_kind_except(support::TOKEN_SESSION, &keep, now)
+            .await?;
+        // A device is bound to its host the same way (R9).
+        n += self
+            .store
+            .revoke_kind_except(support::TOKEN_DEVICE, &keep, now)
+            .await?;
+        if n > 0 {
+            self.revoked();
+        }
+        Ok(n)
+    }
+
+    /// Tell open websockets that a credential was revoked (R9, R9a).
+    pub fn revoked(&self) {
+        self.revocations.send_modify(|n| *n += 1);
     }
 
     /// Prepare the data root, migrate config and database, load plugins and
@@ -496,6 +515,7 @@ impl Daemon {
             restart: Arc::default(),
             auth_limit: Arc::default(),
             pairing: Arc::default(),
+            revocations: Arc::new(tokio::sync::watch::channel(0).0),
             chat: chat_hubs,
             runtimes,
         };

@@ -4,7 +4,9 @@
 use serde::Serialize;
 use xherd_core::Millis;
 
-use crate::support::{PAIR_CODE_MS, SCOPE_STEER, TOKEN_DEVICE, generate_token, hash_token};
+use crate::support::{
+    PAIR_CODE_MS, SCOPE_STEER, TOKEN_DEVICE, TOKEN_SESSION, TOKEN_USER, generate_token, hash_token,
+};
 use crate::{ActionError, Daemon};
 
 fn err(code: &'static str, message: impl Into<String>) -> ActionError {
@@ -214,6 +216,51 @@ impl Daemon {
         {
             return Err(err("unknown_device", format!("no paired device {id}")));
         }
+        self.revoked();
+        Ok(())
+    }
+
+    /// Rotate the user token (R10): a new token goes into `config.json` and
+    /// the store, and the old one, every session and every device are
+    /// revoked, so their websockets close.
+    pub async fn rotate_user_token(&self) -> Result<(), ActionError> {
+        let token = generate_token();
+        {
+            // Held from reading the config to saving it (not across an await).
+            let _w = self.config_write.lock().unwrap_or_else(|e| e.into_inner());
+            let mut c = self.saved_config()?;
+            c.user_token = Some(token.clone());
+            c.save(&self.paths.config())
+                .map_err(|e| err("io", e.to_string()))?;
+        }
+        let old: Vec<String> = self
+            .store
+            .list_tokens(TOKEN_USER)
+            .await
+            .map_err(store)?
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        let now = self.clock.now();
+        self.store
+            .insert_token(
+                &xherd_core::new_id(),
+                TOKEN_USER,
+                None,
+                None,
+                &["*"],
+                &hash_token(&token),
+                now,
+            )
+            .await
+            .map_err(store)?;
+        for id in old {
+            self.store.revoke_token_id(&id, now).await.map_err(store)?;
+        }
+        for kind in [TOKEN_SESSION, TOKEN_DEVICE] {
+            self.store.revoke_kind(kind, now).await.map_err(store)?;
+        }
+        self.revoked();
         Ok(())
     }
 }

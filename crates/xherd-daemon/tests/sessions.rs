@@ -79,6 +79,24 @@ async fn sessions_of_a_host_that_is_no_longer_trusted_are_revoked() {
 }
 
 #[tokio::test]
+async fn revoking_sessions_bumps_the_revocation_counter_only_when_one_goes() {
+    let home = tempfile::tempdir().unwrap();
+    let d = start(home.path(), &["a.example.com"], Arc::new(SystemClock)).await;
+    session(&d, "a.example.com", "sa").await;
+    let rx = d.revocations.subscribe();
+    assert_eq!(d.revoke_untrusted_sessions().await.unwrap(), 0);
+    assert!(!rx.has_changed().unwrap());
+
+    d.save_config(ConfigPatch {
+        trusted_hosts: Some(vec![]),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(d.revoke_untrusted_sessions().await.unwrap(), 1);
+    assert!(rx.has_changed().unwrap());
+}
+
+#[tokio::test]
 async fn sessions_of_an_untrusted_host_are_revoked_at_start_and_the_user_token_is_kept() {
     let home = tempfile::tempdir().unwrap();
     let d = start(home.path(), &["a.example.com"], Arc::new(SystemClock)).await;

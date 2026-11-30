@@ -193,3 +193,93 @@ async fn only_devices_can_be_revoked_by_this_call() {
     );
     assert!(d.store.token_live("s1").await.unwrap());
 }
+
+async fn pair(d: &Daemon, host: &str, name: &str) -> String {
+    let p = d.pair_code(Some(host)).unwrap();
+    d.redeem_pair(&p.code, host, name).await.unwrap()
+}
+
+async fn live(d: &Daemon, secret: &str) -> bool {
+    d.store
+        .find_token(&hash_token(secret))
+        .await
+        .unwrap()
+        .is_some_and(|t| !t.revoked)
+}
+
+#[tokio::test]
+async fn revoking_a_device_bumps_the_counter() {
+    let home = tempfile::tempdir().unwrap();
+    let d = start(home.path(), &[HOST], Arc::new(SystemClock)).await;
+    let rx = d.revocations.subscribe();
+    pair(&d, HOST, "Phone").await;
+    assert!(!rx.has_changed().unwrap(), "pairing is not a revocation");
+    let id = d.devices().await.unwrap()[0].id.clone();
+    d.revoke_device(&id).await.unwrap();
+    assert!(rx.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn host_removal_revokes_its_devices_and_bumps_the_counter() {
+    let home = tempfile::tempdir().unwrap();
+    let other = "other.example.com";
+    let d = start(home.path(), &[HOST, other], Arc::new(SystemClock)).await;
+    let a = pair(&d, HOST, "A").await;
+    let b = pair(&d, other, "B").await;
+    let mut rx = d.revocations.subscribe();
+
+    d.save_config(xherd_daemon::settings::ConfigPatch {
+        trusted_hosts: Some(vec![other.into()]),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(d.revoke_untrusted_sessions().await.unwrap(), 1);
+    assert!(!live(&d, &a).await);
+    assert!(live(&d, &b).await);
+    assert!(rx.has_changed().unwrap());
+    rx.borrow_and_update();
+
+    // Nothing left to revoke: no bump.
+    assert_eq!(d.revoke_untrusted_sessions().await.unwrap(), 0);
+    assert!(!rx.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn rotation_replaces_the_user_token_and_revokes_the_rest() {
+    let home = tempfile::tempdir().unwrap();
+    let d = start(home.path(), &[HOST], Arc::new(SystemClock)).await;
+    let old = d.config.user_token.clone().unwrap();
+    let device = pair(&d, HOST, "Phone").await;
+    d.store
+        .insert_token(
+            "s1",
+            xherd_daemon::support::TOKEN_SESSION,
+            Some(HOST),
+            None,
+            &["*"],
+            &hash_token("sess"),
+            1,
+        )
+        .await
+        .unwrap();
+    let rx = d.revocations.subscribe();
+
+    d.rotate_user_token().await.unwrap();
+
+    let new = d.saved_config().unwrap().user_token.unwrap();
+    assert_ne!(new, old);
+    assert!(live(&d, &new).await);
+    assert!(!live(&d, &old).await);
+    assert!(!live(&d, &device).await);
+    assert!(!live(&d, "sess").await);
+    assert!(rx.has_changed().unwrap());
+    // Only one live user row remains.
+    assert_eq!(
+        d.store
+            .list_tokens(xherd_daemon::support::TOKEN_USER)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
