@@ -21,6 +21,7 @@ pub mod backup;
 pub mod chat;
 pub mod checks;
 mod create;
+pub mod devices;
 pub mod driver;
 pub mod flow_plugin;
 pub mod git_access;
@@ -285,6 +286,8 @@ pub struct Daemon {
     pub restart: Arc<tokio::sync::Notify>,
     /// Failed credentials on proxied requests (#230, R4).
     pub auth_limit: Arc<support::AuthLimit>,
+    /// The one live pairing code, memory only (#230, R1).
+    pub pairing: Arc<std::sync::Mutex<Option<devices::LiveCode>>>,
 }
 
 /// `GET /runtimes/{name}/models`.
@@ -492,6 +495,7 @@ impl Daemon {
             loaded_plugins: Arc::new(loaded_plugins),
             restart: Arc::default(),
             auth_limit: Arc::default(),
+            pairing: Arc::default(),
             chat: chat_hubs,
             runtimes,
         };
