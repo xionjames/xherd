@@ -1,6 +1,6 @@
 # Remote access
 
-xherd answers on loopback only. To open it from a phone or another computer on your own private network, put a small HTTPS proxy on the machine that runs xherd, tell xherd the name the browser will use (`trustedHosts`), and sign in once per browser with your user token. This page covers that setup; the rules behind it are in the [security model](security.md#remote-access-through-a-proxy).
+xherd answers on loopback only. To open it from a phone or another computer on your own private network, put a small HTTPS proxy on the machine that runs xherd, tell xherd the name the browser will use (`trustedHosts`), and sign in once per browser with your user token, or pair a phone with a one-time code so it gets steering rights only. This page covers that setup; the rules behind it are in the [security model](security.md#remote-access-through-a-proxy).
 
 Read [what this does not do](#what-this-does-not-do) before you turn it on.
 
@@ -65,17 +65,31 @@ Open `https://box.tail1234.ts.net` in the browser. The sign-in screen asks for t
 
 Paste it. The browser stays signed in for 30 days. Settings → General → Remote access has **Sign out** while this browser holds a session.
 
+## Pair a phone
+
+A phone does not need your user token. Pair it with a one-time code and it gets **steering rights** only: it can see your jobs, read the chat and documents, and approve, request changes, answer, send, ask, finish, pause and resume, handle PR-comment decisions and TODOs. It has no Settings, no New job, no terminals, no files and no job actions beyond those.
+
+1. Do step 1 and 2 above (a proxy and a trusted host). Pairing works only through a trusted host.
+2. On the machine that runs xherd, open Settings → General → Devices and press **Pair a device**, or run `xherd pair` (`xherd pair --host box.tail1234.ts.net` when several hosts are trusted; the first one is the default). You get a link, a QR code and the code. In Docker: `docker exec -u xherd-daemon xherd xherd pair`.
+3. Scan the QR code with the phone (or open the link). The pairing screen asks for a device name (prefilled from the browser, 1–40 characters); press **Pair**.
+
+The code works once, for 10 minutes, and only for the host it was made for. A new code replaces the previous one. The code lives in memory only: restarting the daemon drops it. A wrong code counts toward the same limit as wrong sign-in tokens (five in a minute, then 429 for a minute).
+
+The phone's browser keeps the pairing in a cookie (`xherd_device`: `HttpOnly`, `Secure`, `SameSite=Strict`, 90 days). A device unused for 90 days is revoked the next time it is used. If a browser holds both a session and a device cookie, the device (fewer rights) wins.
+
 ## Take access away
 
 - Remove the host from `trustedHosts`: its sessions are revoked, and adding the host back does not bring them back.
+- Revoke a paired device in Settings → General → Devices (Revoke). Its open websockets close within a second, and so do those of any session or device you revoke by the means below.
+- Rotate the user token (Settings → Devices → Rotate the user token, or `xherd user-token --rotate`): a new token is saved in `config.json` and the old one, every browser session and every device stop working. Sign in again with the new token (`xherd user-token`); the local UI reloads by itself. The CLI reads the new token from `config.json`.
 - Sign out in Settings, or `DELETE /api/v1/sessions` ([HTTP API](../reference/http-api.md#sessions)) to end every browser session.
 - `xherd security check` shows a *Remote access* finding naming each trusted host.
 
 ## What this does not do
 
-- A signed-in browser has the same rights as the local user: approving, running actions, everything. There are no per-device rights, no device list and no way to revoke one device yet.
-- The user token cannot be rotated yet. Anyone who has it can sign in from a trusted host.
-- Websockets that are already open survive a sign-out until they reconnect.
+- A browser signed in with the user token has the same rights as the local user: approving, running actions, everything. Only a paired device is limited to steering.
+- A paired device is as safe as the phone. Anyone holding it can approve gates: revoke it when it is lost.
+- There is no pairing without a trusted host (no LAN mode), no `xherd login` for the CLI, and no device with full rights.
 - Opening a folder or the terminal handler from a remote browser still opens it on the daemon's machine, not on yours.
 - xherd does not serve HTTPS itself and does not bind beyond loopback. Changing `bind` is not a way to reach it remotely.
 - The proxy-header guard is partial. xherd counts `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Via` and `Tailscale-*` headers as proxy headers; a proxy that rewrites `Host` to a local name and adds none of them looks local to the daemon.

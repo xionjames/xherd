@@ -51,16 +51,19 @@ Setup is in [Remote access](remote.md). The rules:
 - A proxied request needs a credential, else 401 `auth_required`: a bearer user token, or the `xherd_session` cookie created for that same host. A session token is never accepted as a bearer, and the cookie is never accepted on a request that is not proxied. Sessions are rows in the database, stored as hashes, and last 30 days.
 - Its `Origin` must be absent or `https://<host>`; any other (including `null`) gets 403 `bad_origin`, websockets included. A cookie request that is not a `GET` or `HEAD`, or that upgrades to a websocket, must carry the matching `Origin`, so a request from another page in the same tailnet cannot ride on the cookie.
 - Sign-in (`POST /api/v1/session`) takes the user token. Wrong tokens, unknown bearers and invalid cookies on proxied requests count together: five in a minute and every proxied request with a credential gets 429 for a minute. Local requests are never limited.
-- Removing a host from `trustedHosts` revokes its sessions.
+- Removing a host from `trustedHosts` revokes its sessions and its paired devices.
+- **Devices.** A phone pairs with a one-time code (10 characters, valid 10 minutes, kept in memory only, one live code, bound to one trusted host, stored as a hash). Redeeming it needs a proxied request like sign-in; a wrong code counts in the same failure limiter. It creates a `device` token with the `steer` scope, stored as a hash with the host and the device name, sent in the `xherd_device` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, 90 days). A device unused for 90 days is revoked when next used.
+- **Steering rights.** A device is allowed only on the steer routes ([HTTP API](../reference/http-api.md#devices)): reading jobs and documents, the chat, and the job actions `send`, `ask`, `finish`, `approve`, `request-changes`, `pause`, `resume`, PR-comment decisions, TODOs and review marks. Everything else answers 403 `steer_only`, websockets included: settings, plugins and secrets, Git access, backups, files, terminals, actions, new jobs, cancel, mode, model and autonomy changes, shared memory and push. The routes are default-deny: a new route is closed to devices until it is marked as a steer route. A device can approve gates, including `pr-review`, like you can: treat a paired phone as yourself.
+- **Revocation.** Revoking a device or a session, removing its host, or rotating the user token closes its open websockets within a second. Rotation generates a new user token, revokes the old one, every session and every device. Each device and session websocket re-checks its token when a revocation happens.
 - `Via` and `Tailscale-*` headers count as proxy headers, like `Forwarded` and `X-Forwarded-*`. This guard is **partial**: a proxy that rewrites `Host` to a local name and adds none of those headers still gives local rights, because browsers leave `Origin` off same-origin `GET`s. Use a proxy that keeps `Host`.
 
-Limits of part one of remote access:
+Limits of remote access:
 
-- A signed-in browser has the local user's full rights. There is no device pairing, no limited scope and no per-device revoke.
-- The user token cannot be rotated, and open websockets survive sign-out until they reconnect.
+- A browser signed in with the user token has the local user's full rights; pair a phone instead to give it steering rights only.
+- A device is not a second factor: a stolen unlocked phone can approve gates until you revoke it.
 - `tailscale funnel`, or any proxy open to the internet, leaves the user token as the only defence. Use `tailscale serve`.
 
-`xherd security check` reports a *Remote access* finding: fine when `trustedHosts` is empty, a warning naming each host otherwise.
+`xherd security check` reports a *Remote access* finding: fine when `trustedHosts` is empty, a warning naming each host and the number of paired devices otherwise.
 
 ## Uploads and downloads
 
