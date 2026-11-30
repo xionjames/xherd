@@ -582,6 +582,18 @@ mod tests {
     }
 
     #[test]
+    fn builtin_has_descriptions_and_the_auto_flow() {
+        let p = crate::builtin();
+        let names: Vec<&str> = p.triage_candidates().iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["bugfix", "feature", "quick"]);
+        let auto = p.flow("auto").unwrap();
+        assert_eq!(auto.start, "{prefix}triage {key} {prompt}");
+        assert_eq!(auto.stages.len(), 1);
+        assert_eq!(auto.stages[0].id, "triage");
+        assert!(auto.stages[0].gate.is_none());
+    }
+
+    #[test]
     fn builtin_parses() {
         let p = crate::builtin();
         assert_eq!(p.name, "xherd");

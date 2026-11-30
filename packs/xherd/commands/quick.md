@@ -14,8 +14,9 @@ no `spec.md`, `design.md`, `tasks.md` or `review.md`: write none of them.
 1. Mark the stage: `xherd stage enter implement`.
 2. If there is a ticket, read it with the tracker tools you have (MCP server
    or CLI). If there is none, or you have no tools for it, use the
-   description given above. Write `.xherd/spec/ticket.md` (create the folder
-   if needed): what was asked, with its link. Promoting this job to the
+   description given above. If `.xherd/spec/ticket.md` already exists (a job
+   moved here by triage), read it and keep it; otherwise write it (create the
+   folder if needed): what was asked, with its link. Promoting this job to the
    feature flow later starts from this file.
 3. Look at the code the change touches (no more than that) and make the
    change. Keep it small: when it turns out to need a design, a data model

@@ -270,6 +270,9 @@ enum Cmd {
     /// XAP: mark the current stage.
     #[command(subcommand)]
     Stage(xap::StageCmd),
+    /// XAP: choose the flow of a job in triage.
+    #[command(subcommand)]
+    Triage(xap::TriageCmd),
     /// XAP: declare an approval gate.
     #[command(subcommand)]
     Gate(xap::GateCmd),
@@ -612,6 +615,7 @@ fn main() -> ExitCode {
             seq,
         }),
         Cmd::Stage(c) => xap::run(c.into(), json),
+        Cmd::Triage(c) => xap::run(c.into(), json),
         Cmd::Gate(c) => xap::run(c.into(), json),
         Cmd::Ask { text } => xap::run(xherd_core::xap::XapCmd::Ask { text }, json),
         Cmd::Tasks(c) => xap::run(c.into(), json),
