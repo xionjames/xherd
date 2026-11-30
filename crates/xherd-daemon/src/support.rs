@@ -109,6 +109,7 @@ pub async fn mint_token(
             &xherd_core::new_id(),
             kind,
             subject,
+            None,
             scopes,
             &hash_token(&token),
             now,

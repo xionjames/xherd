@@ -91,6 +91,27 @@ pub struct TokenRow {
     pub scopes: Vec<String>,
     pub revoked: bool,
     pub created_at: Millis,
+    /// A name the user gave it (a paired device).
+    pub label: Option<String>,
+    pub last_seen: Option<Millis>,
+}
+
+const TOKEN_COLS: &str = "SELECT id, kind, subject, scopes, revoked_at IS NOT NULL, created_at, label, last_seen FROM tokens";
+
+fn token_row(r: &rusqlite::Row) -> rusqlite::Result<TokenRow> {
+    let scopes: String = r.get(3)?;
+    Ok(TokenRow {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        subject: r.get(2)?,
+        scopes: serde_json::from_str(&scopes).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        revoked: r.get(4)?,
+        created_at: r.get(5)?,
+        label: r.get(6)?,
+        last_seen: r.get(7)?,
+    })
 }
 
 #[derive(Clone)]
@@ -1311,26 +1332,29 @@ impl Store {
 
     // ---- tokens (only hashes are stored) -------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn insert_token(
         &self,
         id: &str,
         kind: &str,
         subject: Option<&str>,
+        label: Option<&str>,
         scopes: &[&str],
         token_hash: &str,
         now: Millis,
     ) -> Result<()> {
-        let (id, kind, subject, hash) = (
+        let (id, kind, subject, label, hash) = (
             id.to_string(),
             kind.to_string(),
             subject.map(str::to_string),
+            label.map(str::to_string),
             token_hash.to_string(),
         );
         let scopes = serde_json::to_string(scopes)?;
         self.write(move |c| {
             c.execute(
-                "INSERT INTO tokens (id, kind, subject, scopes, token_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, kind, subject, scopes, hash, now],
+                "INSERT INTO tokens (id, kind, subject, label, scopes, token_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id, kind, subject, label, scopes, hash, now],
             )?;
             Ok(())
         })
@@ -1340,33 +1364,39 @@ impl Store {
     pub async fn find_token(&self, token_hash: &str) -> Result<Option<TokenRow>> {
         let hash = token_hash.to_string();
         self.read(move |c| {
-            let row = c
-                .query_row(
-                    "SELECT id, kind, subject, scopes, revoked_at IS NOT NULL, created_at FROM tokens WHERE token_hash = ?1",
-                    [hash],
-                    |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, Option<String>>(2)?,
-                            r.get::<_, String>(3)?,
-                            r.get::<_, bool>(4)?,
-                            r.get::<_, Millis>(5)?,
-                        ))
-                    },
-                )
-                .optional()?;
-            Ok(match row {
-                Some((id, kind, subject, scopes, revoked, created_at)) => Some(TokenRow {
-                    id,
-                    kind,
-                    subject,
-                    scopes: serde_json::from_str(&scopes)?,
-                    revoked,
-                    created_at,
-                }),
-                None => None,
-            })
+            Ok(c.query_row(
+                &format!("{TOKEN_COLS} WHERE token_hash = ?1"),
+                [hash],
+                token_row,
+            )
+            .optional()?)
+        })
+        .await
+    }
+
+    /// The live (not revoked) tokens of `kind`, oldest first.
+    pub async fn list_tokens(&self, kind: &str) -> Result<Vec<TokenRow>> {
+        let kind = kind.to_string();
+        self.read(move |c| {
+            let mut st = c.prepare(&format!(
+                "{TOKEN_COLS} WHERE kind = ?1 AND revoked_at IS NULL ORDER BY created_at, id"
+            ))?;
+            Ok(st
+                .query_map([kind], token_row)?
+                .collect::<std::result::Result<_, _>>()?)
+        })
+        .await
+    }
+
+    /// True while the token exists and is not revoked.
+    pub async fn token_live(&self, id: &str) -> Result<bool> {
+        let id = id.to_string();
+        self.read(move |c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tokens WHERE id = ?1 AND revoked_at IS NULL)",
+                [id],
+                |r| r.get(0),
+            )?)
         })
         .await
     }
@@ -1996,7 +2026,7 @@ mod tests {
     #[tokio::test]
     async fn tokens_by_hash_and_revocation() {
         let (_d, s) = open();
-        s.insert_token("t1", "agent", Some("a1"), &["hooks", "xap"], "h1", 1)
+        s.insert_token("t1", "agent", Some("a1"), None, &["hooks", "xap"], "h1", 1)
             .await
             .unwrap();
         let t = s.find_token("h1").await.unwrap().unwrap();
@@ -2016,7 +2046,9 @@ mod tests {
             ("s3", "session", None, "h3"),
             ("u1", "user", None, "h4"),
         ] {
-            s.insert_token(id, kind, subj, &["*"], h, 42).await.unwrap();
+            s.insert_token(id, kind, subj, None, &["*"], h, 42)
+                .await
+                .unwrap();
         }
         assert_eq!(s.find_token("h1").await.unwrap().unwrap().created_at, 42);
         assert!(s.revoke_token_id("s1", 50).await.unwrap());
@@ -2026,13 +2058,45 @@ mod tests {
         // s1 already revoked; s2 (not kept) and s3 (no subject) go.
         assert_eq!(s.revoke_kind_except("session", &keep, 60).await.unwrap(), 2);
         assert!(!s.find_token("h4").await.unwrap().unwrap().revoked);
-        s.insert_token("s4", "session", Some("a.ts.net"), &["*"], "h5", 70)
+        s.insert_token("s4", "session", Some("a.ts.net"), None, &["*"], "h5", 70)
             .await
             .unwrap();
         assert_eq!(s.revoke_kind_except("session", &keep, 80).await.unwrap(), 0);
         assert_eq!(s.revoke_kind("session", 90).await.unwrap(), 1);
         assert!(s.find_token("h5").await.unwrap().unwrap().revoked);
         assert!(!s.find_token("h4").await.unwrap().unwrap().revoked);
+    }
+
+    #[tokio::test]
+    async fn token_label_list_and_liveness() {
+        let (_d, s) = open();
+        s.insert_token(
+            "d1",
+            "device",
+            Some("h"),
+            Some("Phone"),
+            &["steer"],
+            "h1",
+            5,
+        )
+        .await
+        .unwrap();
+        s.insert_token("d2", "device", Some("h"), None, &["steer"], "h2", 6)
+            .await
+            .unwrap();
+        s.insert_token("s1", "session", Some("h"), None, &["*"], "h3", 7)
+            .await
+            .unwrap();
+        s.touch_token("d1", 9).await.unwrap();
+        let t = s.find_token("h1").await.unwrap().unwrap();
+        assert_eq!((t.label.as_deref(), t.last_seen), (Some("Phone"), Some(9)));
+        let ids = |v: Vec<TokenRow>| v.into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(s.list_tokens("device").await.unwrap()), ["d1", "d2"]);
+        assert!(s.token_live("d1").await.unwrap());
+        s.revoke_token_id("d1", 10).await.unwrap();
+        assert!(!s.token_live("d1").await.unwrap());
+        assert!(!s.token_live("nope").await.unwrap());
+        assert_eq!(ids(s.list_tokens("device").await.unwrap()), ["d2"]);
     }
 
     #[tokio::test]

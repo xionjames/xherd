@@ -188,6 +188,7 @@ fn end_to_end_replay_and_live_hooks() {
                     "t1",
                     "agent",
                     Some(&a.id),
+                    None,
                     &["hooks", "xap"],
                     &xherd_daemon::hash_token(token),
                     1,

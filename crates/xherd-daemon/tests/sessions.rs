@@ -29,6 +29,7 @@ async fn session(d: &Daemon, host: &str, secret: &str) {
             &xherd_core::new_id(),
             TOKEN_SESSION,
             Some(host),
+            None,
             &["*"],
             &hash_token(secret),
             d.clock.now(),

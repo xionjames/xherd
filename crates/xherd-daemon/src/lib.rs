@@ -350,6 +350,7 @@ impl Daemon {
                     &xherd_core::new_id(),
                     support::TOKEN_USER,
                     None,
+                    None,
                     &["*"],
                     &hash_token(&user_token),
                     opts.clock.now(),

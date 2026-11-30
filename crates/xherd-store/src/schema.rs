@@ -69,4 +69,8 @@ ALTER TABLE installs ADD COLUMN declined TEXT;
 CREATE TABLE flow_fresh_checks (pack TEXT NOT NULL, flow TEXT NOT NULL, stage TEXT NOT NULL,
                                 PRIMARY KEY (pack, flow, stage));
 "#,
+    // 8: a name for a token, used by paired devices (issue #230).
+    r#"
+ALTER TABLE tokens ADD COLUMN label TEXT;
+"#,
 ];
