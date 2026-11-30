@@ -5246,7 +5246,8 @@ impl Actor {
             ));
         }
         // An open pull request does not block it: the commit goes on the
-        // branch, and the user pushes it (xherd never pushes).
+        // branch; `Daemon::memory_accept` pushes it afterwards when the
+        // branch is already on origin, otherwise the ship step does.
         let wd = self.workdir()?;
         let mut text = match edited.filter(|t| !t.trim().is_empty()) {
             Some(t) => t,
