@@ -32,6 +32,14 @@
   $effect(() => { if (gitBlocked && agentId) checkGit(); else doctor = null; });
   // The band stays one line high; long text opens on demand.
   let open = $state(false);
+  let answerBox = $state<HTMLTextAreaElement>();
+  // The answer box grows with its text, from one line up to four.
+  $effect(() => {
+    text;
+    if (!answerBox) return;
+    answerBox.style.height = 'auto';
+    answerBox.style.height = `${Math.min(answerBox.scrollHeight, 98)}px`;
+  });
 
   const g = $derived(agent.gate);
   // Commit gate: the message xherd commits with, editable before approving.
@@ -168,14 +176,19 @@
           onclick={() => run('request-changes', { comment: text.trim() }, 'Could not request changes')}>Request changes</button>
         <button class="btn gate lg" disabled={busy} onclick={approve}><Icon name="check" />{approveLabel}</button>
       {:else if answering}
-        <textarea bind:value={text} placeholder="Your answer" aria-label="Your answer"></textarea>
-        <button class="btn gate lg" disabled={busy || !text.trim()}
-          onclick={() => run('send', { text: text.trim() }, 'Could not send')}>Send answer</button>
+        <!-- the answer box sits below the question, see .ganswer -->
       {:else}
         <span class="muted">PR follow-up is not in the UI yet.</span>
       {/if}
     </div>
   </div>
+  {#if answering && !approvable}
+    <div class="ganswer">
+      <textarea bind:this={answerBox} rows="1" bind:value={text} placeholder="Your answer" aria-label="Your answer"></textarea>
+      <button class="btn gate lg" disabled={busy || !text.trim()}
+        onclick={() => run('send', { text: text.trim() }, 'Could not send')}>Send answer</button>
+    </div>
+  {/if}
   {#if g?.kind === 'commit' && reviewing}
     <div class="gmore">
       <label class="gbox" style="flex:1 1 100%">
