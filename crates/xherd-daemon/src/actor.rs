@@ -3378,6 +3378,7 @@ impl Actor {
             }
             UserAction::MemoryAccept { text } => {
                 self.memory_accept(text.clone()).await?;
+                self.check_branch_commits();
                 "user.memory-accept"
             }
             UserAction::MemoryDismiss => {

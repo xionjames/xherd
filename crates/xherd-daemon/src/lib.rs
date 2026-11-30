@@ -855,6 +855,35 @@ impl Daemon {
         self.action(who, UserAction::Pushed { head }).await
     }
 
+    /// Accept the shared-memory proposal (R1, R2): commit `AGENTS.md`, then
+    /// push the branch when it is already on `origin`, so the `Mnn` commit
+    /// does not stay behind a pushed branch. Before the first push, or
+    /// without an origin, nothing is pushed. A failed push keeps the accept
+    /// and is only logged: the Push button is still there.
+    pub async fn memory_accept(&self, who: &str, text: Option<String>) -> Result<Job, ActionError> {
+        let job = self.action(who, UserAction::MemoryAccept { text }).await?;
+        if job.no_origin || job.worktree_removed_at.is_some() {
+            return Ok(job);
+        }
+        let Ok((repo, _)) = repo_and_base(&job) else {
+            return Ok(job);
+        };
+        let on_origin = matches!(
+            xherd_git::Git::new("git").unpushed(&repo, &job.branch).await,
+            Ok(Some(u)) if !u.is_empty()
+        );
+        if !on_origin {
+            return Ok(job);
+        }
+        match self.push(who).await {
+            Ok(pushed) => Ok(pushed),
+            Err(e) => {
+                tracing::warn!(job = %job.name, error = %e.message, "push after the memory accept failed");
+                Ok(job)
+            }
+        }
+    }
+
     /// End a job that stopped without a remote by merging its branch into
     /// the base branch where the repository has it checked out (R10). The
     /// worktree and the branch stay. A refused merge leaves the checkout as
