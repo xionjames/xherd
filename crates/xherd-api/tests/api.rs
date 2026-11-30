@@ -3852,3 +3852,102 @@ async fn rotating_the_user_token_never_returns_it_and_ends_the_old_one() {
     let (s, _) = status_of(&r.app, with_cookie("GET", "/api/v1/jobs", &session)).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
 }
+
+// ---- websockets close on revocation (#230 part 2, T08) ----------------------------
+
+/// Whether the socket ends (a close frame, an error or the end of the stream)
+/// within a few seconds, ignoring the frames before.
+async fn socket_closes<S>(ws: &mut S) -> bool
+where
+    S: futures_util::Stream<
+            Item = Result<
+                tokio_tungstenite::tungstenite::Message,
+                tokio_tungstenite::tungstenite::Error,
+            >,
+        > + Unpin,
+{
+    use futures_util::StreamExt;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws.next().await {
+                None
+                | Some(Err(_))
+                | Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) => {
+                    return;
+                }
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await
+    .is_ok()
+}
+
+#[tokio::test]
+async fn websockets_close_when_their_session_or_device_is_revoked() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(xherd_api::serve(
+        r.d.clone(),
+        listener,
+        std::future::pending(),
+    ));
+    let connect = |path: &'static str, cookie: String| async move {
+        let mut req = format!("ws://{BOX}{path}").into_client_request().unwrap();
+        req.headers_mut()
+            .insert("origin", format!("https://{BOX}").parse().unwrap());
+        req.headers_mut()
+            .insert("x-forwarded-for", "100.64.0.7".parse().unwrap());
+        req.headers_mut().insert("cookie", cookie.parse().unwrap());
+        let stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        tokio_tungstenite::client_async(req, stream)
+            .await
+            .map(|(ws, _)| ws)
+            .map_err(|e| match e {
+                tokio_tungstenite::tungstenite::Error::Http(res) => res.status().as_u16(),
+                e => panic!("{path}: {e}"),
+            })
+    };
+    let device = mint_device(&r, BOX).await;
+    let device_cookie = format!("xherd_device={device}");
+    let session_cookie = format!("xherd_session={}", r.session);
+
+    // A device may open the state stream, not a terminal.
+    let mut device_ws = connect("/api/v1/ws", device_cookie.clone()).await.unwrap();
+    assert_eq!(
+        connect(
+            "/api/v1/ws/term/SC-1?cols=80&rows=24",
+            device_cookie.clone()
+        )
+        .await
+        .err(),
+        Some(403)
+    );
+    let mut session_ws = connect("/api/v1/ws", session_cookie.clone()).await.unwrap();
+
+    // Revoking the device closes its socket and leaves the session's open.
+    let res = r
+        .app
+        .clone()
+        .oneshot(device_req("DELETE", "/api/v1/session", &device))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(socket_closes(&mut device_ws).await);
+
+    // Signing out of every session closes the session's.
+    let (s, _) = status_of(
+        &r.app,
+        user_req(&r, "DELETE", "/api/v1/sessions", json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(socket_closes(&mut session_ws).await);
+
+    // A revoked credential cannot open a socket again.
+    assert_eq!(connect("/api/v1/ws", device_cookie).await.err(), Some(401));
+}

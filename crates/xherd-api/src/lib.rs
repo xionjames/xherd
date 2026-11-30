@@ -697,6 +697,47 @@ impl FromRequestParts<Daemon> for Steer {
     }
 }
 
+/// The local user on a websocket that must close when its session is revoked
+/// (R9a). Like `User`, it refuses a device.
+pub struct UserSocket {
+    /// The session id; `None` for a local or bearer request, which never expires.
+    pub token: Option<String>,
+}
+
+impl FromRequestParts<Daemon> for UserSocket {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, d: &Daemon) -> Result<UserSocket, ApiError> {
+        match authenticate(parts, d).await? {
+            Auth::Device { .. } => Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "steer_only",
+                "a paired device may only steer jobs",
+            )),
+            Auth::Session { id } => Ok(UserSocket { token: Some(id) }),
+            Auth::Local | Auth::Bearer => Ok(UserSocket { token: None }),
+        }
+    }
+}
+
+/// Resolves once the session or device `token` is no longer live (R9a): at
+/// once if it already is not, else when a revocation is announced and finds
+/// the row revoked. Never resolves for a request without a token.
+pub(crate) async fn revoked(d: &Daemon, token: Option<&str>) {
+    let Some(id) = token else {
+        return std::future::pending().await;
+    };
+    let mut rx = d.revocations.subscribe();
+    loop {
+        if !d.store.token_live(id).await.unwrap_or(true) {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
 /// An agent token: the agent it belongs to and its scopes.
 pub struct AgentAuth {
     pub job_id: String,

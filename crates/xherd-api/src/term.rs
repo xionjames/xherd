@@ -13,7 +13,7 @@ use xherd_daemon::{Daemon, UserAction};
 use xherd_term::Tmux;
 use xherd_term::pty::PtyBridge;
 
-use crate::{ApiError, User};
+use crate::{ApiError, UserSocket, revoked};
 
 #[derive(Deserialize)]
 pub struct Size {
@@ -38,7 +38,7 @@ enum ClientMsg {
 }
 
 pub async fn terminal(
-    _: User,
+    u: UserSocket,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(size): Query<Size>,
@@ -66,11 +66,11 @@ pub async fn terminal(
             }
         },
     };
-    attach(&d, &session, size, ws).await
+    attach(&d, &session, size, ws, u.token).await
 }
 
 pub async fn setup_terminal(
-    _: User,
+    u: UserSocket,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(size): Query<Size>,
@@ -88,10 +88,16 @@ pub async fn setup_terminal(
             .into_response();
         }
     };
-    attach(&d, session, size, ws).await
+    attach(&d, session, size, ws, u.token).await
 }
 
-async fn attach(d: &Daemon, session: &str, size: Size, ws: WebSocketUpgrade) -> Response {
+async fn attach(
+    d: &Daemon,
+    session: &str,
+    size: Size,
+    ws: WebSocketUpgrade,
+    token: Option<String>,
+) -> Response {
     let tmux = Tmux::new(d.config.tmux_server());
     if !tmux.has_session(session).await {
         return ApiError::new(
@@ -102,10 +108,17 @@ async fn attach(d: &Daemon, session: &str, size: Size, ws: WebSocketUpgrade) -> 
         .into_response();
     }
     let argv = tmux.attach_argv(session);
-    ws.on_upgrade(move |socket| bridge(socket, argv, size))
+    let d = d.clone();
+    ws.on_upgrade(move |socket| bridge(socket, argv, size, d, token))
 }
 
-async fn bridge(mut socket: WebSocket, argv: Vec<String>, size: Size) {
+async fn bridge(
+    mut socket: WebSocket,
+    argv: Vec<String>,
+    size: Size,
+    d: Daemon,
+    token: Option<String>,
+) {
     let (mut pty, mut out) = match PtyBridge::spawn(&argv, size.cols, size.rows) {
         Ok(p) => p,
         Err(e) => {
@@ -114,8 +127,15 @@ async fn bridge(mut socket: WebSocket, argv: Vec<String>, size: Size) {
             return;
         }
     };
+    let gone = revoked(&d, token.as_deref());
+    tokio::pin!(gone);
     loop {
         tokio::select! {
+            // The session was revoked: detach the tmux client and close (R9a).
+            _ = &mut gone => {
+                let _ = socket.send(Message::Close(None)).await;
+                return;
+            }
             chunk = out.recv() => match chunk {
                 Some(bytes) => {
                     if socket.send(Message::Binary(bytes.into())).await.is_err() {

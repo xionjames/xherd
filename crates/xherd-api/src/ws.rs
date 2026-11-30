@@ -8,16 +8,23 @@ use axum::response::Response;
 use tokio::sync::broadcast::error::RecvError;
 use xherd_daemon::Daemon;
 
-use crate::User;
+use crate::{Steer, revoked};
 
-pub async fn state_stream(_: User, State(d): State<Daemon>, ws: WebSocketUpgrade) -> Response {
-    ws.on_upgrade(move |socket| forward(socket, d))
+pub async fn state_stream(s: Steer, State(d): State<Daemon>, ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(move |socket| forward(socket, d, s.token))
 }
 
-async fn forward(mut socket: WebSocket, d: Daemon) {
+async fn forward(mut socket: WebSocket, d: Daemon, token: Option<String>) {
     let mut rx = d.hub.subscribe();
+    let gone = revoked(&d, token.as_deref());
+    tokio::pin!(gone);
     loop {
         tokio::select! {
+            // The session or device was revoked: close (R9a).
+            _ = &mut gone => {
+                let _ = socket.send(Message::Close(None)).await;
+                return;
+            }
             change = rx.recv() => match change {
                 Ok(c) => {
                     let Ok(text) = serde_json::to_string(&c) else { continue };
