@@ -287,6 +287,8 @@ label.f.chk.top { align-items: flex-start; }
 .gwhy::before { content: "▸ "; color: var(--gate); }
 .gact { flex: 0 1 640px; display: flex; gap: 8px; align-items: center; justify-content: flex-end; min-width: 0; }
 .gact textarea { flex: 1 1 260px; min-width: 140px; width: auto; min-height: 40px; height: 40px; resize: none; background: var(--pen); font-size: 14px; line-height: 20px; padding: 9px 12px; }
+.ganswer { display: flex; gap: 8px; align-items: flex-end; padding-left: 52px; }
+.ganswer textarea { flex: 1 1 auto; min-width: 0; width: auto; min-height: 40px; max-height: 98px; resize: none; background: var(--pen); font-size: 14px; line-height: 20px; padding: 9px 12px; }
 .gmore { display: flex; gap: 10px; flex-wrap: wrap; padding-left: 52px; }
 .gbox { flex: 1 1 300px; background: var(--pen); border: 1px solid var(--gate-line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .gbox textarea { background: var(--pen); }
@@ -296,7 +298,7 @@ label.f.chk.top { align-items: flex-start; }
   .gact { flex: 1 1 100%; flex-wrap: wrap; justify-content: stretch; }
   .gact textarea { flex-basis: 100%; }
   .gact .btn { flex: 1 1 auto; }
-  .gmore { padding-left: 0; }
+  .gmore, .ganswer { padding-left: 0; }
 }
 
 /* ---- agent hero ---- */
