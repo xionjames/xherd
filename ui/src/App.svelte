@@ -7,6 +7,8 @@
   import Setup from './pages/Setup.svelte';
   import Welcome from './pages/Welcome.svelte';
   import SignIn from './pages/SignIn.svelte';
+  import Pair from './pages/Pair.svelte';
+  import { deviceAllows, pairCodeOf } from './lib/device';
   import NewJob from './pages/NewJob.svelte';
   import Inbox from './pages/Inbox.svelte';
   import SkillsPage from './pages/SkillsPage.svelte';
@@ -22,8 +24,11 @@
   import { setup, loadChecks, loadConfig, failingRequired } from './lib/setup.svelte';
 
   start();
-  loadChecks().catch((e) => console.error('checks', e));
-  loadConfig().catch((e) => console.error('config', e));
+  // A device (or a browser about to pair) may not read checks or config: they would only answer 403/401.
+  if (!pairCodeOf(route.path)) {
+    loadChecks().catch((e) => console.error('checks', e));
+    loadConfig().catch((e) => console.error('config', e));
+  }
 
   const jobId = $derived(route.path.match(/^\/jobs\/([^/]+)/)?.[1]);
   const job = $derived(jobId ? app.state?.jobs.find((a) => a.name === jobId || a.id === jobId) : undefined);
@@ -51,7 +56,9 @@
   });
 </script>
 
-{#if app.signIn}
+{#if app.pairCode}
+  <Pair code={app.pairCode} />
+{:else if app.signIn}
   <SignIn />
 {:else if route.path === '/welcome'}
   <Welcome />
@@ -60,6 +67,8 @@
     <GlobalBar {blocked} />
     {#if !app.state}
       <div class="stack"><p class="empty">{app.error ? `Cannot reach the daemon: ${app.error}` : 'Loading…'}</p></div>
+    {:else if app.device && !deviceAllows(route.path)}
+      <div class="stack"><p class="empty">This device can steer jobs only. <a href="#/inbox">Back to the inbox</a>.</p></div>
     {:else if route.path === '/setup'}
       <Setup />
     {:else if route.path === '/settings'}
