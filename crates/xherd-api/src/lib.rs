@@ -19,7 +19,8 @@ use xherd_core::chat::{AnsweredFrom, PermOption};
 use xherd_core::report::Report;
 use xherd_core::xap::XapCall;
 use xherd_daemon::support::{
-    SCOPE_HOOKS, SCOPE_XAP, SESSION_DAYS, TOKEN_AGENT, TOKEN_JOB, TOKEN_SESSION, TOKEN_USER,
+    DEVICE_IDLE_DAYS, SCOPE_HOOKS, SCOPE_XAP, SESSION_DAYS, TOKEN_AGENT, TOKEN_DEVICE, TOKEN_JOB,
+    TOKEN_SESSION, TOKEN_USER,
 };
 use xherd_daemon::{ActionError, Daemon, PermRequest, UserAction, hash_token};
 
@@ -270,13 +271,18 @@ pub struct ApiError {
     code: String,
     message: String,
     location: Option<String>,
-    /// Also tell the browser to drop its `xherd_session` cookie (#230).
-    clear_session: bool,
+    /// Also tell the browser to drop its `xherd_session` and `xherd_device`
+    /// cookies (#230).
+    clear_cookies: bool,
 }
 
 /// `Set-Cookie` value that removes the session cookie.
 const CLEAR_SESSION_COOKIE: &str =
     "xherd_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0";
+
+/// `Set-Cookie` value that removes the device cookie.
+const CLEAR_DEVICE_COOKIE: &str =
+    "xherd_device=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0";
 
 impl ApiError {
     fn new(status: StatusCode, code: &str, message: impl Into<String>) -> ApiError {
@@ -285,7 +291,7 @@ impl ApiError {
             code: code.into(),
             message: message.into(),
             location: None,
-            clear_session: false,
+            clear_cookies: false,
         }
     }
     fn internal(e: impl std::fmt::Display) -> ApiError {
@@ -337,10 +343,15 @@ impl IntoResponse for ApiError {
             body["location"] = json!(l);
         }
         let mut res = (self.status, Json(body)).into_response();
-        if self.clear_session {
-            res.headers_mut().insert(
+        if self.clear_cookies {
+            let h = res.headers_mut();
+            h.append(
                 header::SET_COOKIE,
                 header::HeaderValue::from_static(CLEAR_SESSION_COOKIE),
+            );
+            h.append(
+                header::SET_COOKIE,
+                header::HeaderValue::from_static(CLEAR_DEVICE_COOKIE),
             );
         }
         res
@@ -437,13 +448,14 @@ fn origin_matches(headers: &HeaderMap, host: &str) -> Result<bool, ApiError> {
     }
 }
 
-fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+/// The value of the cookie `name` (`xherd_session=`, `xherd_device=`).
+fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .find_map(|c| c.trim().strip_prefix("xherd_session="))
+        .find_map(|c| c.trim().strip_prefix(name)?.strip_prefix('='))
 }
 
 /// How a request proved its rights (#230).
@@ -454,6 +466,8 @@ pub enum Auth {
     Bearer,
     /// A browser session cookie on a proxied request.
     Session { id: String },
+    /// A paired device's cookie on a proxied request: steering rights only.
+    Device { id: String },
 }
 
 /// Who the request is. A request is *proxied* when its peer is local and its
@@ -505,7 +519,9 @@ async fn authenticate_proxied(parts: &Parts, d: &Daemon, host: &str) -> Result<A
     let origin_present = origin_matches(&parts.headers, host)?;
     let now = d.clock.now();
     let token = bearer(&parts.headers);
-    let cookie = session_cookie(&parts.headers);
+    // A device cookie wins over a session cookie: least rights.
+    let device_cookie = cookie_value(&parts.headers, "xherd_device");
+    let cookie = device_cookie.or_else(|| cookie_value(&parts.headers, "xherd_session"));
     if token.is_none() && cookie.is_none() {
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
@@ -520,14 +536,14 @@ async fn authenticate_proxied(parts: &Parts, d: &Daemon, host: &str) -> Result<A
             "too many failed attempts, try again in a minute",
         ));
     }
-    let denied = |clear_session: bool| {
+    let denied = |clear_cookies: bool| {
         d.auth_limit.fail(now);
         let mut e = ApiError::new(
             StatusCode::UNAUTHORIZED,
             "auth_required",
             "authentication required",
         );
-        e.clear_session = clear_session;
+        e.clear_cookies = clear_cookies;
         e
     };
     // A bearer takes precedence: the cookie is then ignored.
@@ -550,14 +566,29 @@ async fn authenticate_proxied(parts: &Parts, d: &Daemon, host: &str) -> Result<A
         .find_token(&hash_token(cookie.unwrap_or_default()))
         .await
         .map_err(ApiError::internal)?;
+    let is_device = device_cookie.is_some();
     let Some(row) = row.filter(|r| {
-        r.kind == TOKEN_SESSION
+        let kind = if is_device {
+            TOKEN_DEVICE
+        } else {
+            TOKEN_SESSION
+        };
+        r.kind == kind
             && !r.revoked
             && r.subject.as_deref() == Some(host)
-            && now < r.created_at + SESSION_DAYS * 86_400_000
+            && (is_device || now < r.created_at + SESSION_DAYS * 86_400_000)
     }) else {
         return Err(denied(true));
     };
+    // A device unused for 90 days is refused and revoked (R9b).
+    if is_device && now - row.last_seen.unwrap_or(row.created_at) >= DEVICE_IDLE_DAYS * 86_400_000 {
+        d.store
+            .revoke_token_id(&row.id, now)
+            .await
+            .map_err(ApiError::internal)?;
+        d.revoked();
+        return Err(denied(true));
+    }
     // A cookie is sent by the browser on its own: state changes and
     // websocket upgrades must prove their origin (R2a).
     let upgrade = parts
@@ -574,7 +605,11 @@ async fn authenticate_proxied(parts: &Parts, d: &Daemon, host: &str) -> Result<A
         ));
     }
     let _ = d.store.touch_token(&row.id, now).await;
-    Ok(Auth::Session { id: row.id })
+    Ok(if is_device {
+        Auth::Device { id: row.id }
+    } else {
+        Auth::Session { id: row.id }
+    })
 }
 
 /// A browser request from another site carries its `Origin`: only local
@@ -601,7 +636,44 @@ impl FromRequestParts<Daemon> for User {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, d: &Daemon) -> Result<User, ApiError> {
-        authenticate(parts, d).await.map(|_| User)
+        match authenticate(parts, d).await? {
+            Auth::Device { .. } => Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "steer_only",
+                "a paired device may only steer jobs",
+            )),
+            _ => Ok(User),
+        }
+    }
+}
+
+/// Who may steer: the local user, a session or a paired device (R5). A route
+/// takes `User` unless it is a steering route, so a device is refused by default.
+pub struct Steer {
+    /// The request came from a paired device: only the device actions apply.
+    pub device: bool,
+    /// The session or device id, for the websocket revocation guard.
+    pub token: Option<String>,
+}
+
+impl FromRequestParts<Daemon> for Steer {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, d: &Daemon) -> Result<Steer, ApiError> {
+        Ok(match authenticate(parts, d).await? {
+            Auth::Device { id } => Steer {
+                device: true,
+                token: Some(id),
+            },
+            Auth::Session { id } => Steer {
+                device: false,
+                token: Some(id),
+            },
+            Auth::Local | Auth::Bearer => Steer {
+                device: false,
+                token: None,
+            },
+        })
     }
 }
 

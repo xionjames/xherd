@@ -11,7 +11,8 @@ use tower::ServiceExt;
 use xherd_core::paths::Paths;
 use xherd_core::{Job, Status};
 use xherd_daemon::support::{
-    SCOPE_HOOKS, SCOPE_XAP, TOKEN_AGENT, TOKEN_SESSION, TOKEN_USER, mint_token,
+    SCOPE_HOOKS, SCOPE_STEER, SCOPE_XAP, TOKEN_AGENT, TOKEN_DEVICE, TOKEN_SESSION, TOKEN_USER,
+    mint_token,
 };
 use xherd_daemon::*;
 
@@ -3389,4 +3390,123 @@ async fn trusted_hosts_follow_a_config_save_and_revoke_their_sessions() {
     assert_eq!(remote_finding(&v), json!(true));
     let (s, _) = status_of(&r.app, put(json!(["localhost"]))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+// ---- device cookie (#230 part 2, T05) -------------------------------------------
+
+async fn mint_device(r: &Remote, host: &str) -> String {
+    mint_token(
+        &r.d.store,
+        TOKEN_DEVICE,
+        Some(host),
+        &[SCOPE_STEER],
+        r.d.clock.now(),
+    )
+    .await
+    .unwrap()
+}
+
+fn device_req(method: &str, uri: &str, cookie: &str) -> Request<Body> {
+    with_cookie(method, uri, &format!("xherd_device={cookie}"))
+}
+
+#[tokio::test]
+async fn a_device_cookie_authenticates_but_is_refused_where_the_user_is_needed() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+
+    // `GET /session` takes any credential.
+    let (s, _) = status_of(&r.app, device_req("GET", "/api/v1/session", &device)).await;
+    assert_eq!(s, StatusCode::OK);
+    // `User` routes refuse it.
+    let (s, v) = status_of(&r.app, device_req("GET", "/api/v1/config", &device)).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("steer_only"))
+    );
+    // A session on the same routes is unchanged.
+    let session = format!("xherd_session={}", r.session);
+    let (s, _) = status_of(&r.app, with_cookie("GET", "/api/v1/config", &session)).await;
+    assert_eq!(s, StatusCode::OK);
+    // Both cookies sent: the device wins, so the least rights apply.
+    let both = format!("xherd_session={}; xherd_device={device}", r.session);
+    let (s, v) = status_of(&r.app, with_cookie("GET", "/api/v1/config", &both)).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("steer_only"))
+    );
+}
+
+#[tokio::test]
+async fn a_device_cookie_must_be_a_device_of_this_host() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let other = mint_device(&r, "other.example").await;
+    // A session or user token in the device cookie, a device token in the
+    // session cookie or as a bearer, and another host's device.
+    let bad = [
+        format!("xherd_device={}", r.session),
+        format!("xherd_device={}", r.user),
+        format!("xherd_session={}", mint_device(&r, BOX).await),
+        format!("xherd_device={other}"),
+    ];
+    for c in bad {
+        let res = r
+            .app
+            .clone()
+            .oneshot(with_cookie("GET", "/api/v1/session", &c))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{c}");
+        let sets: Vec<_> = res.headers().get_all("set-cookie").iter().collect();
+        assert_eq!(sets.len(), 2, "both cookies are cleared: {c}");
+    }
+}
+
+#[tokio::test]
+async fn a_device_cookie_follows_the_origin_rules() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    // A state change without an Origin.
+    let req = proxied("DELETE", "/api/v1/session")
+        .header("cookie", format!("xherd_device={device}"))
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = status_of(&r.app, req).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("bad_origin"))
+    );
+}
+
+#[tokio::test]
+async fn a_device_unused_for_90_days_is_refused_and_revoked() {
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    let r = remote_setup(clock.clone()).await;
+    let used = mint_device(&r, BOX).await;
+    let idle = mint_device(&r, BOX).await;
+    let day = 86_400_000;
+
+    clock.advance(89 * day);
+    let (s, _) = status_of(&r.app, device_req("GET", "/api/v1/session", &used)).await;
+    assert_eq!(s, StatusCode::OK, "89 days idle works");
+    // Idle time counts from the last use, not from pairing.
+    clock.advance(89 * day);
+    let (s, _) = status_of(&r.app, device_req("GET", "/api/v1/session", &used)).await;
+    assert_eq!(s, StatusCode::OK);
+
+    let mut rx = r.d.revocations.subscribe();
+    rx.mark_unchanged();
+    let res = r
+        .app
+        .clone()
+        .oneshot(device_req("GET", "/api/v1/session", &idle))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert!(rx.has_changed().unwrap(), "open sockets are told");
+    assert_eq!(
+        r.d.devices().await.unwrap().len(),
+        1,
+        "the idle device is revoked"
+    );
 }
