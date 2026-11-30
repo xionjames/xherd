@@ -24,6 +24,18 @@
   let list = $state<HTMLDivElement>();
 
   const folded = $derived(fold(events));
+  // Only the last `shown` items are drawn (markdown is the slow part); the
+  // button above them reveals earlier ones without moving the reader.
+  const PAGE = 60;
+  let shown = $state(PAGE);
+  const visible = $derived(folded.items.slice(-shown));
+  const hidden = $derived(folded.items.length - visible.length);
+  function earlier() {
+    const h = list?.scrollHeight ?? 0;
+    shown += PAGE;
+    stick = false;
+    queueMicrotask(() => list && (list.scrollTop += list.scrollHeight - h));
+  }
   const tool = $derived(runningTool(folded.items));
   const EDITS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
   const CUT = 600;
@@ -34,6 +46,9 @@
     events = [];
     replayed = false;
     unknown = 0;
+    shown = PAGE;
+    // The replay is held back and shown at once: no scrolling while it loads.
+    let backlog: ChatEvent[] = [];
     let last = 0;
     let ws: WebSocket | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -48,10 +63,13 @@
         try { v = JSON.parse(m.data as string); } catch { return; }
         if (v.type === 'hello') unknown = v.unknown ?? 0;
         else if (v.type === 'unknown') unknown = v.count ?? unknown;
-        else if (v.type === 'replayed') replayed = true;
-        else if (v.type === 'event' && v.event) {
+        else if (v.type === 'replayed') {
+          events.push(...backlog);
+          backlog = [];
+          replayed = true;
+        } else if (v.type === 'event' && v.event) {
           last = Math.max(last, v.event.seq);
-          events.push(v.event);
+          (replayed ? events : backlog).push(v.event);
         }
       };
       ws.onclose = () => {
@@ -105,7 +123,10 @@
     {:else if !folded.items.length}
       <p class="hint">Nothing in the conversation yet.</p>
     {/if}
-    {#each folded.items as e (e.kind === 'tool' || e.kind === 'permission' || e.kind === 'question' ? `${e.kind}:${e.id}` : e.seq)}
+    {#if hidden > 0}
+      <button class="btn sm earlier" onclick={earlier}>Show {Math.min(hidden, PAGE)} earlier ({hidden} hidden)</button>
+    {/if}
+    {#each visible as e (e.kind === 'tool' || e.kind === 'permission' || e.kind === 'question' ? `${e.kind}:${e.id}` : e.seq)}
       {#if e.kind === 'user'}
         <div class="msg user" class:xherd={e.xherd}>
           <span class="who">{e.xherd ? 'xherd' : 'You'}</span>
@@ -178,5 +199,6 @@
   .res { margin: 4px 0; padding: 8px; background: var(--term); color: var(--term-ink); border-radius: var(--r-ctl); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
   .notice { align-self: center; color: var(--ink-3); font-size: 12.5px; }
   .working { color: var(--ink-3); font-size: 12.5px; }
+  .earlier { align-self: center; }
   .conn { padding: 0 16px 12px; margin: 0; }
 </style>
