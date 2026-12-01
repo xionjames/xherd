@@ -434,6 +434,7 @@ pub const NOTIFY_KINDS: &[&str] = &[
     "todo",
     "suggestion",
     "outside-commit",
+    "waiting",
 ];
 
 impl Config {

@@ -1030,6 +1030,18 @@ impl Actor {
         });
     }
 
+    /// A chat card (permission request or question) now waits for the user:
+    /// `"<name>: <what>: <summary>"`, the summary cut to 120 characters.
+    fn notify_waiting(&self, what: &str, summary: &str) {
+        let summary = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = format!(
+            "{}: {what}: {}",
+            self.job.name,
+            summary.chars().take(120).collect::<String>()
+        );
+        self.notify("waiting", text);
+    }
+
     /// Tell the user once that the agent waits at its gate (#133). Called
     /// after a stop's auto-approval, so a gate autonomy approved is gone by
     /// then and sends nothing. Never document or question text.
@@ -1608,6 +1620,8 @@ impl Actor {
                         questions: questions.clone(),
                         answerable: *answerable,
                     });
+                    let first = questions.first().map_or("", |q| q.question.as_str());
+                    self.notify_waiting("asks", first);
                     changed = true;
                 }
                 Resolution::InTerminal => {
@@ -3643,6 +3657,7 @@ impl Actor {
             answerable: true,
         });
         self.permission_replies.insert(id.clone(), reply);
+        self.notify_waiting(&format!("wants to use {}", req.tool), &summary);
         let (tx, generation) = (self.tx.clone(), self.job.generation);
         let (pid, wait) = (id.clone(), self.env.settings.get().permission_wait);
         tokio::spawn(async move {
