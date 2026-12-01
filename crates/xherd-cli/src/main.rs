@@ -161,6 +161,14 @@ enum Cmd {
     Resume { job: String },
     /// Move a quick job that is waiting, with no pull request, to the feature flow at the spec stage.
     Promote { job: String },
+    /// Choose the flow of an `auto` job that is waiting (a triage question or a flow-pick gate).
+    PickFlow {
+        job: String,
+        flow: String,
+        /// Flow pack of the flow (default: the job's pack).
+        #[arg(long)]
+        pack: Option<String>,
+    },
     /// Cancel a job (ends its session, keeps the worktree unless --remove-worktree).
     Cancel {
         job: String,
@@ -538,6 +546,11 @@ fn main() -> ExitCode {
         }
         Cmd::Resume { job } => action(&job, "resume", None),
         Cmd::Promote { job } => action(&job, "promote", None),
+        Cmd::PickFlow { job, flow, pack } => action(
+            &job,
+            "pick-flow",
+            Some(serde_json::json!({"flow": flow, "pack": pack})),
+        ),
         Cmd::Cancel {
             job,
             remove_worktree,
@@ -1694,6 +1707,17 @@ mod tests {
         ));
         let cli = Cli::try_parse_from(["xherd", "new", "shop"]).unwrap();
         assert!(matches!(cli.cmd, Cmd::New { pack: None, .. }));
+    }
+
+    #[test]
+    fn new_takes_the_auto_flow_and_pick_flow_parses() {
+        let cli = Cli::try_parse_from(["xherd", "new", "shop", "--flow", "auto"]).unwrap();
+        assert!(matches!(cli.cmd, Cmd::New { flow: Some(ref f), .. } if f == "auto"));
+        let cli = Cli::try_parse_from(["xherd", "pick-flow", "shop", "bugfix"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::PickFlow { ref job, ref flow, pack: None } if job == "shop" && flow == "bugfix"
+        ));
     }
 
     #[test]
