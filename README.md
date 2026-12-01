@@ -38,7 +38,7 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 - Many jobs in parallel, each in its own git worktree, branch and tmux session, with a concurrency cap.
 - Claude Code, opencode, Codex or Pi, chosen per job, with a model per job and a tool-permission mode (ask, edits, auto, all).
 - Named jobs with an optional ticket (an issue URL or key) that prefixes the branch; repositories by path or cloned by URL.
-- A live terminal per job in the browser. **Ask** gives a stopped job a quick session with your question, held until you finish it.
+- A live terminal per job in the browser, or a chat view that follows a Claude Code session with permission and question cards. **Ask** gives a stopped job a quick session with your question, held until you finish it.
 - Pause with a handoff note, resume where the conversation left off, and "Pause all" as a kill switch.
 - Jobs survive restarts: parked at their gate or resumed, not lost.
 
@@ -51,6 +51,7 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 
 ### Pull requests
 
+- Start a job on a new project with no git repository; the job page shows which commits are not pushed and pushes them.
 - Approving the ship gate has the job push and open a draft PR. xherd itself never pushes.
 - The PR's checks, conflicts and reviewers are polled, or checked at once with *Check now*.
 - Review comments become a round: the coding agent proposes fix, reply or skip per comment, you decide, replies are posted only after you approve.
@@ -59,7 +60,7 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 
 ### Agents, flows and skills
 
-- A **flow** is the list of stages a job goes through (the built-in pack has `feature` and `bugfix`). Give each stage to a saved **agent**: for example one agent writes the spec and the design, another builds, another reviews and ships. A job runs the agent of its current stage, in a fresh session.
+- A **flow** is the list of stages a job goes through (the built-in pack has `feature`, `bugfix` and `quick`, a short flow for small changes that you can promote to `feature`). Give each stage to a saved **agent**: for example one agent writes the spec and the design, another builds, another reviews and ships. A job runs the agent of its current stage, in a fresh session.
 - Save an agent once (runtime, model, autonomy, instructions, guardrails, skills, a memory) as a named, versioned persona, and start jobs from it in the UI, the CLI or the API.
 - A job keeps a snapshot of its agents, so editing one never changes a running job; an agent's memory grows through proposals you accept. If an agent's runtime is switched off, its fallback runtime takes over.
 - Skills are a library of reusable instructions that agents list; each job gets its own copy.
@@ -87,12 +88,13 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 - Git access from the UI (HTTPS tokens, SSH keys, commit identity per repository owner) with a doctor that says what is wrong.
 - Repo profiles: base branch, autonomy, tripwires, test and lint commands, instructions and defaults per repository.
 - Backups of jobs and their work (`xherd backup create|verify|restore`), taken before every `xherd docker update`.
-- Plugins in any language (the CLI is the plugin API). One Rust binary with the web UI embedded; most actions are also CLI commands.
+- Remote access from your phone or another computer behind a private-network proxy (Tailscale, Caddy): sign in with the user token, or pair a device that can steer jobs but not change settings ([Remote access](doc/user/remote.md)).
+- Plugins in any language, found in a catalogue (GitHub topic or index files) and installed from the UI, including workflow plugins that bring a flow pack and its agents (the CLI is the plugin API). One Rust binary with the web UI embedded; most actions are also CLI commands.
 
 ### Planned
 
 - A runtime, model and effort per step.
-- Secure access from your phone or another device (binding beyond loopback, HTTPS and device pairing), beyond notifications.
+- Mobile access, rest of it: a layout checked on a phone and push notifications beyond the browser's.
 - Dynamic job actions: buttons and commands that plugins, flow packs and profiles add to a job (run the app, open a preview, run a script).
 - In Docker: file sharing with the job's terminal and port forwarding to a job's dev server.
 - Board cards and views declared by flow packs and profiles.
@@ -104,7 +106,7 @@ Start with **[Getting started](doc/user/getting-started.md)** (install with Dock
 
 | | |
 |---|---|
-| Running it | [Getting started](doc/user/getting-started.md) · [Tour](doc/user/tour.md) · [Using xherd](doc/user/guide.md) · [Docker](doc/user/docker.md) · [Security model](doc/user/security.md) |
+| Running it | [Getting started](doc/user/getting-started.md) · [Tour](doc/user/tour.md) · [Using xherd](doc/user/guide.md) · [Docker](doc/user/docker.md) · [Remote access](doc/user/remote.md) · [Security model](doc/user/security.md) |
 | Reference | [CLI](doc/reference/cli.md) · [Configuration](doc/reference/configuration.md) · [HTTP API](doc/reference/http-api.md) · [XAP](doc/reference/xap.md) |
 | Extending | [Plugins](doc/extend/plugins.md) · [Flow packs](doc/extend/flow-packs.md) · [Add xherd support to your SDD](doc/extend/integrate-your-sdd.md) |
 | Contributing | [Running from source](doc/dev/from-source.md) · [Development](doc/dev/development.md) · [Architecture](doc/dev/architecture.md) · [Roadmap](ROADMAP.md) |

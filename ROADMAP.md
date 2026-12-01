@@ -79,6 +79,8 @@ by theme; update it together with them.
 - [x] Loading external flow packs as workflow plugins (kind `flow`: a pack, saved agents and default assignments; install, update and remove from a git URL, chosen per job with `new --pack`; `doc/extend/plugins.md`)
 - [ ] Dynamic flows, so an SDD that makes XAP calls gets gates without a pack of its own (`doc/extend/integrate-your-sdd.md`)
 - [x] `bugfix` flow in the built-in pack: analysis, a failing reproduction test committed first, then the fix (#142); the Herd's By stage lanes per workflow and the Board's lanes by workflow
+- [x] `quick` flow in the built-in pack (#232): implement, one commit gate, ship and the PR rounds, no spec or review; the user can promote it to `feature` (`xherd promote`, never an agent)
+- [x] Jobs on a new project with no repository (#215), PR title and description synced with the host (#233), unpushed commits shown and pushed from the job page, images in Markdown and Changes previews (#214)
 - [ ] More flow packs: PR review, research/design; multi-repo tickets
 - [x] `xherd memory propose` and the Shared memory tab (AGENTS.md, #65)
 - [x] Saved agents (#141): versioned setups jobs start from, with a skills library, agent memory and its proposals, suggestions after a finished or repeated job, and backups; "agent" now means the saved setup, a run is a job (design §18, D25)
