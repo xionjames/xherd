@@ -6,17 +6,20 @@
   import { upsertJob, app } from '../lib/store.svelte';
   import { go, href, route } from '../lib/router.svelte';
   import { showError } from '../lib/errors.svelte';
-  import type { Job, FlowView } from '../lib/types';
+  import type { Job, FlowView, TicketFound } from '../lib/types';
   import { stageLabel } from '../lib/flow';
   import PageHead from '../components/PageHead.svelte';
   import Panel from '../components/Panel.svelte';
   import Seg from '../components/Seg.svelte';
+  import TicketChip from '../components/TicketChip.svelte';
+  import FlowPreview, { type PreviewRow } from '../components/FlowPreview.svelte';
   import { MODE_HINT, modes, type PermissionMode } from '../lib/modes';
   import { runtimes, runtimeLabel } from '../lib/runtimes';
   import ModelInput from '../components/ModelInput.svelte';
   import { canChooseModel, validModel } from '../lib/models';
   import { FORM_DEFAULTS, fillFromAgent, pickable, resolveStages, stageOverrides, unmark, type FormField } from '../lib/agents';
   import { nextRepo } from '../lib/repoFromTicket';
+  import { nextName, waits } from '../lib/newJob';
 
   // The (pack, flow) pairs a job can start on: `flow` for the built-in pack, `pack / flow` for a plugin's.
   const flows = $derived((app.state?.flows ?? []).filter((x) => x.selectable !== false));
@@ -75,10 +78,12 @@
   // a way to give one stage another agent for this job only.
   let flowView = $state<FlowView | null>(null);
   let stagePick = $state<Record<string, string>>({});
+  let stagesOpen = $state(false); // "Change agents for this job"; opens by itself once a stage has its own pick
   const flowPack = $derived(f.pack);
   $effect(() => {
     const pack = flowPack, flow = f.flow;
     stagePick = {};
+    stagesOpen = false;
     if (!pack || flow === 'none') { flowView = null; return; }
     get<FlowView>(`/flows/${encodeURIComponent(pack)}/${encodeURIComponent(flow)}`)
       .then((v) => { if (f.flow === flow) flowView = v; })
@@ -94,6 +99,14 @@
   let override = $state(false);
   $effect(() => { void f.flow; override = false; });
   const own = $derived(!staged || override);
+  // The flow's stages with the agent under each and, on a gate that waits for
+  // you, why (R6): the stage agent's own autonomy while it owns it, else the footer's.
+  const flowInfo = $derived(flows.find((x) => x.pack === f.pack && x.flow === f.flow));
+  const rows = $derived<PreviewRow[]>(picks.map((pk) => {
+    const info = flowInfo?.stages.find((s) => s.id === pk.stage);
+    const autonomy = own ? f.autonomy : (agents.find((a) => a.name === pk.agent)?.autonomy ?? f.autonomy);
+    return { id: pk.stage, label: stageNames[pk.stage] ?? pk.stage, agent: pk.agent, wait: info ? waits(info, pk.human, autonomy) : null };
+  }));
   let autonomyTouched = $state(false); // a profile's autonomy fills the selector until the user picks one
   const nameOk = $derived(/^[a-z0-9][a-z0-9-]{0,40}$/.test(f.name));
   // With an agent the name may be left out: <agent>-<ticket key>, else <agent>-<n> (R21).
@@ -101,17 +114,16 @@
 
   // Ticket: a key or an issue URL; the daemon says which tracker reads it
   // and the key a URL stands for (POST /tickets/resolve).
-  type TicketFound = { key: string | null; url: string | null; tracker: string | null; repo: string | null };
   let tk = $state<{ input: string; data: TicketFound | null; error: string | null }>({ input: '', data: null, error: null });
   const ticketIn = $derived(f.ticket.trim());
   const ticketBad = $derived(tk.input === ticketIn && tk.error !== null);
   async function resolveTicket() {
     const want = ticketIn;
-    if (!want) { tk = { input: '', data: null, error: null }; useTicketRepo(null); return; }
+    if (!want) { tk = { input: '', data: null, error: null }; useTicketRepo(null); useTicketName(''); return; }
     tk = { input: want, data: null, error: null };
     try {
       const d = await post<TicketFound>('/tickets/resolve', repo.data && !isProject ? { ticket: want, repo: repo.data.path } : { ticket: want });
-      if (tk.input === want) { tk.data = d; useTicketRepo(d.repo); }
+      if (tk.input === want) { tk.data = d; useTicketRepo(d.repo); useTicketName(d.key ?? ''); }
     } catch (e) {
       if (tk.input === want) tk.error = e instanceof Error ? e.message : String(e);
     }
@@ -126,6 +138,14 @@
     if (n.repo === f.repo) return;
     f.repo = n.repo;
     if (n.repo.trim()) resolve();
+  }
+  // The name the ticket's key gives fills the field until the user types
+  // their own (R2a); `nameFilled` is what we put there last ('' = nothing).
+  let nameFilled = $state('');
+  function useTicketName(key: string) {
+    const n = nextName({ name: f.name, filled: nameFilled, key, agent: !!agent });
+    f.name = n.name;
+    nameFilled = n.filled;
   }
   // Same rule as the daemon's `new::branch_name`: the ticket key (without
   // `#`) prefixes the name, unless the name already starts with it.
@@ -142,11 +162,14 @@
   // open/closed choice is remembered per browser.
   const MORE = 'xherd.newAgent.more';
   let more = $state((() => { try { return localStorage.getItem(MORE) === '1'; } catch { return false; } })());
-  function toggleMore(e: Event) {
-    more = (e.currentTarget as HTMLDetailsElement).open;
+  function toggleMore() {
+    more = !more;
     try { localStorage.setItem(MORE, more ? '1' : '0'); } catch { /* private mode */ }
   }
-  const moreTouched = $derived(autonomyTouched || !!f.runtime || !!f.mode || !!f.model.trim() || from('autonomy'));
+  const moreTouched = $derived(!!f.runtime || !!f.mode || !!f.model.trim());
+  $effect(() => { if (moreTouched || override) untrack(() => { more = true; }); });
+  // The options only show when the form owns them (no stage agents, or overridden).
+  const moreShown = $derived(more && own);
 
   // Repository: a local path or a remote URL, which the daemon clones into
   // the workspace once and fetches later (POST /repos/resolve).
@@ -205,11 +228,27 @@
     const rt = runtimes(app.state?.plugins).find((r) => r.name === runtime);
     const model = f.model.trim() || profileModel || (cfg.runtimeModels as Record<string, string> | undefined)?.[runtime] || '';
     const mode = f.mode || prof?.permissionMode || String(cfg.permissionMode ?? 'edits');
-    return [f.autonomy, rt ? runtimeLabel(rt) : runtime, ...(canModel && model ? [model] : []), mode].join(' · ');
+    return [rt ? runtimeLabel(rt) : runtime, ...(canModel && model ? [model] : []), mode].join(' · ');
   });
 
   const sourceOk = $derived(isProject ? projectOk : input !== '' && !repoBad);
   const ready = $derived(nameFine && !ticketBad && modelOk && sourceOk && (f.flow !== 'none' || f.prompt.trim() !== ''));
+
+  // Escape leaves (not while typing or with a dialog open), Ctrl/⌘+Enter starts the job.
+  let form = $state<HTMLFormElement>();
+  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+  function onKey(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
+    if (e.key === 'Escape') {
+      const t = e.target as HTMLElement | null;
+      if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      history.back();
+    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ready && !busy) {
+      e.preventDefault();
+      form?.requestSubmit();
+    }
+  }
 
   async function create(e: SubmitEvent) {
     e.preventDefault();
@@ -245,45 +284,37 @@
 </script>
 
 <PageHead width="narrow" title="New job" sub="One job, one worktree, one branch." />
-<form class="stack narrow" onsubmit={create}>
+<svelte:window onkeydown={onKey} />
+<form class="stack narrow" bind:this={form} onsubmit={create}>
   <Panel>
-    <div class="g2">
-      <label class="f">Name
-        <input class="mono" bind:value={f.name} placeholder={agent ? `${agent.name}-1` : 'refund-retry'} required={!agent} autocomplete="off"
+    <section class="sec" aria-labelledby="sec-name">
+      <div class="sh"><h3 id="sec-name">Name</h3></div>
+      <label class="f">
+        <input class="mono" aria-label="Name" bind:value={f.name} placeholder={agent ? `${agent.name}-1` : 'refund-retry'} required={!agent} autocomplete="off"
           oninput={() => (f.name = f.name.toLowerCase())} />
         {#if f.name && !nameOk}<span class="hint err">Lowercase letters, digits and -, up to 41.</span>
-        {:else if f.name}<span class="hint">Branch <span class="mono">{branch}</span></span>
+        {:else if f.name}<span class="hint">Job name · branch <span class="mono">{branch}</span>{nameFilled !== '' && f.name === nameFilled ? ' · from the ticket, edit freely' : ''}</span>
         {:else if agent}<span class="hint">Empty: <span class="mono">{agent.name}</span>-ticket key, else a number.</span>
         {:else}<span class="hint">Job, session and worktree folder.</span>{/if}</label>
-      <div class="f">Workflow
-        <Seg label="Workflow" value={f.flow === 'none' ? 'none' : `${f.pack}/${f.flow}`}
-          onchange={(v) => { const [p, ...r] = v.split('/'); if (v === 'none') f.flow = 'none'; else { f.pack = p; f.flow = r.join('/'); } }}
-          options={[...flows.map((x) => ({ value: `${x.pack}/${x.flow}`, label: x.pack === 'xherd' ? (x.flow === 'auto' ? 'Auto (triage)' : x.flow) : `${x.pack} / ${x.flow}` })), { value: 'none', label: 'No workflow' }]} />
-        {#if flowDesc}<span class="hint">{flowDesc}</span>{/if}</div>
-    </div>
-    {#if f.flow === 'none'}
-    <label class="f">Agent (optional)
-      <select value={agentName} onchange={(e) => pickAgent(e.currentTarget.value)}>
-        <option value="">No agent</option>
-        {#each agents as a (a.id)}<option value={a.name}>{a.name}{a.description ? ` · ${a.description}` : ''}</option>{/each}
-      </select>
-      {#if agent}<span class="hint">Fields marked <span class="frm">from agent</span> come from <a href={href(`/agents/${agent.name}`)}>{agent.name}</a> v{agent.version}; change any of them for this job only.
-        {#if agent.liveJobs >= agent.maxLiveJobs}It has {agent.liveJobs} live job{agent.liveJobs === 1 ? '' : 's'} (limit {agent.maxLiveJobs}): this one waits in the queue.{/if}</span>
-      {:else if agents.length}<span class="hint">A saved setup for a job with no workflow. With a workflow, agents are assigned per stage.</span>
-      {:else}<span class="hint">No saved agents yet. <a href={href('/agents/new')}>Create one</a>.</span>{/if}</label>
-    {/if}
-    <label class="f">Ticket (optional)
-      <input class="mono" bind:value={f.ticket} onchange={resolveTicket} autocomplete="off"
-        placeholder="https://acme.atlassian.net/browse/PAY-412 or PAY-412" />
-      {#if ticketBad}<span class="hint err">✕ {tk.error}</span>
-      {:else if tk.data && tk.input === ticketIn}
-        {#if tk.data.tracker}<span class="hint">✓ <span class="mono">{tk.data.key ?? ticketIn}</span> · read by {tk.data.tracker}</span>
-        {:else if tk.data.url}<span class="hint">No issue tracker reads this URL: it is kept as a link.</span>
-        {:else}<span class="hint"><span class="mono">{tk.data.key}</span> · no issue tracker reads this key: it names the branch only.</span>{/if}
-      {:else}<span class="hint">An issue URL or a key. Its key starts the branch name.</span>{/if}</label>
-    <div class="f">Start from
-      <Seg label="Start from" value={target} onchange={(v) => { target = v; }}
-        options={[{ value: 'repo', label: 'Repository' }, { value: 'project', label: 'New project' }]} /></div>
+    </section>
+    <section class="sec" aria-labelledby="sec-ticket">
+      <div class="sh"><h3 id="sec-ticket">Ticket &amp; instructions</h3></div>
+      <label class="f">Ticket (optional)
+        <input class="mono" bind:value={f.ticket} onchange={resolveTicket} autocomplete="off"
+          placeholder="https://acme.atlassian.net/browse/PAY-412 or PAY-412" />
+        {#if ticketBad}<span class="hint err">✕ {tk.error}</span>
+        {:else if !(tk.data && tk.input === ticketIn)}<span class="hint">An issue URL or a key. Its key starts the branch name.</span>{/if}</label>
+      {#if tk.data && tk.input === ticketIn && !ticketBad}
+        <TicketChip data={tk.data} ticket={ticketIn} repo={repo.data && !isProject ? repo.data.path : null} />
+      {/if}
+      <label class="f">{f.flow === 'none' ? 'Instructions' : 'Instructions (optional)'}
+        <textarea rows="4" bind:value={f.prompt} required={f.flow === 'none'}
+          placeholder={f.flow === 'none' ? 'Typed into the agent as its first message' : 'Context for the spec step'}></textarea></label>
+    </section>
+    <section class="sec" aria-labelledby="sec-from">
+      <div class="sh"><h3 id="sec-from">Start from</h3>
+        <Seg label="Start from" value={target} onchange={(v) => { target = v; }}
+          options={[{ value: 'repo', label: 'Repository' }, { value: 'project', label: 'New project' }]} /></div>
     {#if isProject}
     <label class="f">Project name (optional)
       <input class="mono" bind:value={projectName} placeholder={f.name || 'the job name'} autocomplete="off"
@@ -315,18 +346,39 @@
     {:else if repo.data}<span class="hint">No profile for this repository, so the global settings apply.
       <a href={href('/settings', { tab: 'profiles', new: repo.data.suggestedMatch })}>Create one</a> for a base branch, test command or sensitive paths.</span>{/if}
     {/if}
-    <label class="f">{f.flow === 'none' ? 'Instructions' : 'Instructions (optional)'}
-      <textarea rows="4" bind:value={f.prompt} required={f.flow === 'none'}
-        placeholder={f.flow === 'none' ? 'Typed into the agent as its first message' : 'Context for the spec step'}></textarea></label>
+    </section>
+    <section class="sec" aria-labelledby="sec-flow">
+      <div class="sh"><h3 id="sec-flow">Flow</h3>
+        <Seg label="Workflow" value={f.flow === 'none' ? 'none' : `${f.pack}/${f.flow}`}
+          onchange={(v) => { const [p, ...r] = v.split('/'); if (v === 'none') f.flow = 'none'; else { f.pack = p; f.flow = r.join('/'); } }}
+          options={[...flows.map((x) => ({ value: `${x.pack}/${x.flow}`, label: x.pack === 'xherd' ? (x.flow === 'auto' ? 'Auto (triage)' : x.flow) : `${x.pack} / ${x.flow}` })), { value: 'none', label: 'No workflow' }]} />
+      </div>
+    {#if f.flow === 'none'}
+    <label class="f">Agent (optional)
+      <select value={agentName} onchange={(e) => pickAgent(e.currentTarget.value)}>
+        <option value="">No agent</option>
+        {#each agents as a (a.id)}<option value={a.name}>{a.name}{a.description ? ` · ${a.description}` : ''}</option>{/each}
+      </select>
+      {#if agent}<span class="hint">Fields marked <span class="frm">from agent</span> come from <a href={href(`/agents/${agent.name}`)}>{agent.name}</a> v{agent.version}; change any of them for this job only.
+        {#if agent.liveJobs >= agent.maxLiveJobs}It has {agent.liveJobs} live job{agent.liveJobs === 1 ? '' : 's'} (limit {agent.maxLiveJobs}): this one waits in the queue.{/if}</span>
+      {:else if agents.length}<span class="hint">A saved setup for a job with no workflow. With a workflow, agents are assigned per stage.</span>
+      {:else}<span class="hint">No saved agents yet. <a href={href('/agents/new')}>Create one</a>.</span>{/if}</label>
+    {/if}
+    {#if flowView}
+      <FlowPreview {rows} />
+    {/if}
+    {#if flowDesc}<span class="hint">{flowDesc}</span>{/if}
     {#if flowView && (agents.length || anyStageAgent)}
-      <details class="stages" open={anyStageAgent && Object.keys(stagePick).length > 0 ? true : undefined}>
-        <summary><span class="lbl">Agent per stage</span> <span class="hint">{anyStageAgent ? picks.map((x) => x.agent ?? '–').join(' → ') : 'none: a plain job'}</span></summary>
+      <div class="stages">
+        <button type="button" class="btn ghost sm" aria-expanded={stagesOpen || Object.keys(stagePick).length > 0}
+          onclick={() => { stagesOpen = !(stagesOpen || Object.keys(stagePick).length > 0); if (!stagesOpen) stagePick = {}; }}>Change agents for this job</button>
+        {#if stagesOpen || Object.keys(stagePick).length > 0}
         <ul class="list">
           {#each picks as pk (pk.stage)}
             <li>
               <span class="sn">{stageNames[pk.stage]}</span>
               <select aria-label="Agent for {stageNames[pk.stage]}" value={stagePick[pk.stage] ?? ''}
-                onchange={(e) => { const v = e.currentTarget.value; const n = { ...stagePick }; if (v) n[pk.stage] = v; else delete n[pk.stage]; stagePick = n; }}>
+                onchange={(e) => { const v = e.currentTarget.value; const n = { ...stagePick }; if (v) n[pk.stage] = v; else delete n[pk.stage]; stagePick = n; stagesOpen = true; }}>
                 <option value="">{pk.agent && pk.from !== 'override' ? `${pk.agent} (${pk.from === 'assignment' ? 'assigned' : pk.from === 'job' ? 'job agent' : 'as before'})` : 'No agent'}</option>
                 {#each agents as a (a.id)}<option value={a.name}>{a.name}</option>{/each}
               </select>
@@ -336,22 +388,14 @@
           {/each}
         </ul>
         <span class="hint">Assignments are edited on <a href={href(flowPack ? `/flows/${flowPack}/${f.flow}` : '/flows')}>Flows</a>. Agents of one job must share a runtime.</span>
-      </details>
+        {/if}
+      </div>
     {/if}
-    {#if staged && !override}
-      <div class="f">Autonomy, runtime, model and tools
-        <span class="hint">Set by the agent of each stage (above), under the repository profile's limits.
-          <label class="inl"><input type="checkbox" bind:checked={override} /> Override for all stages</label></span></div>
-    {:else}
-    <details class="more" open={more || moreTouched || override} ontoggle={toggleMore}>
-      <summary><span class="mono hint">{summary}{prof ? ` (profile ${prof.name})` : ''}</span><span class="lbl">More options</span></summary>
+    </section>
+    {#if moreShown}
+    <section class="sec" aria-labelledby="sec-more">
+      <div class="sh"><h3 id="sec-more">More options</h3><span class="mono hint">{summary}{prof ? ` (profile ${prof.name})` : ''}</span></div>
       <div class="opts">
-      <div class="f">Autonomy {#if from('autonomy')}<span class="frm">from agent</span>{/if}
-        <Seg label="Autonomy" value={f.autonomy} onchange={(v) => { autonomyTouched = true; f.autonomy = v; edited('autonomy'); }}
-          options={[{ value: 'ask', label: 'ask' }, { value: 'important', label: 'important' }]} />
-        <span class="hint">{f.autonomy === 'ask'
-          ? 'Every gate waits for you.'
-          : 'Design, tasks, review and commit gates are approved by xherd when nothing needs you; spec and ship always wait.'}</span></div>
       <label class="f">Runtime {#if from('runtime')}<span class="frm">from agent</span>{/if}
         <select bind:value={f.runtime} onchange={() => edited('runtime')}>
           <option value="">{repo.data?.profile?.runtime ? `${repo.data.profile.runtime} (profile)` : 'Default (Settings)'}</option>
@@ -371,23 +415,39 @@
         </select>
         <span class="hint">{f.mode || repo.data?.profile?.permissionMode ? MODE_HINT[(f.mode || repo.data?.profile?.permissionMode)!] : 'The mode set in Settings → Gates & autonomy (edits unless you changed it).'} Each agent can change it later.</span></label>
       </div>
-    </details>
+    </section>
     {/if}
     {#snippet foot()}
+      <div class="fl">
+        {#if staged && !override}
+          <span class="hint">Autonomy, runtime, model and tools: set by each stage's agent.</span>
+        {:else}
+          <span class="hint">Autonomy {#if from('autonomy')}<span class="frm">from agent</span>{/if}</span>
+          <Seg label="Autonomy" value={f.autonomy} onchange={(v) => { autonomyTouched = true; f.autonomy = v; edited('autonomy'); }}
+            options={[{ value: 'ask', label: 'ask', title: 'Every gate waits for you.' },
+              { value: 'important', label: 'important', title: 'Design, tasks, review and commit gates are approved by xherd when nothing needs you; spec and ship always wait.' }]} />
+          <button type="button" class="btn ghost sm" aria-expanded={moreShown} title={summary} onclick={toggleMore}>More options</button>
+        {/if}
+        {#if staged}<label class="inl"><input type="checkbox" bind:checked={override} /> Override for all stages</label>{/if}
+      </div>
       <button type="button" class="btn ghost" onclick={() => history.back()}>Cancel</button>
-      <button class="btn primary" disabled={!ready || busy}>{busy && repo.busy && !isProject ? 'Getting the repository…' : 'Create job'}</button>
+      <button class="btn primary" disabled={!ready || busy}>{busy && repo.busy && !isProject ? 'Getting the repository…' : 'Start job'}<span class="kh" aria-hidden="true">{mac ? '⌘↵' : 'Ctrl ↵'}</span></button>
     {/snippet}
   </Panel>
 </form>
 
 <style>
+  .sec { display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); min-width: 0; }
+  .sec:last-of-type { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+  .sh { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; }
+  .sh h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
   .inl { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
   .frm { font-size: 11px; font-weight: 600; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); }
-  .more > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; cursor: pointer; list-style: none; }
-  .more > summary::-webkit-details-marker { display: none; }
-  .more > summary .lbl::after { content: ' ▸'; }
-  .more[open] > summary .lbl::after { content: ' ▾'; }
-  .stages > summary { cursor: pointer; display: flex; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+  .fl { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin-right: auto; min-width: 0; }
+  .fl .inl { margin-left: 0; }
+  .kh { margin-left: 8px; font: 11px var(--mono); padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; opacity: .8; }
+  @media (max-width: 760px) { .kh { display: none; } }
+  .stages { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
   .stages .list li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .stages .sn { min-width: 90px; font-weight: 600; }
   .opts { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }

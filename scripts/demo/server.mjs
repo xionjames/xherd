@@ -209,6 +209,21 @@ const srv = http.createServer((q, r) => {
     if (k === '/plugins/preview') return json(r, pluginPreview('https://github.com/acme/xherd-forgejo'));
     if (k === '/plugins/install') return json(r, { name: 'forgejo', kind: 'host', version: '0.1.0', url: 'https://github.com/acme/xherd-forgejo', sha: '9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c', digest: 'b'.repeat(64) });
     if (k === '/admin/restart') return json(r, { restarting: true });
+    if ((k === '/tickets/resolve' || k === '/tickets/preview') && q.method === 'POST') {
+      // Mock: any text with "fail" is a ticket the tracker cannot read; a bare word is no ticket.
+      let body = ''; q.on('data', (c) => { body += c; });
+      q.on('end', () => {
+        const ticket = String(JSON.parse(body || '{}').ticket ?? '').trim();
+        const key = ticket.match(/[A-Z][A-Z0-9]+-\d+/)?.[0] ?? ticket.match(/\/issues\/(\d+)/)?.[1] ?? null;
+        if (k === '/tickets/resolve') return json(r, { key, url: /^https?:/.test(ticket) ? ticket : null, tracker: key ? 'github-issues' : null, repo: null });
+        if (!key) return json(r, { tracker: null });
+        setTimeout(() => {
+          if (/fail/i.test(ticket)) { r.statusCode = 409; return json(r, { error: { code: 'ticket_failed', message: 'the tracker could not read the ticket' } }); }
+          json(r, { tracker: 'github-issues', title: 'Redesign the New job page', state: 'open', url: /^https?:/.test(ticket) ? ticket : null });
+        }, 700);
+      });
+      return;
+    }
     if ((m = k.match(/^\/plugins\/([^/]+)\/update$/))) return json(r, { ...pluginPreview('https://github.com/acme/xherd-' + m[1]), name: m[1], installed: { url: 'https://github.com/acme/xherd-' + m[1], sha: '3f2a9c1d0b7e4a5c8d9e1f2a3b4c5d6e7f8a9b0c', version: '0.2.0' }, manifestDiff: '--- a/xherd-plugin.json\n+++ b/xherd-plugin.json\n@@ -2,3 +2,3 @@\n-  "version": "0.2.0",\n+  "version": "0.3.0",\n' });
     if ((m = k.match(/^\/plugins\/([^/]+)$/)) && q.method === 'DELETE') return json(r, { name: m[1], forgot: false });
     if ((m = k.match(/^\/flows\/[^/]+\/([^/]+)$/))) return json(r, flowView(m[1]));

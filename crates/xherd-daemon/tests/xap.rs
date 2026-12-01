@@ -5858,3 +5858,55 @@ async fn pr_text_a_job_that_is_not_watching_keeps_pr_md() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(pr_md(&t), PR_MD);
 }
+
+#[tokio::test]
+async fn preview_ticket_gives_title_and_state_only() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let gh = fake_gh(
+        bin_dir.path(),
+        r#"{"title":"Fix login","body":"private words","state":"OPEN","url":"https://github.com/acme/api/issues/12","comments":[]}"#,
+    );
+    let t = setup_config(json!({
+        "workspace": bin_dir.path(),
+        "pluginSettings": {"github-issues": {"gh": gh}}
+    }))
+    .await;
+    let v =
+        t.d.preview_ticket("https://github.com/acme/api/issues/12", None)
+            .await
+            .unwrap();
+    assert_eq!(
+        v,
+        json!({
+            "tracker": "github-issues",
+            "title": "Fix login",
+            "state": "open",
+            "url": "https://github.com/acme/api/issues/12"
+        })
+    );
+    // A key no tracker reads without a repository, and no ticket, say so.
+    assert_eq!(
+        t.d.preview_ticket("#12", None).await.unwrap(),
+        json!({"tracker": null})
+    );
+    assert_eq!(
+        t.d.preview_ticket("", None).await.unwrap(),
+        json!({"tracker": null})
+    );
+}
+
+#[tokio::test]
+async fn preview_ticket_failure_is_ticket_failed() {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let gh = fake_gh(bin_dir.path(), "fail");
+    let t = setup_config(json!({
+        "workspace": bin_dir.path(),
+        "pluginSettings": {"github-issues": {"gh": gh}}
+    }))
+    .await;
+    let e =
+        t.d.preview_ticket("https://github.com/acme/api/issues/12", None)
+            .await
+            .unwrap_err();
+    assert_eq!(e.code, "ticket_failed");
+}

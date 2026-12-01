@@ -142,6 +142,7 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/repos", get(repos))
         .route("/api/v1/repos/resolve", post(resolve_repo))
         .route("/api/v1/tickets/resolve", post(resolve_ticket))
+        .route("/api/v1/tickets/preview", post(preview_ticket))
         .route("/api/v1/install", post(install))
         .route("/api/v1/install/review", get(install_review))
         .route("/api/v1/install/resolve", post(install_resolve))
@@ -971,6 +972,16 @@ async fn resolve_ticket(
     Ok(Json(
         d.resolve_ticket_input(&r.ticket, r.repo.as_deref()).await?,
     ))
+}
+
+/// Title and state of a ticket before the job exists; `User` only, so a paired
+/// device is refused (`steer_only`).
+async fn preview_ticket(
+    _: User,
+    State(d): State<Daemon>,
+    Json(r): Json<ResolveTicketReq>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(d.preview_ticket(&r.ticket, r.repo.as_deref()).await?))
 }
 
 #[derive(Deserialize)]
