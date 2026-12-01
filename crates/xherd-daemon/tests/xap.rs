@@ -2358,6 +2358,87 @@ async fn triage_pick_is_refused_outside_its_cases() {
     assert_eq!(e.code, "not_triage", "{e:?}");
 }
 
+/// R6, R10: the agent asks, the user's pick decides: the job moves to the
+/// flow with its start command and `Job.triage` records the user.
+#[tokio::test]
+async fn pick_flow_answers_a_triage_question() {
+    let t = setup_flow("auto").await;
+    xap(&t, "q1", "ask", json!({"text": "bug or feature?"}))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    assert!(matches!(get(&t).await.gate, Some(Gate::Question { .. })));
+
+    let a = t.d.pick_flow("SC-1", "bugfix", None).await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("bugfix"));
+    assert_eq!(a.stage.as_deref(), Some("analysis"));
+    assert!(a.gate.is_none());
+    let tr = a.triage.unwrap();
+    assert_eq!(
+        (tr.flow.as_str(), tr.by),
+        ("bugfix", xherd_core::job::PickedBy::User)
+    );
+    assert!(a.next_prompt.unwrap().starts_with("/xherd:bugfix"));
+
+    // The choice is made: a second pick is refused.
+    let e = t.d.pick_flow("SC-1", "quick", None).await.unwrap_err();
+    assert_eq!(e.code, "not_triage", "{e}");
+}
+
+/// R6, R7, R10: a `FlowPick` gate is confirmed with the same flow (keeping the
+/// agent's reason) or settled with another one; approving it is refused.
+#[tokio::test]
+async fn pick_flow_settles_a_flow_pick_gate() {
+    let t = setup_flow("auto").await;
+    xap(&t, "t1", "triage.pick", pick("small change", "quick"))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    let e = act(&t, approve(None)).await.unwrap_err();
+    assert_eq!(e.code, "use_pick_flow", "{e}");
+
+    let a = t.d.pick_flow("SC-1", "quick", None).await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("quick"));
+    assert!(a.gate.is_none());
+    let prompt = a.next_prompt.unwrap();
+    assert!(prompt.starts_with("/xherd:quick"), "{prompt}");
+    assert!(prompt.contains("small change"), "{prompt}");
+
+    let t = setup_flow("auto").await;
+    xap(&t, "t1", "triage.pick", pick("small change", "quick"))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    let a = t.d.pick_flow("SC-1", "feature", None).await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("feature"));
+    assert_eq!(a.stage.as_deref(), Some("spec"));
+    let tr = a.triage.unwrap();
+    assert_eq!(
+        (tr.flow.as_str(), tr.by),
+        ("feature", xherd_core::job::PickedBy::User)
+    );
+}
+
+/// R6: only an `auto` job that waits can be given a flow, and only a flow of
+/// the pack that is not `auto`.
+#[tokio::test]
+async fn pick_flow_is_refused_outside_its_cases() {
+    let t = setup().await;
+    stop(&t, 1).await;
+    let e = t.d.pick_flow("SC-1", "bugfix", None).await.unwrap_err();
+    assert_eq!(e.code, "not_triage", "{e}");
+
+    let t = setup_flow("auto").await;
+    let e = t.d.pick_flow("SC-1", "bugfix", None).await.unwrap_err();
+    assert_eq!(e.code, "not_allowed", "{e}");
+    stop(&t, 1).await;
+    let e = t.d.pick_flow("SC-1", "auto", None).await.unwrap_err();
+    assert_eq!(e.code, "unknown_flow", "{e}");
+    let e = t.d.pick_flow("SC-1", "nope", None).await.unwrap_err();
+    assert!(e.code == "unknown_flow" || e.code == "not_allowed", "{e}");
+    assert_eq!(get(&t).await.flow.as_deref(), Some("auto"));
+}
+
 /// R4: instructions.md of an `auto` job lists the flows to pick from.
 #[tokio::test]
 async fn an_auto_job_lists_the_flows_it_may_pick() {

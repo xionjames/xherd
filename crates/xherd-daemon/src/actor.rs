@@ -177,6 +177,16 @@ pub enum UserAction {
         fresh_checks: BTreeSet<String>,
         agents: BTreeMap<String, xherd_core::agent_def::JobAgent>,
     },
+    /// The user picks the flow of an `auto` job (R6, R10): either answering
+    /// the agent's question or confirming/changing its `FlowPick` gate.
+    /// `Daemon::pick_flow` resolved the flow's agents and checks first.
+    SwitchFlow {
+        pack: String,
+        flow: String,
+        stage_agents: BTreeMap<String, xherd_core::agent_def::StageAgent>,
+        fresh_checks: BTreeSet<String>,
+        agents: BTreeMap<String, xherd_core::agent_def::JobAgent>,
+    },
     /// End a job that stopped without a remote (R10). `Daemon::finish_local`
     /// merged its branch into the base checkout first.
     FinishLocal,
@@ -3682,6 +3692,17 @@ impl Actor {
                 self.promote(stage_agents, fresh_checks, agents).await?;
                 "user.promote"
             }
+            UserAction::SwitchFlow {
+                pack,
+                flow,
+                stage_agents,
+                fresh_checks,
+                agents,
+            } => {
+                self.user_pick(pack, flow, stage_agents, fresh_checks, agents)
+                    .await?;
+                "user.pick-flow"
+            }
             UserAction::FinishLocal => {
                 self.require_stopped_without_origin()?;
                 if self.job.status.is_live() {
@@ -4371,6 +4392,108 @@ impl Actor {
         Ok(())
     }
 
+    /// The user's pick for an `auto` job (R6, R7, R10): it answers the agent's
+    /// question or settles its `FlowPick` gate (the same flow or another one).
+    /// Once triage picked and no gate waits, the choice is made: refused.
+    /// Checked again here: the job may have moved since `Daemon::pick_flow`.
+    async fn user_pick(
+        &mut self,
+        pack_name: &str,
+        flow_name: &str,
+        stage_agents: &BTreeMap<String, xherd_core::agent_def::StageAgent>,
+        fresh_checks: &BTreeSet<String>,
+        agents: &BTreeMap<String, xherd_core::agent_def::JobAgent>,
+    ) -> Result<(), ActionError> {
+        use xherd_core::new::{FLOW_AUTO, FLOW_NONE};
+        let name = self.job.name.clone();
+        let builtin = self.job.pack.as_deref() == Some(xherd_flow::BUILTIN);
+        if !builtin || self.job.flow.as_deref() != Some(FLOW_AUTO) {
+            return Err(refuse(
+                "not_triage",
+                format!("{name} does not run the auto flow"),
+            ));
+        }
+        let gate_reason = match &self.job.gate {
+            Some(Gate::FlowPick { pack, flow, reason })
+                if pack == pack_name && flow == flow_name =>
+            {
+                Some(reason.clone())
+            }
+            _ => None,
+        };
+        let waits = matches!(self.job.gate, Some(Gate::FlowPick { .. }));
+        if self.job.triage.is_some() && !waits {
+            return Err(refuse(
+                "already_picked",
+                format!("{name} already has a flow: triage picked it"),
+            ));
+        }
+        if next_status(self.job.status, Trigger::Promote).is_none() {
+            return Err(refuse(
+                "not_allowed",
+                format!(
+                    "{name} is {}: pick the flow when it waits for you, idles, is paused or failed",
+                    self.job.status
+                ),
+            ));
+        }
+        if self.job.worktree_removed_at.is_some() {
+            return Err(refuse(
+                "worktree_removed",
+                format!("{name}'s worktree was removed"),
+            ));
+        }
+        let packs = self.env.packs.clone();
+        let flow = packs
+            .get(pack_name)
+            .and_then(|p| p.flow(flow_name).map(|f| (p, f)));
+        let Some((pack, flow)) = flow.filter(|_| flow_name != FLOW_AUTO && flow_name != FLOW_NONE)
+        else {
+            return Err(refuse(
+                "unknown_flow",
+                format!("{pack_name} has no flow {flow_name} to pick"),
+            ));
+        };
+        let Some(stage) = flow.stages.first().map(|s| s.id.clone()) else {
+            return Err(refuse("unknown_flow", format!("{flow_name} has no stage")));
+        };
+        let reason = gate_reason.unwrap_or_else(|| "the user chose it".to_string());
+        let key = self.job.ticket_ref().to_string();
+        let note = triage_note(&reason);
+        let command = pack
+            .command(
+                self.runtime_name(),
+                &flow.start,
+                &[("key", &key), ("prompt", &note), ("commit", "")],
+            )
+            .map_err(|e| refuse("flow", e))?
+            .trim_end()
+            .to_string();
+        self.job.triage = Some(xherd_core::job::TriagePick {
+            pack: pack_name.to_string(),
+            flow: flow_name.to_string(),
+            reason,
+            by: xherd_core::job::PickedBy::User,
+        });
+        self.log(
+            None,
+            "triage-picked",
+            Some(json!({"pack": pack_name, "flow": flow_name, "by": "user"})),
+        )
+        .await;
+        self.switch_flow(
+            flow_name,
+            &stage,
+            command,
+            stage_agents,
+            fresh_checks,
+            agents,
+            "the user chose another flow",
+        )
+        .await;
+        Ok(())
+    }
+
     /// The tail shared by every flow switch (R5): drop the open commit
     /// proposals, end the session and restart the job at `stage` of `flow` in
     /// a new session that types `command`. The worktree, branch, done commits
@@ -4943,6 +5066,12 @@ impl Actor {
             return Err(refuse(
                 "no_gate",
                 "the agent asked a question; answer it with `xherd send`",
+            ));
+        }
+        if let Gate::FlowPick { .. } = gate {
+            return Err(refuse(
+                "use_pick_flow",
+                "the flow is the user's choice: use `xherd pick-flow`, not approve",
             ));
         }
         match self.job.status {

@@ -739,6 +739,37 @@ impl Daemon {
         .await
     }
 
+    /// The user picks the flow of an `auto` job (R6, R10): answers a triage
+    /// question or settles a `FlowPick` gate. The flow's agents and checks are
+    /// resolved here (they need the store); the actor checks the job again.
+    pub async fn pick_flow(
+        &self,
+        who: &str,
+        flow: &str,
+        pack: Option<&str>,
+    ) -> Result<Job, ActionError> {
+        let pack = pack.unwrap_or(xherd_flow::BUILTIN);
+        if !self.pack_selectable(pack) {
+            return Err(action_error(
+                "unknown_flow",
+                format!("pack {pack} is not available for this job"),
+            ));
+        }
+        let job = self.action(who, UserAction::Get).await?;
+        let (stage_agents, fresh_checks, agents) = self.flow_plan(&job, pack, flow).await?;
+        self.action(
+            who,
+            UserAction::SwitchFlow {
+                pack: pack.to_string(),
+                flow: flow.to_string(),
+                stage_agents,
+                fresh_checks,
+                agents,
+            },
+        )
+        .await
+    }
+
     /// What a job needs to move to `flow` of `pack`: the stages' agents, the
     /// fresh-context checks and the agents the job does not hold yet, resolved
     /// on the job's runtime.
