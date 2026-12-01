@@ -2439,6 +2439,35 @@ async fn pick_flow_is_refused_outside_its_cases() {
     assert_eq!(get(&t).await.flow.as_deref(), Some("auto"));
 }
 
+/// R6 (F01): a pick whose pending switch was lost (a daemon restart between
+/// the pick and the stop) leaves the job on `auto` with `triage` set and no
+/// gate: the user's `pick-flow` and the agent's repeated pick still work.
+#[tokio::test]
+async fn a_lost_pending_pick_does_not_strand_an_auto_job() {
+    let lost = |a: &mut Job| {
+        a.triage = Some(xherd_core::job::TriagePick {
+            pack: "xherd".into(),
+            flow: "bugfix".into(),
+            reason: "a stack trace".into(),
+            by: xherd_core::job::PickedBy::Agent,
+        })
+    };
+    let t = setup_tweaked(json!({"freshSessions": true}), None, None, "auto", lost).await;
+    stop(&t, 1).await;
+    let a = t.d.pick_flow("SC-1", "bugfix", None).await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("bugfix"));
+    assert_eq!(a.triage.unwrap().by, xherd_core::job::PickedBy::User);
+
+    let t = setup_tweaked(json!({"freshSessions": true}), None, None, "auto", lost).await;
+    act(&t, level("important")).await.unwrap();
+    let r = xap(&t, "t1", "triage.pick", pick("a stack trace", "bugfix"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], true);
+    stop(&t, 1).await;
+    assert_eq!(get(&t).await.flow.as_deref(), Some("bugfix"));
+}
+
 /// R4: instructions.md of an `auto` job lists the flows to pick from.
 #[tokio::test]
 async fn an_auto_job_lists_the_flows_it_may_pick() {

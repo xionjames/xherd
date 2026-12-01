@@ -2577,11 +2577,15 @@ impl Actor {
             ));
         }
         let before = self.job.status;
-        let same = self
-            .job
-            .triage
-            .as_ref()
-            .is_some_and(|t| t.pack == pack_name && &t.flow == flow);
+        // A repeat is a no-op only while its switch or gate is alive; after
+        // a restart both are gone and the pick is made again.
+        let same = (self.pending_switch.is_some()
+            || matches!(self.job.gate, Some(Gate::FlowPick { .. })))
+            && self
+                .job
+                .triage
+                .as_ref()
+                .is_some_and(|t| t.pack == pack_name && &t.flow == flow);
         if !same {
             self.job.triage = Some(xherd_core::job::TriagePick {
                 pack: pack_name.clone(),
@@ -4422,7 +4426,9 @@ impl Actor {
             _ => None,
         };
         let waits = matches!(self.job.gate, Some(Gate::FlowPick { .. }));
-        if self.job.triage.is_some() && !waits {
+        // A pick whose switch is still pending is about to happen; one that
+        // is lost (a restart before the stop) leaves the choice to the user.
+        if self.pending_switch.is_some() && !waits {
             return Err(refuse(
                 "already_picked",
                 format!("{name} already has a flow: triage picked it"),
