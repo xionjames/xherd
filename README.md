@@ -60,7 +60,7 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 
 ### Agents, flows and skills
 
-- A **flow** is the list of stages a job goes through (the built-in pack has `feature`, `bugfix` `quick`, a short flow for small changes that you can promote to `feature`, and `auto`, where a triage step picks the flow). Give each stage to a saved **agent**: for example one agent writes the spec and the design, another builds, another reviews and ships. A job runs the agent of its current stage, in a fresh session.
+- A **flow** is the list of stages a job goes through (the built-in pack has `feature`, `bugfix`, `quick`, a short flow for small changes that you can promote to `feature`, and `auto`, where a triage step picks the flow). Give each stage to a saved **agent**: for example one agent writes the spec and the design, another builds, another reviews and ships. A job runs the agent of its current stage, in a fresh session.
 - Save an agent once (runtime, model, autonomy, instructions, guardrails, skills, a memory) as a named, versioned persona, and start jobs from it in the UI, the CLI or the API.
 - A job keeps a snapshot of its agents, so editing one never changes a running job; an agent's memory grows through proposals you accept. If an agent's runtime is switched off, its fallback runtime takes over.
 - Skills are a library of reusable instructions that agents list; each job gets its own copy.
