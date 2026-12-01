@@ -94,3 +94,17 @@ export function conflictsAction(a: Job): { show: boolean; enabled: boolean; why?
   }
   return { show, enabled: true };
 }
+
+/** The Fix failing checks button of the Pull request tab: shown when an open
+ *  flow agent's PR has a failing check, usable when the agent has no turn under
+ *  way, no gate open and no command waiting (the daemon refuses otherwise). */
+export function fixChecksAction(a: Job): { show: boolean; enabled: boolean; why?: string } {
+  const failing = (a.prChecks ?? []).some((c) => c.bucket === 'fail');
+  const show = !!a.prUrl && !!a.flow && a.prState === 'open' && failing && !a.worktreeRemovedAt;
+  if (!show) return { show, enabled: false };
+  if (a.gate) return { show, enabled: false, why: 'Decide the open gate first.' };
+  if (!['watching', 'paused', 'error', 'idle'].includes(a.status)) {
+    return { show, enabled: false, why: 'Wait until the agent stops.' };
+  }
+  return { show, enabled: true };
+}

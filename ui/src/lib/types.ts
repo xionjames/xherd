@@ -31,6 +31,15 @@ export interface PrCheck {
   link?: string;
 }
 
+/** A failed check's log tail (`GET /jobs/{id}/checks/log`); `log` is host text,
+ *  untrusted: show it as plain text only. `log: null` carries a `reason`. */
+export interface CheckLog {
+  name: string;
+  log: string | null;
+  truncated?: boolean;
+  reason?: string;
+}
+
 export interface PrReviewer {
   name: string;
   state: 'pending' | 'approved' | 'changes-requested' | 'commented' | 'dismissed';
