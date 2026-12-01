@@ -154,6 +154,11 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/devices", get(devices_list))
         .route("/api/v1/devices/pair", post(device_pair))
         .route("/api/v1/devices/{id}", delete(device_revoke))
+        .route("/api/v1/push/key", get(push_key))
+        .route(
+            "/api/v1/push/subscriptions",
+            post(push_subscribe).delete(push_unsubscribe),
+        )
         .route("/api/v1/user-token/rotate", post(rotate_user_token))
         .route("/api/v1/config", get(get_config).put(put_config))
         .route("/api/v1/checks", get(checks))
@@ -1221,6 +1226,62 @@ async fn device_revoke(
         }
     })?;
     Ok(Json(json!({"ok": true})))
+}
+
+/// A push error code of the daemon as an HTTP answer (R8–R11).
+fn push_error(code: &'static str) -> ApiError {
+    let status = match code {
+        "bad_endpoint" | "bad_keys" => StatusCode::BAD_REQUEST,
+        "too_many" => StatusCode::CONFLICT,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    ApiError::new(status, code, code)
+}
+
+/// The application server key the browser subscribes with (R8). A paired
+/// device may ask: it only steers, and so subscribes (R9).
+async fn push_key(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    let key = d.push_public_key().map_err(push_error)?;
+    Ok(Json(json!({"key": key})))
+}
+
+#[derive(Deserialize)]
+struct PushKeys {
+    p256dh: String,
+    auth: String,
+}
+
+#[derive(Deserialize)]
+struct PushSubscribeBody {
+    endpoint: String,
+    keys: PushKeys,
+}
+
+/// Add the browser's subscription, owned by the caller's token so revoking
+/// the token drops it (R9, R10).
+async fn push_subscribe(
+    steer: Steer,
+    State(d): State<Daemon>,
+    Json(b): Json<PushSubscribeBody>,
+) -> ApiResult<StatusCode> {
+    d.push_subscribe(&b.endpoint, &b.keys.p256dh, &b.keys.auth, steer.token)
+        .await
+        .map_err(push_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct PushUnsubscribeBody {
+    endpoint: String,
+}
+
+async fn push_unsubscribe(
+    _: Steer,
+    State(d): State<Daemon>,
+    Json(b): Json<PushUnsubscribeBody>,
+) -> ApiResult<StatusCode> {
+    d.push_unsubscribe(&b.endpoint).await.map_err(push_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

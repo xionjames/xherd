@@ -3569,6 +3569,9 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("POST", "/api/v1/jobs/x/request-changes"),
         ("POST", "/api/v1/jobs/x/pause"),
         ("POST", "/api/v1/jobs/x/resume"),
+        ("GET", "/api/v1/push/key"),
+        ("POST", "/api/v1/push/subscriptions"),
+        ("DELETE", "/api/v1/push/subscriptions"),
     ];
     for (m, p) in steer {
         let (s, v) = status_of(&r.app, device_req(m, p, &device)).await;
@@ -3972,4 +3975,181 @@ async fn websockets_close_when_their_session_or_device_is_revoked() {
 
     // A revoked credential cannot open a socket again.
     assert_eq!(connect("/api/v1/ws", device_cookie).await.err(), Some(401));
+}
+
+// ---- push routes (#230 part 3, T06) ---------------------------------------------
+
+const PUSH_ENDPOINT: &str = "https://fcm.googleapis.com/fcm/send/abc123";
+
+fn push_keys() -> (String, String) {
+    let mut p256dh = vec![4u8];
+    p256dh.extend([7u8; 64]);
+    (
+        xherd_daemon::push::b64(&p256dh),
+        xherd_daemon::push::b64(&[9u8; 16]),
+    )
+}
+
+fn device_json(method: &str, uri: &str, cookie: &str, body: Value) -> Request<Body> {
+    proxied(method, uri)
+        .header("cookie", format!("xherd_device={cookie}"))
+        .header("origin", origin())
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn subscription(endpoint: &str) -> Value {
+    let (p256dh, auth) = push_keys();
+    json!({"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}})
+}
+
+#[tokio::test]
+async fn push_key_and_subscriptions_are_open_to_a_paired_device() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+
+    let (s, v) = status_of(&r.app, device_req("GET", "/api/v1/push/key", &device)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["key"], json!(r.d.push_public_key().unwrap()));
+
+    let body = subscription(PUSH_ENDPOINT);
+    let (s, _) = status_of(
+        &r.app,
+        device_json("POST", "/api/v1/push/subscriptions", &device, body),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let subs = r.d.push_sweep().await.unwrap();
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0].endpoint, PUSH_ENDPOINT);
+    assert!(subs[0].token_id.is_some(), "owned by the device's token");
+
+    let (s, _) = status_of(
+        &r.app,
+        device_json(
+            "DELETE",
+            "/api/v1/push/subscriptions",
+            &device,
+            json!({"endpoint": PUSH_ENDPOINT}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(r.d.push_sweep().await.unwrap().is_empty());
+
+    // Deleting an endpoint that is not there is not an error.
+    let (s, _) = status_of(
+        &r.app,
+        device_json(
+            "DELETE",
+            "/api/v1/push/subscriptions",
+            &device,
+            json!({"endpoint": PUSH_ENDPOINT}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn push_subscriptions_refuse_unknown_hosts_and_bad_keys() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+
+    let (s, v) = status_of(
+        &r.app,
+        device_json(
+            "POST",
+            "/api/v1/push/subscriptions",
+            &device,
+            subscription("https://evil.example/push/1"),
+        ),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_endpoint"))
+    );
+
+    let mut bad = subscription(PUSH_ENDPOINT);
+    bad["keys"]["auth"] = json!("AAAA");
+    let (s, v) = status_of(
+        &r.app,
+        device_json("POST", "/api/v1/push/subscriptions", &device, bad),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_keys"))
+    );
+    assert!(r.d.push_sweep().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn push_routes_need_a_credential_and_a_session_owns_its_subscription() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let (s, _) = status_of(
+        &r.app,
+        proxied("GET", "/api/v1/push/key")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    let req = proxied("POST", "/api/v1/push/subscriptions")
+        .header("cookie", format!("xherd_session={}", r.session))
+        .header("origin", origin())
+        .header("content-type", "application/json")
+        .body(Body::from(subscription(PUSH_ENDPOINT).to_string()))
+        .unwrap();
+    let (s, _) = status_of(&r.app, req).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(r.d.push_sweep().await.unwrap()[0].token_id.is_some());
+}
+
+#[tokio::test]
+async fn push_the_local_user_subscribes_without_a_token() {
+    let (_dir, d, _a) = setup().await;
+    let app = xherd_api::router(d.clone())
+        .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))));
+    let (s, _) = call(
+        app,
+        post_json("/api/v1/push/subscriptions", subscription(PUSH_ENDPOINT)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let subs = d.push_sweep().await.unwrap();
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0].token_id, None);
+}
+
+#[tokio::test]
+async fn push_revoking_a_device_removes_its_subscription() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let (s, _) = status_of(
+        &r.app,
+        device_json(
+            "POST",
+            "/api/v1/push/subscriptions",
+            &device,
+            subscription(PUSH_ENDPOINT),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+
+    let id = r.d.devices().await.unwrap()[0].id.clone();
+    r.d.revoke_device(&id).await.unwrap();
+    let mut left = 1;
+    for _ in 0..100 {
+        left = r.d.push_sweep().await.unwrap().len();
+        if left == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(left, 0);
 }
