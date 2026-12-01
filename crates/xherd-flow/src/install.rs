@@ -18,6 +18,10 @@ pub const BUILTIN_FILES: &[(&str, &str)] = &[
         include_str!("../../../packs/xherd/commands/bugfix.md"),
     ),
     (
+        "commands/ci-fix.md",
+        include_str!("../../../packs/xherd/commands/ci-fix.md"),
+    ),
+    (
         "commands/commit.md",
         include_str!("../../../packs/xherd/commands/commit.md"),
     ),
