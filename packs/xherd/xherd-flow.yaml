@@ -39,7 +39,7 @@ install:
     commands: { from: commands/*.md, to: "${PI_CODING_AGENT_DIR:-~/.pi/agent}/prompts/xherd-{name}.md", format: command }
     args: "$ARGUMENTS"
 
-commands: { resume: "{prefix}resume", handoff: "{prefix}handoff", status: "{prefix}status", prReview: "{prefix}pr-review", conflicts: "{prefix}conflicts {base}", ask: "{prefix}ask {prompt}" }
+commands: { resume: "{prefix}resume", handoff: "{prefix}handoff", status: "{prefix}status", prReview: "{prefix}pr-review", conflicts: "{prefix}conflicts {base}", ciFix: "{prefix}ci-fix", ask: "{prefix}ask {prompt}" }
 
 flows:
   # Triage: one stage that reads the work and picks a flow with `xherd triage

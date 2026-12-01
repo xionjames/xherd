@@ -328,6 +328,37 @@ async fn agent_actions() {
         (s, v["code"].clone()),
         (StatusCode::CONFLICT, json!("no_pr"))
     );
+    // Fix failing checks and the check log (issue #255): no pull request.
+    let (s, v) = call(app.clone(), post("/api/v1/jobs/SC-1/fix-checks", None)).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("no_pr")),
+        "{v}"
+    );
+    let (s, v) = call(
+        app.clone(),
+        get("/api/v1/jobs/SC-1/checks/log?name=build")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("no_pr")),
+        "{v}"
+    );
+    let (s, v) = call(
+        app.clone(),
+        get("/api/v1/jobs/SC-1/checks/log")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_request")),
+        "{v}"
+    );
     // Only refusals here: a real install writes to the user's runtime folder.
     let (s, v) = call(
         app.clone(),
@@ -3656,6 +3687,8 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("POST", "/api/v1/jobs/x/cancel"),
         ("POST", "/api/v1/jobs/x/memory-accept"),
         ("POST", "/api/v1/jobs/x/push"),
+        ("POST", "/api/v1/jobs/x/fix-checks"),
+        ("GET", "/api/v1/jobs/x/checks/log?name=a"),
         ("POST", "/api/v1/jobs/x/promote"),
         ("GET", "/api/v1/ws/term/x"),
         ("GET", "/api/v1/ws/setup/x"),

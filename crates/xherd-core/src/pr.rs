@@ -116,6 +116,101 @@ pub fn norm_title(s: &str) -> String {
     s.trim().to_string()
 }
 
+/// Most lines of a CI log kept by [`log_tail`].
+pub const LOG_MAX_LINES: usize = 200;
+/// Most bytes of a CI log kept by [`log_tail`].
+pub const LOG_MAX_BYTES: usize = 32 * 1024;
+
+/// Drops ANSI escape sequences (`ESC [ … final byte`, and `ESC` + one char).
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        if it.peek() == Some(&'[') {
+            it.next();
+            for d in it.by_ref() {
+                if ('\u{40}'..='\u{7e}').contains(&d) {
+                    break;
+                }
+            }
+        } else {
+            it.next();
+        }
+    }
+    out
+}
+
+/// A leading `2024-05-01T10:00:00.1234567Z ` timestamp, removed.
+fn strip_timestamp(s: &str) -> &str {
+    let b = s.as_bytes();
+    let shape = b.len() > 20
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[..4].iter().all(u8::is_ascii_digit);
+    if !shape {
+        return s;
+    }
+    match s.split_once(' ') {
+        Some((ts, rest)) if ts.ends_with('Z') => rest,
+        _ => s,
+    }
+}
+
+/// The readable tail of a CI job log (R2): colour codes, carriage-return
+/// progress, timestamps and GitLab section markers removed, `gh run view`'s
+/// `job<TAB>step<TAB>text` rows turned into `== step ==` headings, then cut to
+/// the last [`LOG_MAX_LINES`] lines and [`LOG_MAX_BYTES`] bytes (on a character
+/// boundary). The flag says whether anything was cut. The text stays
+/// untrusted: callers wrap or escape it.
+pub fn log_tail(raw: &str) -> (String, bool) {
+    let mut lines: Vec<String> = Vec::new();
+    let mut step: Option<String> = None;
+    for line in raw.lines() {
+        let line = line.trim_end_matches('\r');
+        let line = line.rsplit('\r').next().unwrap_or(line);
+        let line = strip_ansi(line);
+        if line.starts_with("section_start:") || line.starts_with("section_end:") {
+            continue;
+        }
+        let mut cols = line.splitn(3, '\t');
+        let text = match (cols.next(), cols.next(), cols.next()) {
+            (Some(_job), Some(s), Some(t)) => {
+                if step.as_deref() != Some(s) {
+                    step = Some(s.to_string());
+                    lines.push(format!("== {s} =="));
+                }
+                t.to_string()
+            }
+            _ => line.clone(),
+        };
+        lines.push(strip_timestamp(&text).trim_end().to_string());
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let mut truncated = false;
+    if lines.len() > LOG_MAX_LINES {
+        lines.drain(..lines.len() - LOG_MAX_LINES);
+        truncated = true;
+    }
+    let mut text = lines.join("\n");
+    if text.len() > LOG_MAX_BYTES {
+        let mut at = text.len() - LOG_MAX_BYTES;
+        while !text.is_char_boundary(at) {
+            at += 1;
+        }
+        text.drain(..at);
+        truncated = true;
+    }
+    (text, truncated)
+}
+
 /// What `TextSync::sync` found for one text field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sync {
@@ -372,9 +467,106 @@ impl Job {
     }
 }
 
+/// The checks of the last poll that failed (R5).
+pub fn failing_checks(job: &Job) -> Vec<&CheckRun> {
+    job.pr_checks
+        .iter()
+        .filter(|c| c.bucket == "fail")
+        .collect()
+}
+
+/// Why "Fix failing checks" cannot start now, as `(code, message)` (R5).
+/// The daemon and the actor share it; the actor adds the checks that need the
+/// pack (the flow has a `ciFix` command).
+pub fn fix_checks_refusal(job: &Job) -> Option<(&'static str, String)> {
+    let name = &job.name;
+    if job.pr_url.is_none() {
+        return Some(("no_pr", format!("{name} has no pull request to update")));
+    }
+    if job.worktree_removed_at.is_some() {
+        return Some(("worktree_removed", format!("{name}'s worktree was removed")));
+    }
+    if failing_checks(job).is_empty() {
+        return Some(("not_failing", format!("{name} has no failing check")));
+    }
+    if crate::status::next_status(job.status, crate::status::Trigger::FixChecks).is_none() {
+        return Some((
+            "not_allowed",
+            format!(
+                "{name} is {}: fixing checks needs an agent with no turn under way",
+                job.status
+            ),
+        ));
+    }
+    if job.gate.is_some() {
+        return Some((
+            "not_allowed",
+            format!("{name} waits at a gate: decide the open gate first"),
+        ));
+    }
+    if job.next_prompt.is_some() {
+        return Some((
+            "prompt_pending",
+            format!("{name} has a command waiting: resume it first"),
+        ));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_tail_strips_ansi_cr_and_timestamps() {
+        let raw = "2024-05-01T10:00:00.1234567Z \u{1b}[31;1merror\u{1b}[0m: boom\n\
+                   progress 10%\rprogress 100%\r\n\
+                   plain\n";
+        let (t, cut) = log_tail(raw);
+        assert_eq!(t, "error: boom\nprogress 100%\nplain");
+        assert!(!cut);
+    }
+
+    #[test]
+    fn log_tail_turns_gh_columns_into_step_headings() {
+        let raw = "build\tSet up\t2024-05-01T10:00:00.0Z one\n\
+                   build\tSet up\t2024-05-01T10:00:01.0Z two\n\
+                   build\tTest\t2024-05-01T10:00:02.0Z FAILED\n";
+        let (t, _) = log_tail(raw);
+        assert_eq!(t, "== Set up ==\none\ntwo\n== Test ==\nFAILED");
+    }
+
+    #[test]
+    fn log_tail_drops_gitlab_section_markers() {
+        let raw = "section_start:1700000000:step_script\r\u{1b}[0K\u{1b}[36;1mRunning\u{1b}[0;m\n\
+                   section_end:1700000001:step_script\r\u{1b}[0K\n\
+                   done\n";
+        let (t, _) = log_tail(raw);
+        assert_eq!(t, "Running\n\ndone");
+    }
+
+    #[test]
+    fn log_tail_keeps_the_last_200_lines() {
+        let raw: String = (1..=250).map(|i| format!("l{i}\n")).collect();
+        let (t, cut) = log_tail(&raw);
+        assert!(cut);
+        assert_eq!(t.lines().count(), LOG_MAX_LINES);
+        assert!(t.starts_with("l51\n") && t.ends_with("l250"));
+    }
+
+    #[test]
+    fn log_tail_cuts_bytes_on_a_char_boundary() {
+        let raw = "é".repeat(LOG_MAX_BYTES);
+        let (t, cut) = log_tail(&raw);
+        assert!(cut);
+        assert!(t.len() <= LOG_MAX_BYTES);
+        assert!(t.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn log_tail_short_log_is_not_truncated() {
+        assert_eq!(log_tail(""), (String::new(), false));
+    }
 
     fn snap(state: PrState, mergeable: Mergeable, checks: &[(&str, &str)]) -> Snapshot {
         Snapshot {
@@ -661,6 +853,81 @@ mod tests {
             let again = t.sync(Some(&host), Some(&local));
             proptest::prop_assert!(again != Sync::Diverged);
         }
+    }
+
+    fn failing_job() -> Job {
+        let mut j = Job::new("A", 1);
+        j.status = crate::Status::Watching;
+        j.pr_url = Some("https://github.com/o/r/pull/1".into());
+        j.pr_checks = vec![
+            CheckRun {
+                name: "build".into(),
+                bucket: "pass".into(),
+                workflow: None,
+                link: None,
+            },
+            CheckRun {
+                name: "test".into(),
+                bucket: "fail".into(),
+                workflow: None,
+                link: None,
+            },
+        ];
+        j
+    }
+
+    fn code(j: &Job) -> Option<&'static str> {
+        fix_checks_refusal(j).map(|(c, _)| c)
+    }
+
+    #[test]
+    fn fix_checks_allowed_when_a_check_fails() {
+        let j = failing_job();
+        assert_eq!(code(&j), None);
+        let names: Vec<_> = failing_checks(&j).iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["test"]);
+    }
+
+    #[test]
+    fn fix_checks_needs_a_pr() {
+        let mut j = failing_job();
+        j.pr_url = None;
+        assert_eq!(code(&j), Some("no_pr"));
+    }
+
+    #[test]
+    fn fix_checks_needs_the_worktree() {
+        let mut j = failing_job();
+        j.worktree_removed_at = Some(5);
+        assert_eq!(code(&j), Some("worktree_removed"));
+    }
+
+    #[test]
+    fn fix_checks_needs_a_failing_check() {
+        let mut j = failing_job();
+        j.pr_checks.retain(|c| c.bucket != "fail");
+        assert_eq!(code(&j), Some("not_failing"));
+    }
+
+    #[test]
+    fn fix_checks_refused_while_a_turn_runs() {
+        let mut j = failing_job();
+        j.status = crate::Status::Running;
+        assert_eq!(code(&j), Some("not_allowed"));
+    }
+
+    #[test]
+    fn fix_checks_refused_at_a_gate() {
+        let mut j = failing_job();
+        j.gate = Some(crate::domain::Gate::PrTriage { count: 1 });
+        assert_eq!(code(&j), Some("not_allowed"));
+    }
+
+    #[test]
+    fn fix_checks_refused_with_a_prompt_pending() {
+        let mut j = failing_job();
+        j.next_prompt = Some("/x".into());
+        assert_eq!(code(&j), Some("prompt_pending"));
     }
 
     #[test]

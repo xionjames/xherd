@@ -78,6 +78,7 @@ pub fn router(d: Daemon) -> Router {
         )
         .route("/api/v1/jobs/{id}/save-as-agent", post(save_as_agent))
         .route("/api/v1/jobs/{id}/pr-review", get(pr_review))
+        .route("/api/v1/jobs/{id}/checks/log", get(check_log))
         .route(
             "/api/v1/jobs/{id}/pr-decisions",
             axum::routing::put(put_pr_decisions),
@@ -2086,6 +2087,30 @@ async fn pr_review(
 }
 
 #[derive(serde::Deserialize)]
+struct CheckLogQuery {
+    name: Option<String>,
+}
+
+/// `GET /jobs/:id/checks/log?name=`: the tail of a failed check's log, or
+/// why there is none (`log: null` + `reason`). User only: the text is the
+/// host's, untrusted.
+async fn check_log(
+    _: User,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+    Query(q): Query<CheckLogQuery>,
+) -> ApiResult<Json<Value>> {
+    let name = q.name.filter(|n| !n.is_empty()).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "query ?name=<check> required",
+        )
+    })?;
+    Ok(Json(json!(d.check_log(&id, &name).await?)))
+}
+
+#[derive(serde::Deserialize)]
 struct DecisionsReq {
     decisions: std::collections::BTreeMap<String, xherd_core::pr::Verdict>,
 }
@@ -2653,6 +2678,10 @@ async fn agent_action(
     }
     if action == "push" {
         let job = d.push(&id).await?;
+        return Ok(Json(json!({"job": job})));
+    }
+    if action == "fix-checks" {
+        let job = d.fix_checks(&id).await?;
         return Ok(Json(json!({"job": job})));
     }
     if action == "memory-accept" {

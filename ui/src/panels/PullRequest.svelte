@@ -1,9 +1,9 @@
 <script lang="ts">
   import Panel from '../components/Panel.svelte';
-  import type { Job, PrCheck, PrReviewer } from '../lib/types';
+  import type { CheckLog, Job, PrCheck, PrReviewer } from '../lib/types';
   import { agoText } from '../lib/format';
-  import { conflictsAction, unpushed } from '../lib/flow';
-  import { post } from '../lib/api';
+  import { conflictsAction, fixChecksAction, unpushed } from '../lib/flow';
+  import { get, post } from '../lib/api';
   import { upsertJob } from '../lib/store.svelte';
   import { showError } from '../lib/errors.svelte';
   import PrComments from '../components/PrComments.svelte';
@@ -35,6 +35,35 @@
       showError('Could not start resolving the conflicts', e);
     } finally {
       resolving = false;
+    }
+  }
+  // Fix failing checks: a clean session reproduces the failures and fixes them.
+  const fixable = $derived(fixChecksAction(agent));
+  let fixing = $state(false);
+  async function fixChecks() {
+    fixing = true;
+    try {
+      const r = await post<{ job: Job }>(`/jobs/${id}/fix-checks`);
+      upsertJob(r.job);
+    } catch (e) {
+      showError('Could not start fixing the checks', e);
+    } finally {
+      fixing = false;
+    }
+  }
+  // The log tail of a failing check, fetched when its row is opened.
+  let logs = $state<Record<string, CheckLog | 'loading'>>({});
+  async function toggleLog(name: string) {
+    if (logs[name]) {
+      delete logs[name];
+      return;
+    }
+    logs[name] = 'loading';
+    try {
+      logs[name] = await get<CheckLog>(`/jobs/${id}/checks/log?name=${encodeURIComponent(name)}`);
+    } catch (e) {
+      delete logs[name];
+      showError('Could not read the check log', e);
     }
   }
   const STATE_TONE ={ open: 'acc', merged: 'done', closed: '' };
@@ -93,10 +122,14 @@
         {#if conflicts.show}
           <button class="btn sm" disabled={resolving || !conflicts.enabled} title={conflicts.why} onclick={resolveConflicts}>Resolve conflicts</button>
         {/if}
+        {#if fixable.show}
+          <button class="btn sm" disabled={fixing || !fixable.enabled} title={fixable.why} onclick={fixChecks}>Fix failing checks</button>
+        {/if}
         <button class="btn sm" disabled={checking} onclick={checkNow}>↻ Check now</button>
       </p>
       {#if waiting}<p class="hint">{waiting} commit{waiting === 1 ? '' : 's'} not pushed: push them from the Commits tab.</p>{/if}
       {#if conflicts.show && conflicts.why}<p class="hint">Resolve conflicts: {conflicts.why}</p>{/if}
+      {#if fixable.show && fixable.why}<p class="hint">Fix failing checks: {fixable.why}</p>{/if}
       {#if !agent.prState && agent.status === 'watching'}
         <p class="empty">Waiting for the first check of the pull request.</p>
       {/if}
@@ -117,8 +150,23 @@
                 <tr>
                   <td><span class="pill {tone}">{glyph} {label}</span></td>
                   <td class="wrap-any">{#if c.workflow}<span class="muted">{c.workflow} /</span> {/if}{c.name}</td>
-                  <td>{#if https(c.link)}<a href={https(c.link)} target="_blank" rel="noopener noreferrer">open</a>{/if}</td>
+                  <td>
+                    {#if https(c.link)}<a href={https(c.link)} target="_blank" rel="noopener noreferrer">open</a>{/if}
+                    {#if c.bucket === 'fail'}<button class="btn sm" aria-expanded={!!logs[c.name]} onclick={() => toggleLog(c.name)}>{logs[c.name] ? 'Hide log' : 'Show log'}</button>{/if}
+                  </td>
                 </tr>
+                {#if logs[c.name]}
+                  {@const l = logs[c.name]}
+                  <tr>
+                    <td colspan="3">
+                      {#if l === 'loading'}<p class="hint">Loading the log…</p>
+                      {:else if l.log}
+                        {#if l.truncated}<p class="hint">Only the end of the log is shown.</p>{/if}
+                        <pre class="mono pre wrap-any">{l.log}</pre>
+                      {:else}<p class="empty">No log available{l.reason ? `: ${l.reason}` : '.'}</p>{/if}
+                    </td>
+                  </tr>
+                {/if}
               {/each}
             </tbody>
           </table>
