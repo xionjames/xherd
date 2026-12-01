@@ -97,6 +97,12 @@ export type Gate =
 /** An agent's ticket (#114): a key (`PAY-412`, `#12`), an issue URL, or both. */
 export interface Ticket { key?: string; url?: string }
 
+/** POST /tickets/resolve: the key a ticket text stands for and the tracker that reads it. */
+export interface TicketFound { key: string | null; url: string | null; tracker: string | null; repo: string | null }
+
+/** POST /tickets/preview: what a tracker says about a ticket before the job exists. `tracker: null` when none reads it. Title is untrusted text. */
+export interface TicketPreview { tracker: string | null; title?: string | null; state?: string | null; url?: string | null }
+
 
 /** What a job keeps of the saved agent it started from (R12). */
 export interface StageAgent { agent: string; human: boolean }
