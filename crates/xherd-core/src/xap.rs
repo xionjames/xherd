@@ -52,6 +52,14 @@ pub enum XapCmd {
     },
     #[serde(rename = "ask")]
     Ask { text: String },
+    /// Triage chose the flow (`xherd triage pick`, R3, R6).
+    #[serde(rename = "triage.pick")]
+    TriagePick {
+        flow: String,
+        #[serde(default)]
+        pack: Option<String>,
+        reason: String,
+    },
     #[serde(rename = "tasks.sync")]
     TasksSync {
         #[serde(default)]
@@ -168,6 +176,7 @@ impl XapCmd {
             XapCmd::StageEnter { .. } => "stage.enter",
             XapCmd::GateOpen { .. } => "gate.open",
             XapCmd::Ask { .. } => "ask",
+            XapCmd::TriagePick { .. } => "triage.pick",
             XapCmd::TasksSync { .. } => "tasks.sync",
             XapCmd::TaskStart { .. } => "task.start",
             XapCmd::TaskDone { .. } => "task.done",
@@ -216,6 +225,7 @@ impl XapCmd {
             | XapCmd::CommitDrop { .. }
             | XapCmd::PrOpened { .. } => true,
             XapCmd::Ask { .. }
+            | XapCmd::TriagePick { .. }
             | XapCmd::HandoffWritten { .. }
             | XapCmd::IssueAdd { .. }
             | XapCmd::MemoryPropose { .. }
@@ -248,6 +258,23 @@ pub fn refuse(code: &'static str, message: impl Into<String>) -> Refusal {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn triage_pick_wire() {
+        let c: XapCall = serde_json::from_value(json!({
+            "id": "1", "agentId": "a", "cmd": "triage.pick",
+            "args": {"flow": "bugfix", "reason": "stack trace"}, "at": 0
+        }))
+        .unwrap();
+        assert_eq!(c.cmd.name(), "triage.pick");
+        assert!(!c.cmd.is_flow_work());
+        assert!(!c.cmd.is_report_only());
+        let XapCmd::TriagePick { flow, pack, reason } = &c.cmd else {
+            panic!()
+        };
+        assert_eq!((flow.as_str(), reason.as_str()), ("bugfix", "stack trace"));
+        assert_eq!(pack, &None);
+    }
 
     #[test]
     fn wire_format() {

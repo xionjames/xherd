@@ -8,7 +8,7 @@ use xherd_core::config::{Config, ConfigError, Secrets};
 use xherd_core::paths::Paths;
 use xherd_core::queue::Queued;
 use xherd_core::report::{Origin, Report};
-use xherd_core::xap::{Refusal, XapCall};
+use xherd_core::xap::{Refusal, XapCall, XapCmd};
 use xherd_core::{Job, Status, queue};
 use xherd_flow::Pack;
 use xherd_plugin::Registry;
@@ -595,7 +595,32 @@ impl Daemon {
 
     /// Route an XAP call from an agent (design §6.5).
     pub async fn xap(&self, call: XapCall) -> Result<serde_json::Value, Refusal> {
+        if let XapCmd::TriagePick { flow, pack, .. } = &call.cmd {
+            let plan = self.triage_plan(&call.job_id, pack.as_deref(), flow).await;
+            return self.sup.pick(call, plan).await;
+        }
         self.sup.xap(call).await
+    }
+
+    /// What the job needs to move to the flow triage picked (R5, R9). `None`
+    /// when it cannot be resolved here: the actor then asks the user instead.
+    async fn triage_plan(
+        &self,
+        job_id: &str,
+        pack: Option<&str>,
+        flow: &str,
+    ) -> Option<actor::FlowPlan> {
+        let pack = pack.unwrap_or(xherd_flow::BUILTIN);
+        if !self.pack_selectable(pack) {
+            return None;
+        }
+        let job = self.action(job_id, UserAction::Get).await.ok()?;
+        let (stage_agents, fresh_checks, agents) = self.flow_plan(&job, pack, flow).await.ok()?;
+        Some(actor::FlowPlan {
+            stage_agents,
+            fresh_checks,
+            agents,
+        })
     }
 
     pub async fn action(&self, who: &str, a: UserAction) -> Result<Job, ActionError> {
@@ -739,21 +764,82 @@ impl Daemon {
                 format!("{} does not run the quick flow", job.name),
             ));
         }
+        let (stage_agents, fresh_checks, agents) = self
+            .flow_plan(&job, xherd_flow::BUILTIN, FLOW_FEATURE)
+            .await?;
+        self.action(
+            who,
+            UserAction::Promote {
+                stage_agents,
+                fresh_checks,
+                agents,
+            },
+        )
+        .await
+    }
+
+    /// The user picks the flow of an `auto` job (R6, R10): answers a triage
+    /// question or settles a `FlowPick` gate. The flow's agents and checks are
+    /// resolved here (they need the store); the actor checks the job again.
+    pub async fn pick_flow(
+        &self,
+        who: &str,
+        flow: &str,
+        pack: Option<&str>,
+    ) -> Result<Job, ActionError> {
+        let pack = pack.unwrap_or(xherd_flow::BUILTIN);
+        if !self.pack_selectable(pack) {
+            return Err(action_error(
+                "unknown_flow",
+                format!("pack {pack} is not available for this job"),
+            ));
+        }
+        let job = self.action(who, UserAction::Get).await?;
+        let (stage_agents, fresh_checks, agents) = self.flow_plan(&job, pack, flow).await?;
+        self.action(
+            who,
+            UserAction::SwitchFlow {
+                pack: pack.to_string(),
+                flow: flow.to_string(),
+                stage_agents,
+                fresh_checks,
+                agents,
+            },
+        )
+        .await
+    }
+
+    /// What a job needs to move to `flow` of `pack`: the stages' agents, the
+    /// fresh-context checks and the agents the job does not hold yet, resolved
+    /// on the job's runtime.
+    async fn flow_plan(
+        &self,
+        job: &Job,
+        pack_name: &str,
+        flow_name: &str,
+    ) -> Result<
+        (
+            BTreeMap<String, xherd_core::agent_def::StageAgent>,
+            std::collections::BTreeSet<String>,
+            BTreeMap<String, xherd_core::agent_def::JobAgent>,
+        ),
+        ActionError,
+    > {
         let pack = self
             .packs
-            .get(xherd_flow::BUILTIN)
-            .and_then(|p| p.flow(FLOW_FEATURE).map(|f| (p, f)));
+            .get(pack_name)
+            .and_then(|p| p.flow(flow_name).map(|f| (p, f)));
         let Some((_, flow)) = pack else {
             return Err(action_error(
                 "not_allowed",
-                "the pack has no feature flow".into(),
+                format!("the pack has no {flow_name} flow"),
             ));
         };
         let stage_ids: Vec<&str> = flow.stages.iter().map(|s| s.id.as_str()).collect();
         let store = |e: xherd_store::StoreError| action_error("store", e.to_string());
         let assignments: Vec<xherd_core::resolve::Assignment> = self
             .store
-            .flow_assignments(xherd_flow::BUILTIN, FLOW_FEATURE)
+            .flow_assignments(pack_name, flow_name)
             .await
             .map_err(store)?
             .into_iter()
@@ -761,7 +847,7 @@ impl Daemon {
             .collect();
         let fresh_checks: std::collections::BTreeSet<String> = self
             .store
-            .flow_fresh_checks(xherd_flow::BUILTIN, FLOW_FEATURE)
+            .flow_fresh_checks(pack_name, flow_name)
             .await
             .map_err(store)?
             .into_iter()
@@ -812,7 +898,7 @@ impl Daemon {
             autonomy: None,
             mode: None,
             base: job.base.clone(),
-            flow: Some(FLOW_FEATURE.to_string()),
+            flow: Some(flow_name.to_string()),
         };
         let mut agents = BTreeMap::new();
         for id in per_stage.iter().flatten() {
@@ -841,15 +927,7 @@ impl Daemon {
             }
             agents.insert(id.clone(), snap);
         }
-        self.action(
-            who,
-            UserAction::Promote {
-                stage_agents,
-                fresh_checks,
-                agents,
-            },
-        )
-        .await
+        Ok((stage_agents, fresh_checks, agents))
     }
 
     /// The job, when it is not running, else `not_stopped` (R5, R6).

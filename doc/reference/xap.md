@@ -99,6 +99,14 @@ Refusals: `unknown_stage`, `no_docs_gate` (the stage gates commits or has no doc
 
 A question without documents. Status becomes `waiting-input`; the user's answer is typed back to the job.
 
+### `xherd triage pick <flow> --reason TEXT [--pack PACK]`
+
+Only for a job created with the `auto` flow of the built-in pack, during its triage step (the `triage` command). It names the flow that fits the work, one of the candidates listed under `## Triage` in `.xherd/instructions.md` (the flows of the pack that have a `description`), and why. `--pack` defaults to the built-in pack; `--reason` is required.
+
+What happens next depends on the job's autonomy: under `important` (and above) xherd switches the job to that flow at the agent's next stop, resolving the flow's stage agents and fresh-context checks as at creation, and starts its first stage in a new session (the worktree, branch and `ticket.md` stay); under `ask` it opens a `flow-pick` gate showing the flow and the reason, and the user confirms it or picks another flow (`xherd pick-flow`, the job page). A job that cannot decide runs `xherd ask` instead and the user answers with `xherd pick-flow`. The pick is recorded on the job (`triage`: `flow`, `pack`, `reason`, `by`) and in the log (`triage-picked`, then `flow-switched`).
+
+Refusals: `not_triage` (the job does not run `auto`, or already left triage), `unknown_flow` (not a flow of the pack, `auto` or `none`; it must be a candidate), `reason_missing`. The pick never changes a job that has left triage, and the chosen flow's own gates still wait for the user.
+
 ## 4. Tasks
 
 ```

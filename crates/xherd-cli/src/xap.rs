@@ -35,6 +35,19 @@ pub enum StageCmd {
 }
 
 #[derive(Subcommand)]
+pub enum TriageCmd {
+    /// Choose the flow of a job in triage (R3, R6).
+    Pick {
+        flow: String,
+        /// The flow's pack, when it is not the built-in one.
+        #[arg(long)]
+        pack: Option<String>,
+        #[arg(long)]
+        reason: String,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum GateCmd {
     /// Stop for approval of the listed documents at the next stop.
     Open {
@@ -265,6 +278,13 @@ impl From<StageCmd> for XapCmd {
     fn from(c: StageCmd) -> XapCmd {
         let StageCmd::Enter { stage, role } = c;
         XapCmd::StageEnter { stage, role }
+    }
+}
+
+impl From<TriageCmd> for XapCmd {
+    fn from(c: TriageCmd) -> XapCmd {
+        let TriageCmd::Pick { flow, pack, reason } = c;
+        XapCmd::TriagePick { flow, pack, reason }
     }
 }
 

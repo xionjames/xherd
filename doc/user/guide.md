@@ -17,7 +17,7 @@ You give xherd a ticket. It creates an **job**: a git worktree and a branch for 
 | **Inbox** (✋ and a count in the bar) | Two panes. Left: *Needs you* in coral (jobs waiting at a gate once the agent has stopped there, a question or a block, and TODOs that are due or whose check failed: only these raise the ✋ and the count), then *Updates*: the approvals xherd made for you that you have not marked seen (approvals of jobs that are done or cancelled count as seen). Right: the picked item, with its stage track and a button to the tab that holds the decision (`#/inbox`; the old `#/attention` and `#/review` redirect here) |
 | **TODOs** | Reminders and condition checks (below) |
 | **Time** | Job time and your time per day and ticket, cycle time, review rounds and rework |
-| **Settings** | General, Gates & autonomy, Notifications, Open in, Git access, Repo profiles, Backups, Plugins, About |
+| **Settings** | General, Remote access, Gates & autonomy, Notifications, Open in, Git access, Repo profiles, Backups, Plugins, About |
 | **Setup checks** | What must be in place before jobs can run, each failing check with its fix |
 
 The Jobs list can be grouped by status, agent or flow (*Group*, `?group=agent|flow`) and filtered by the counters (`?f=needs|running|waiting|done`, the same in the By stage layout). ⌘K (Ctrl+K) jumps to a job by name or ticket, or to a saved agent by name. The bell in the bar keeps the latest notifications.
@@ -92,6 +92,16 @@ The built-in `quick` flow is for a change that takes minutes: a typo, a version 
 The job writes `.xherd/spec/ticket.md` (what was asked) and `memory.md`, and no `spec.md`, `design.md`, `tasks.md` or `review.md`. Asking for changes at the commit gate revises the proposal; at the ship gate, a request for more code becomes one more commit (`C02`…) and the job returns to ship. Every tripwire applies as in other flows.
 
 When the change turns out bigger than expected, the job may ask whether to promote it (a held large diff says so too). **Promote to feature** (a button in the job page header, or `xherd promote <job>`) moves the job to the feature flow, at the spec stage, when it is `waiting-input`, `idle`, `paused` or `error` and has no pull request yet. The worktree, branch, committed work and `memory.md` stay; an open commit proposal is dropped (its changes stay in the worktree, uncommitted); the session ends and a new one starts with the feature command, which reads `ticket.md` and the work already done and plans only what remains. Only you can promote a job, never the agent or autonomy, and it is one way: there is no demotion.
+
+### Auto (triage)
+
+**Auto (triage)** is the New job form's default workflow (`xherd new --flow auto`; without `--flow`, the CLI and API still create a `feature` job). The job starts with a short triage step instead of a flow's first stage: the agent reads the ticket and your instructions, compares them with the descriptions of the flows it can choose from (shown on the Flows page and under the workflow selector), and picks one.
+
+- When your autonomy is `important` or higher, the job switches to the flow it picked at once and starts that flow's first stage in a new session (worktree, branch and ticket stay). The flow's own gates still wait for you.
+- When your autonomy is `ask`, the pick opens a **flow choice** card in the *Your call* band with the flow and its reason: **Use \<flow\>** confirms it, or choose another flow in the select first. Approve is not used for it.
+- When no flow clearly fits, the agent asks you instead. Answer with **Pick a flow** on the card, `xherd pick-flow <job> <flow>`, or in the terminal.
+
+The job page then shows *Flow chosen by triage: \<flow\> — \<reason\>* (or that you chose it). Triage never picks *No workflow* and never changes a job that already has its flow; use `promote` for quick → feature.
 
 ### Picking a workflow
 
@@ -284,7 +294,7 @@ From a terminal, `xherd attach`, `xherd shell` and `xherd open` still work.
 
 ## Remote access
 
-To use xherd from a phone or another computer on your private network, run `tailscale serve` (or Caddy) on the machine that runs it, add its name under Settings → General → Remote access, and sign in with the user token, or pair the phone. On a phone xherd installs as an app (Add to Home Screen), opens on the Inbox and can push notifications. Setup and limits: [Remote access](remote.md).
+To use xherd from a phone or another computer on your private network, run `tailscale serve` (or Caddy) on the machine that runs it, add its name under Settings → Remote access, and sign in with the user token, or pair the phone. On a phone xherd installs as an app (Add to Home Screen), opens on the Inbox and can push notifications. Setup and limits: [Remote access](remote.md).
 
 ## Backups
 

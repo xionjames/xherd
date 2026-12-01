@@ -48,7 +48,7 @@ Do not use a proxy option that rewrites `Host` to `localhost` or `127.0.0.1`. Se
 
 ### 2. Tell xherd the name
 
-Settings → General → Remote access: one host per line, then Save. It takes effect without a restart. Or in `config.json` (`trustedHosts`, see [Configuration](../reference/configuration.md)):
+Settings → Remote access: one host per line, then Save. It takes effect without a restart. Or in `config.json` (`trustedHosts`, see [Configuration](../reference/configuration.md)):
 
 ```json
 { "trustedHosts": ["box.tail1234.ts.net"] }
@@ -63,14 +63,14 @@ Open `https://box.tail1234.ts.net` in the browser. The sign-in screen asks for t
 - **Native:** `xherd user-token` (or read `userToken` in `config.json`).
 - **Docker:** `docker exec -u xherd-daemon xherd xherd user-token`. The token is in `config.json` in the daemon's volume, which only the daemon's user can read, so the command must run as that user.
 
-Paste it. The browser stays signed in for 30 days. Settings → General → Remote access has **Sign out** while this browser holds a session.
+Paste it. The browser stays signed in for 30 days. Settings → Remote access has **Sign out** while this browser holds a session.
 
 ## Pair a phone
 
 A phone does not need your user token. Pair it with a one-time code and it gets **steering rights** only: it can see your jobs, read the chat and documents, and approve, request changes, answer, send, ask, finish, pause and resume, handle PR-comment decisions and TODOs. It has no Settings, no New job, no terminals, no files and no job actions beyond those.
 
 1. Do step 1 and 2 above (a proxy and a trusted host). Pairing works only through a trusted host.
-2. On the machine that runs xherd, open Settings → General → Devices and press **Pair a device**, or run `xherd pair` (`xherd pair --host box.tail1234.ts.net` when several hosts are trusted; the first one is the default). You get a link, a QR code and the code. In Docker: `docker exec -u xherd-daemon xherd xherd pair`.
+2. On the machine that runs xherd, open Settings → Remote access → Devices and press **Pair a device**, or run `xherd pair` (`xherd pair --host box.tail1234.ts.net` when several hosts are trusted; the first one is the default). You get a link, a QR code and the code. In Docker: `docker exec -u xherd-daemon xherd xherd pair`.
 3. Scan the QR code with the phone (or open the link). The pairing screen asks for a device name (prefilled from the browser, 1–40 characters); press **Pair**.
 
 The code works once, for 10 minutes, and only for the host it was made for. A new code replaces the previous one. The code lives in memory only: restarting the daemon drops it. A wrong code counts toward the same limit as wrong sign-in tokens (five in a minute, then 429 for a minute).
@@ -101,8 +101,8 @@ What leaves the machine: the notice text, encrypted for that browser (Web Push, 
 ## Take access away
 
 - Remove the host from `trustedHosts`: its sessions are revoked, and adding the host back does not bring them back.
-- Revoke a paired device in Settings → General → Devices (Revoke). Its open websockets close within a second, and so do those of any session or device you revoke by the means below. Its push subscriptions are removed with it.
-- Rotate the user token (Settings → Devices → Rotate the user token, or `xherd user-token --rotate`): a new token is saved in `config.json` and the old one, every browser session and every device stop working. Sign in again with the new token (`xherd user-token`); the local UI reloads by itself. The CLI reads the new token from `config.json`.
+- Revoke a paired device in Settings → Remote access → Devices (Revoke). Its open websockets close within a second, and so do those of any session or device you revoke by the means below. Its push subscriptions are removed with it.
+- Rotate the user token (Settings → Remote access → Devices → Rotate the user token, or `xherd user-token --rotate`): a new token is saved in `config.json` and the old one, every browser session and every device stop working. Sign in again with the new token (`xherd user-token`); the local UI reloads by itself. The CLI reads the new token from `config.json`.
 - Sign out in Settings, or `DELETE /api/v1/sessions` ([HTTP API](../reference/http-api.md#sessions)) to end every browser session.
 - `xherd security check` shows a *Remote access* finding naming each trusted host.
 

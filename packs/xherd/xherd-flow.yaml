@@ -1,5 +1,5 @@
 # xherd, the built-in flow pack (spec §7, design §6.2).
-# Flows: feature, quick and bugfix.
+# Flows: auto (triage), feature, quick and bugfix.
 name: xherd
 version: 0.1.0
 protocol: 1
@@ -42,7 +42,16 @@ install:
 commands: { resume: "{prefix}resume", handoff: "{prefix}handoff", status: "{prefix}status", prReview: "{prefix}pr-review", conflicts: "{prefix}conflicts {base}", ask: "{prefix}ask {prompt}" }
 
 flows:
+  # Triage: one stage that reads the work and picks a flow with `xherd triage
+  # pick`, or asks the user. Never a candidate itself (no gate, no pack
+  # stages): the job moves to the chosen flow and its first stage.
+  auto:
+    description: "Let xherd choose the flow: reads the ticket and the work, then picks one of the other flows or asks."
+    start: "{prefix}triage {key} {prompt}"
+    stages:
+      - { id: triage, role: explore, label: Triage, class: routine, command: "{prefix}triage" }
   feature:
+    description: "A new capability or a change that needs a spec, a design decision or several commits: spec, design, tasks, commit per task, review."
     start: "{prefix}feature {key} {prompt}"
     stages:
       - id: spec
@@ -64,6 +73,7 @@ flows:
   # tasks or review documents. One commit gate, then the feature flow's ship
   # and PR rounds. A job that turns out larger can be promoted to `feature`.
   quick:
+    description: "A small, local change (a typo, a version bump, a short refactor) with one obvious approach: one commit, no spec or review documents."
     start: "{prefix}quick {key} {prompt}"
     stages:
       - { id: implement, role: implement, label: Change, class: code, command: "{prefix}quick", gate: { kind: commit }, next: [{ run: "{prefix}commit {commit}" }] }
@@ -75,6 +85,7 @@ flows:
   # `implement`, the stage next.md and review.md enter) and the feature
   # flow's review, ship and PR rounds.
   bugfix:
+    description: "Something that used to work or should work is broken: analysis of the cause, a failing reproduction test, then the fix."
     start: "{prefix}bugfix {key} {prompt}"
     stages:
       - { id: analysis, role: spec, class: critical, gate: { docs: [spec.md, tasks.md] }, next: [{ run: "{prefix}reproduce" }] }

@@ -919,7 +919,7 @@ fn flows(d: &Daemon) -> Vec<Value> {
                     })
                     .collect();
                 let source = d.pack_sources.get(&p.name).and_then(|s| s.plugin.clone());
-                json!({"pack": p.name, "flow": name, "source": source, "selectable": d.pack_selectable(&p.name), "stages": stages})
+                json!({"pack": p.name, "flow": name, "description": f.description, "source": source, "selectable": d.pack_selectable(&p.name), "stages": stages})
             })
         })
         .collect()
@@ -2456,6 +2456,9 @@ struct ActionBody {
     model: Option<String>,
     /// Set origin: the remote's URL (R9).
     url: Option<String>,
+    /// Pick flow: the flow's name and its pack (the built-in one by default).
+    flow: Option<String>,
+    pack: Option<String>,
     /// Cancel: also remove the worktree (R12).
     #[serde(rename = "removeWorktree")]
     remove_worktree: Option<bool>,
@@ -2692,6 +2695,11 @@ async fn agent_action(
     }
     if action == "promote" {
         let job = d.promote(&id).await?;
+        return Ok(Json(json!({"job": job})));
+    }
+    if action == "pick-flow" {
+        let flow = required(b.flow, "flow")?;
+        let job = d.pick_flow(&id, &flow, b.pack.as_deref()).await?;
         return Ok(Json(json!({"job": job})));
     }
     if action == "push" {
@@ -3128,7 +3136,11 @@ struct AgentExportQuery {
 // ---- stage assignments (R35) ------------------------------------------------
 
 async fn flows_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"flows": d.flows().await?})))
+    let mut flows = json!(d.flows().await?);
+    for f in flows.as_array_mut().into_iter().flatten() {
+        add_description(&d, f);
+    }
+    Ok(Json(json!({"flows": flows})))
 }
 
 async fn flow_one(
@@ -3136,7 +3148,22 @@ async fn flow_one(
     State(d): State<Daemon>,
     Path((pack, flow)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(json!(d.flow(&pack, &flow).await?)))
+    let mut v = json!(d.flow(&pack, &flow).await?);
+    add_description(&d, &mut v);
+    Ok(Json(v))
+}
+
+/// Add the flow's `description` (one line, when the pack gives one) to a flow view.
+fn add_description(d: &Daemon, v: &mut Value) {
+    let text = v["pack"]
+        .as_str()
+        .and_then(|p| d.packs.get(p))
+        .zip(v["flow"].as_str())
+        .and_then(|(p, f)| p.flow(f))
+        .and_then(|f| f.description.clone());
+    if let Some(text) = text {
+        v["description"] = json!(text);
+    }
 }
 
 async fn flow_assignments(

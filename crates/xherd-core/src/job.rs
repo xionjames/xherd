@@ -41,6 +41,25 @@ pub struct MemoryProposal {
     pub agent: Option<String>,
 }
 
+/// Who chose the flow of a triaged job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PickedBy {
+    Agent,
+    User,
+    Autonomy,
+}
+
+/// The flow triage chose for the job and why (R7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriagePick {
+    pub pack: String,
+    pub flow: String,
+    pub reason: String,
+    pub by: PickedBy,
+}
+
 /// Why and when xherd offers to save a job's setup as an agent (R30). Set
 /// once; `dismissed` is remembered for the job (R32).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +172,9 @@ pub struct Job {
     pub pack: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<String>,
+    /// The flow chosen by triage (R7), kept after the switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triage: Option<TriagePick>,
     /// Current stage id, from `stage enter` / `gate open` (XAP).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
@@ -385,6 +407,7 @@ impl Job {
             next_prompt: None,
             pack: None,
             flow: None,
+            triage: None,
             stage: None,
             visited_stages: Vec::new(),
             gate: None,
@@ -543,6 +566,25 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn triage_pick_round_trips_and_is_omitted_when_unset() {
+        let mut j = Job::new("j", 1);
+        assert!(serde_json::to_value(&j).unwrap().get("triage").is_none());
+        j.triage = Some(TriagePick {
+            pack: "xherd".into(),
+            flow: "bugfix".into(),
+            reason: "stack trace".into(),
+            by: PickedBy::Autonomy,
+        });
+        let v = serde_json::to_value(&j).unwrap();
+        assert_eq!(
+            v["triage"],
+            serde_json::json!({"pack": "xherd", "flow": "bugfix", "reason": "stack trace", "by": "autonomy"})
+        );
+        let back: Job = serde_json::from_value(v).unwrap();
+        assert_eq!(back.triage, j.triage);
+    }
 
     #[test]
     fn pr_text_baselines_are_omitted_when_empty_and_old_jobs_load() {

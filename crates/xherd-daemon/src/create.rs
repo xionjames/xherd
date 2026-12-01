@@ -670,7 +670,11 @@ impl Daemon {
                 .map_err(|e| refuse("runtime_trust", format!("{label}: {e}")))?;
         }
         let repo_instructions = self.profile_of(a).await.and_then(|p| p.instructions);
-        prepare_xherd_dir(&git, &workdir, a, repo_instructions.as_deref()).await?;
+        let candidates = pack
+            .filter(|_| a.flow.as_deref() == Some(new::FLOW_AUTO))
+            .map(|p| p.triage_candidates())
+            .unwrap_or_default();
+        prepare_xherd_dir(&git, &workdir, a, repo_instructions.as_deref(), &candidates).await?;
         self.write_hook_files(&git, a, &workdir, &rt, pack, rt_name)
             .await?;
         Ok(())
@@ -1100,6 +1104,7 @@ async fn prepare_xherd_dir(
     workdir: &Path,
     a: &Job,
     repo_instructions: Option<&str>,
+    triage_candidates: &[(&str, &str)],
 ) -> Result<(), ActionError> {
     let io = |p: &Path, e: std::io::Error| refuse("io", format!("{}: {e}", p.display()));
     let dir: PathBuf = workdir.join(".xherd");
@@ -1117,7 +1122,7 @@ async fn prepare_xherd_dir(
     let f = dir.join("instructions.md");
     write_atomic(
         &f,
-        new::instructions_md(a, repo_instructions).as_bytes(),
+        new::instructions_md_triage(a, repo_instructions, triage_candidates).as_bytes(),
         None,
     )
     .map_err(|e| io(&f, e))?;
@@ -1133,6 +1138,7 @@ const XAP_ALLOW: &[&str] = &[
     "xherd stage *",
     "xherd gate *",
     "xherd ask *",
+    "xherd triage *",
     "xherd tasks *",
     "xherd task *",
     "xherd commit *",

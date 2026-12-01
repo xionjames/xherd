@@ -81,6 +81,10 @@ pub const BUILTIN_FILES: &[(&str, &str)] = &[
         "commands/tasks.md",
         include_str!("../../../packs/xherd/commands/tasks.md"),
     ),
+    (
+        "commands/triage.md",
+        include_str!("../../../packs/xherd/commands/triage.md"),
+    ),
 ];
 
 /// What `{{xap}}` expands to when the runtime calls XAP through the shell.

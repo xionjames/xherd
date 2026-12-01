@@ -91,7 +91,8 @@ export type Gate =
   | ({ kind: 'commit' } & Commit)
   | { kind: 'pr-triage'; count: number }
   | { kind: 'pr-replies'; count: number }
-  | { kind: 'question'; text: string };
+  | { kind: 'question'; text: string }
+  | { kind: 'flow-pick'; pack: string; flow: string; reason: string };
 
 /** An agent's ticket (#114): a key (`PAY-412`, `#12`), an issue URL, or both. */
 export interface Ticket { key?: string; url?: string }
@@ -185,6 +186,8 @@ export interface Job {
   runtime?: string;
   pack?: string;
   flow?: string;
+  /** The flow triage chose for an `auto` job, and why (by the agent or the user). */
+  triage?: { pack: string; flow: string; reason: string; by: 'agent' | 'user' | 'autonomy' };
   stage?: string;
   /** Stages entered, in order; earlier ones missing were skipped. */
   visitedStages?: string[];
@@ -277,7 +280,7 @@ export interface ActionsView { actions: JobAction[]; portBase?: number; saveOffe
 /** `label`: the pack's own name for the stage ("Fix"), when it sets one. */
 export interface StageInfo { id: string; role: Role; class: string; gate: boolean; label?: string }
 /** `source`: the plugin that provides the pack (absent for the built-in); `selectable`: a job can start on it. */
-export interface FlowInfo { pack: string; flow: string; stages: StageInfo[]; source?: string | null; selectable?: boolean }
+export interface FlowInfo { pack: string; flow: string; stages: StageInfo[]; source?: string | null; selectable?: boolean; /** What the flow is for (triage reads it to pick). */ description?: string | null }
 
 export interface PluginInfo {
   name: string;
@@ -626,7 +629,7 @@ export interface FlowStageView {
   /** The stage may have the check (a spec or design stage with a documents gate). */
   freshCheckAllowed: boolean;
 }
-export interface FlowView { pack: string; flow: string; stages: FlowStageView[]; source?: string | null }
+export interface FlowView { pack: string; flow: string; stages: FlowStageView[]; source?: string | null; description?: string | null }
 /** A row of `PUT /flows/{pack}/{flow}/assignments`. */
 export interface AssignmentRow { stage: string; agentId: string; human: boolean }
 
