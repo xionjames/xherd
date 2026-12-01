@@ -73,4 +73,10 @@ CREATE TABLE flow_fresh_checks (pack TEXT NOT NULL, flow TEXT NOT NULL, stage TE
     r#"
 ALTER TABLE tokens ADD COLUMN label TEXT;
 "#,
+    // 9: Web Push subscriptions (issue #230). `token_id` is the token of the
+    // device that subscribed (NULL: the local user); the row goes with it.
+    r#"
+CREATE TABLE push_subscriptions (endpoint TEXT PRIMARY KEY, token_id TEXT, p256dh TEXT NOT NULL,
+                                 auth TEXT NOT NULL, created_at INTEGER NOT NULL);
+"#,
 ];
