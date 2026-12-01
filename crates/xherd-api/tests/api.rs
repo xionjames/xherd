@@ -3500,6 +3500,28 @@ async fn a_device_cookie_authenticates_but_is_refused_where_the_user_is_needed()
 }
 
 #[tokio::test]
+async fn ticket_preview_is_for_the_user_only() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let post = |cookie: &str| {
+        proxied("POST", "/api/v1/tickets/preview")
+            .header("cookie", cookie)
+            .header("origin", origin())
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"ticket": ""}).to_string()))
+            .unwrap()
+    };
+    let (s, v) = status_of(&r.app, post(&format!("xherd_device={device}"))).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("steer_only"))
+    );
+    // The user gets the daemon's answer: an empty ticket has no tracker.
+    let (s, v) = status_of(&r.app, post(&format!("xherd_session={}", r.session))).await;
+    assert_eq!((s, v["tracker"].clone()), (StatusCode::OK, Value::Null));
+}
+
+#[tokio::test]
 async fn a_device_cookie_must_be_a_device_of_this_host() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let other = mint_device(&r, "other.example").await;
