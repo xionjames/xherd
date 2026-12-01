@@ -24,7 +24,7 @@
   import { MODE_HINT, modes, type PermissionMode } from '../lib/modes';
   import { runtimes, runtimeLabel } from '../lib/runtimes';
 
-  const TABS = ['general', 'gates', 'notifications', 'openin', 'git', 'profiles', 'backups', 'plugins', 'about'];
+  const TABS = ['general', 'remote', 'gates', 'notifications', 'openin', 'git', 'profiles', 'backups', 'plugins', 'about'];
   const tab = $derived(TABS.find((t) => t === route.query.get('tab')) ?? 'general');
   const broken = $derived(app.state?.brokenPlugins ?? []);
 
@@ -102,7 +102,7 @@
       restarting = false;
     }
   }
-  const TAB_LABEL: Record<string, string> = { general: 'General', gates: 'Gates & autonomy', notifications: 'Notifications', openin: 'Open in', git: 'Git access', profiles: 'Repo profiles', backups: 'Backups', plugins: 'Plugins', about: 'About' };
+  const TAB_LABEL: Record<string, string> = { general: 'General', remote: 'Remote access', gates: 'Gates & autonomy', notifications: 'Notifications', openin: 'Open in', git: 'Git access', profiles: 'Repo profiles', backups: 'Backups', plugins: 'Plugins', about: 'About' };
   const tabItems = $derived(TABS.map((t) => ({
     id: t, label: TAB_LABEL[t], href: href('/settings', t === 'general' ? {} : { tab: t }),
     badge: t === 'plugins' && broken.length ? { n: `${broken.length} error${broken.length > 1 ? 's' : ''}`, tone: 'h' as const } : undefined,
@@ -172,6 +172,9 @@
         <label class="f">Max files per job
           <span class="unit"><input type="number" min="1" bind:value={form.uploadMaxFiles} /><span>files</span></span></label>
       </Panel>
+    </div>
+  {:else if tab === 'remote'}
+    <div class="secs">
       <Panel title="Remote access" hint="Reaching xherd through a local HTTPS proxy such as tailscale serve or Caddy.">
         <label class="f">Trusted hosts
           <textarea class="mono" rows="3" bind:value={form.trustedHosts} placeholder="box.tail1234.ts.net"></textarea>
@@ -207,12 +210,10 @@
           <span class="unit"><input type="number" min="0" bind:value={form.maxAutoApprovalsInRow} /><span>in a row</span></span>
           <span class="hint">The next gate waits for you. 0 = no limit.</span></label>
       </Panel>
-      <Panel title="Agent runtime" hint="The agent runtime that runs in each agent's terminal.">
+      <Panel title="Agent runtime" hint="The runtime and tool permissions new agents start with.">
         <label class="f">Runtime of new agents
           <select bind:value={form.defaultRuntime}>{#each runtimes(app.state?.plugins) as r (r.name)}<option value={r.name}>{runtimeLabel(r)}</option>{/each}</select>
           <span class="hint">Also runs TODO condition checks. A repo profile or the New agent form can choose another; an agent keeps the runtime it was created with. Switch runtimes on or off in Plugins.</span></label>
-      </Panel>
-      <Panel title="Tool permissions" hint="What an agent's runtime may do without asking you.">
         <label class="f">Tool permissions of new agents
           <select bind:value={form.permissionMode}>{#each modes(!!app.state?.sandbox) as m (m)}<option value={m}>{m}</option>{/each}</select>
           <span class="hint">{MODE_HINT[(form.permissionMode as PermissionMode) ?? 'edits']} A repo profile or the New agent form can choose another; each agent can change it.</span></label>
@@ -255,7 +256,7 @@
     </Panel>
     <PluginList selected={route.query.get('plugin')} onselect={(n) => go('/settings', n ? { tab: 'plugins', plugin: n } : { tab: 'plugins' })} />
   {/if}
-  {#if setup.config && ready && ['general', 'gates', 'notifications', 'plugins'].includes(tab)}
+  {#if setup.config && ready && ['general', 'remote', 'gates', 'notifications', 'plugins'].includes(tab)}
     <SaveBar {dirty} busy={saving} onsave={save} ondiscard={() => setup.config && fill(setup.config)} />
   {/if}
 </div>

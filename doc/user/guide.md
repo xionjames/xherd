@@ -17,7 +17,7 @@ You give xherd a ticket. It creates an **job**: a git worktree and a branch for 
 | **Inbox** (✋ and a count in the bar) | Two panes. Left: *Needs you* in coral (jobs waiting at a gate once the agent has stopped there, a question or a block, and TODOs that are due or whose check failed: only these raise the ✋ and the count), then *Updates*: the approvals xherd made for you that you have not marked seen (approvals of jobs that are done or cancelled count as seen). Right: the picked item, with its stage track and a button to the tab that holds the decision (`#/inbox`; the old `#/attention` and `#/review` redirect here) |
 | **TODOs** | Reminders and condition checks (below) |
 | **Time** | Job time and your time per day and ticket, cycle time, review rounds and rework |
-| **Settings** | General, Gates & autonomy, Notifications, Open in, Git access, Repo profiles, Backups, Plugins, About |
+| **Settings** | General, Remote access, Gates & autonomy, Notifications, Open in, Git access, Repo profiles, Backups, Plugins, About |
 | **Setup checks** | What must be in place before jobs can run, each failing check with its fix |
 
 The Jobs list can be grouped by status, agent or flow (*Group*, `?group=agent|flow`) and filtered by the counters (`?f=needs|running|waiting|done`, the same in the By stage layout). ⌘K (Ctrl+K) jumps to a job by name or ticket, or to a saved agent by name. The bell in the bar keeps the latest notifications.
@@ -293,7 +293,7 @@ From a terminal, `xherd attach`, `xherd shell` and `xherd open` still work.
 
 ## Remote access
 
-To use xherd from a phone or another computer on your private network, run `tailscale serve` (or Caddy) on the machine that runs it, add its name under Settings → General → Remote access, and sign in with the user token. Setup and limits: [Remote access](remote.md).
+To use xherd from a phone or another computer on your private network, run `tailscale serve` (or Caddy) on the machine that runs it, add its name under Settings → Remote access, and sign in with the user token. Setup and limits: [Remote access](remote.md).
 
 ## Backups
 
