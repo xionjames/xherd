@@ -14,7 +14,9 @@
 
   const key = $derived(data.key ?? ticket);
   const tracker = $derived(data.tracker);
-  const link = $derived(data.url ?? (read.state === 'done' ? read.p.url : null) ?? null);
+  // The tracker's answer is untrusted: only an https link is offered.
+  const https = (u?: string | null) => (u && /^https:\/\//.test(u) ? u : null);
+  const link = $derived(https(data.url ?? (read.state === 'done' ? read.p.url : null)));
 
   $effect(() => {
     const want = ticket;
@@ -32,7 +34,7 @@
 <div class="tchip">
   <div class="trow">
     <span class="pill mono">{key}</span>
-    <span class="hint">{tracker ? `read by ${tracker}` : 'no issue tracker reads this: it names the branch only'}</span>
+    <span class="hint">{tracker ? `read by ${tracker}` : (data.url ? 'no tracker: kept as a link' : 'no issue tracker reads this: it names the branch only')}</span>
     {#if link}<a href={link} target="_blank" rel="noopener noreferrer">Open</a>{/if}
   </div>
   {#if tracker}
