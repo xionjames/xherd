@@ -467,6 +467,52 @@ impl Job {
     }
 }
 
+/// The checks of the last poll that failed (R5).
+pub fn failing_checks(job: &Job) -> Vec<&CheckRun> {
+    job.pr_checks
+        .iter()
+        .filter(|c| c.bucket == "fail")
+        .collect()
+}
+
+/// Why "Fix failing checks" cannot start now, as `(code, message)` (R5).
+/// The daemon and the actor share it; the actor adds the checks that need the
+/// pack (the flow has a `ciFix` command).
+pub fn fix_checks_refusal(job: &Job) -> Option<(&'static str, String)> {
+    let name = &job.name;
+    if job.pr_url.is_none() {
+        return Some(("no_pr", format!("{name} has no pull request to update")));
+    }
+    if job.worktree_removed_at.is_some() {
+        return Some(("worktree_removed", format!("{name}'s worktree was removed")));
+    }
+    if failing_checks(job).is_empty() {
+        return Some(("not_failing", format!("{name} has no failing check")));
+    }
+    if crate::status::next_status(job.status, crate::status::Trigger::FixChecks).is_none() {
+        return Some((
+            "not_allowed",
+            format!(
+                "{name} is {}: fixing checks needs an agent with no turn under way",
+                job.status
+            ),
+        ));
+    }
+    if job.gate.is_some() {
+        return Some((
+            "not_allowed",
+            format!("{name} waits at a gate: decide the open gate first"),
+        ));
+    }
+    if job.next_prompt.is_some() {
+        return Some((
+            "prompt_pending",
+            format!("{name} has a command waiting: resume it first"),
+        ));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -807,6 +853,81 @@ mod tests {
             let again = t.sync(Some(&host), Some(&local));
             proptest::prop_assert!(again != Sync::Diverged);
         }
+    }
+
+    fn failing_job() -> Job {
+        let mut j = Job::new("A", 1);
+        j.status = crate::Status::Watching;
+        j.pr_url = Some("https://github.com/o/r/pull/1".into());
+        j.pr_checks = vec![
+            CheckRun {
+                name: "build".into(),
+                bucket: "pass".into(),
+                workflow: None,
+                link: None,
+            },
+            CheckRun {
+                name: "test".into(),
+                bucket: "fail".into(),
+                workflow: None,
+                link: None,
+            },
+        ];
+        j
+    }
+
+    fn code(j: &Job) -> Option<&'static str> {
+        fix_checks_refusal(j).map(|(c, _)| c)
+    }
+
+    #[test]
+    fn fix_checks_allowed_when_a_check_fails() {
+        let j = failing_job();
+        assert_eq!(code(&j), None);
+        let names: Vec<_> = failing_checks(&j).iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["test"]);
+    }
+
+    #[test]
+    fn fix_checks_needs_a_pr() {
+        let mut j = failing_job();
+        j.pr_url = None;
+        assert_eq!(code(&j), Some("no_pr"));
+    }
+
+    #[test]
+    fn fix_checks_needs_the_worktree() {
+        let mut j = failing_job();
+        j.worktree_removed_at = Some(5);
+        assert_eq!(code(&j), Some("worktree_removed"));
+    }
+
+    #[test]
+    fn fix_checks_needs_a_failing_check() {
+        let mut j = failing_job();
+        j.pr_checks.retain(|c| c.bucket != "fail");
+        assert_eq!(code(&j), Some("not_failing"));
+    }
+
+    #[test]
+    fn fix_checks_refused_while_a_turn_runs() {
+        let mut j = failing_job();
+        j.status = crate::Status::Running;
+        assert_eq!(code(&j), Some("not_allowed"));
+    }
+
+    #[test]
+    fn fix_checks_refused_at_a_gate() {
+        let mut j = failing_job();
+        j.gate = Some(crate::domain::Gate::PrTriage { count: 1 });
+        assert_eq!(code(&j), Some("not_allowed"));
+    }
+
+    #[test]
+    fn fix_checks_refused_with_a_prompt_pending() {
+        let mut j = failing_job();
+        j.next_prompt = Some("/x".into());
+        assert_eq!(code(&j), Some("prompt_pending"));
     }
 
     #[test]
