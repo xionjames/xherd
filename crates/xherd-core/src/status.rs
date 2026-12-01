@@ -112,6 +112,9 @@ pub enum Trigger {
     /// User asked the agent to merge the base into its PR branch (#139):
     /// a new session with the pack's `conflicts` command.
     ResolveConflicts,
+    /// User asked the agent to fix the pull request's failing checks (#255):
+    /// a new session with the pack's `ci-fix` command.
+    FixChecks,
     /// A job that shipped without a remote has one now (R9): a new session
     /// with the ship command.
     ShipAgain,
@@ -146,7 +149,9 @@ pub fn next_status(from: Status, trigger: Trigger) -> Option<Status> {
             Some(S::Watching)
         }
         (T::PrComments, S::Watching) => Some(S::Queued),
-        (T::ResolveConflicts, S::Watching | S::Paused | S::Error | S::Idle) => Some(S::Queued),
+        (T::ResolveConflicts | T::FixChecks, S::Watching | S::Paused | S::Error | S::Idle) => {
+            Some(S::Queued)
+        }
         (T::ShipAgain, S::Idle | S::Paused) => Some(S::Queued),
         (T::Promote, S::WaitingInput | S::Idle | S::Paused | S::Error) => Some(S::Queued),
         (T::PrFinished, S::Watching) => Some(S::Done),
@@ -201,6 +206,10 @@ mod tests {
             (S::Paused, T::ResolveConflicts, S::Queued),
             (S::Error, T::ResolveConflicts, S::Queued),
             (S::Idle, T::ResolveConflicts, S::Queued),
+            (S::Watching, T::FixChecks, S::Queued),
+            (S::Paused, T::FixChecks, S::Queued),
+            (S::Error, T::FixChecks, S::Queued),
+            (S::Idle, T::FixChecks, S::Queued),
             (S::Idle, T::ShipAgain, S::Queued),
             (S::Paused, T::ShipAgain, S::Queued),
             (S::WaitingInput, T::Promote, S::Queued),
@@ -232,6 +241,21 @@ mod tests {
             S::Done,
         ] {
             assert_eq!(next_status(s, Trigger::ResolveConflicts), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn fix_checks_needs_an_agent_without_a_turn() {
+        use Status as S;
+        for s in [
+            S::Running,
+            S::Blocked,
+            S::WaitingInput,
+            S::Parked,
+            S::Queued,
+            S::Done,
+        ] {
+            assert_eq!(next_status(s, Trigger::FixChecks), None, "{s}");
         }
     }
 
