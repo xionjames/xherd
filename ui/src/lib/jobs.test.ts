@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { initials, jobGroup, track, segTitle } from './jobs';
+import { initials, jobGroup, track, segTitle, startRoute, defaultTab } from './jobs';
 import type { Job, FlowInfo } from './types';
 
 const job = (o: Partial<Job>): Job => ({ id: 'j', name: 'j', status: 'running', ...o }) as Job;
@@ -78,4 +78,28 @@ describe('counters', () => {
     expect(filterJobs(l, 'waiting').map((j) => j.name)).toEqual(['b', 'c']);
   });
   it('says what waits', () => expect(waitingDetail(l)).toBe('1 queued · 1 watching PR'));
+});
+
+describe('startRoute', () => {
+  it('opens the Inbox when the installed app starts with no route', () => {
+    expect(startRoute('', true)).toBe('/inbox');
+    expect(startRoute('#', true)).toBe('/inbox');
+    expect(startRoute('#/', true)).toBe('/inbox');
+  });
+  it('keeps any other route, and every route in a browser tab', () => {
+    expect(startRoute('#/jobs/a', true)).toBeUndefined();
+    expect(startRoute('#/pair/abc', true)).toBeUndefined();
+    expect(startRoute('', false)).toBeUndefined();
+    expect(startRoute('#/', false)).toBeUndefined();
+  });
+});
+
+describe('defaultTab', () => {
+  it('is the chat/terminal tab without a gate, the decision tab with one', () => {
+    expect(defaultTab(undefined)).toBe('terminal');
+    expect(defaultTab({ kind: 'question', text: 'q' })).toBe('terminal');
+    expect(defaultTab({ kind: 'docs', stage: 'spec', role: 'spec', files: [] } as Job['gate'])).toBe('spec');
+    expect(defaultTab({ kind: 'docs', stage: 'pr-review', role: 'pr', files: [] } as Job['gate'])).toBe('pr');
+    expect(defaultTab({ kind: 'commit' } as Job['gate'])).toBe('changes');
+  });
 });

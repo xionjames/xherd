@@ -3,7 +3,20 @@
   import { ago } from '../lib/format';
   import { jobByName } from '../lib/store.svelte';
   import { notices, unread, open as openNotice, markAllRead, clearAll, enableBrowser, disableBrowser, testBrowser, browserBlock, browserEnv, BLOCK_TEXT } from '../lib/notices.svelte';
+  import { pushBlock, pushEnv, pushOn, enablePush, disablePush, PUSH_BLOCK_TEXT } from '../lib/push';
   let shown = $state(false);
+  // Push to this device (R9, R13): looked at again each time the list opens.
+  let pushIs = $state(false);
+  let pushErr = $state('');
+  let pushBusy = $state(false);
+  const pushWhy = $derived(shown ? pushBlock(pushEnv()) : null);
+  $effect(() => { if (shown) pushOn().then((v) => { pushIs = v; }); });
+  async function togglePush() {
+    pushBusy = true; pushErr = '';
+    try { if (pushIs) await disablePush(); else await enablePush(); pushIs = await pushOn(); }
+    catch (e) { pushErr = e instanceof Error ? e.message : String(e); }
+    pushBusy = false;
+  }
   // Why browser notifications cannot be on (R5), looked at again each time the list opens.
   const why = $derived(shown ? (notices.why ?? browserBlock(browserEnv())) : null);
   const count = $derived(unread());
@@ -45,6 +58,11 @@
         {/if}
         <span class="grow"></span>
         {#if notices.list.length}<button class="btn ghost sm" onclick={clearAll}>Clear</button>{/if}
+        <div class="push">
+          {#if pushWhy && !pushIs}<p class="muted why">{PUSH_BLOCK_TEXT[pushWhy]}</p>{/if}
+          {#if pushErr}<p class="why">{pushErr}</p>{/if}
+          <button class="btn sm" onclick={togglePush} disabled={pushBusy || (!!pushWhy && !pushIs)}>{pushIs ? 'Turn off push to this device' : 'Push to this device'}</button>
+        </div>
       </div>
     </div>
   {/if}
@@ -63,4 +81,5 @@
   .unread .item { font-weight: 600; }
   .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--fence-soft); }
   .why { flex-basis: 100%; margin: 0; font-size: 12px; }
+  .push { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 8px; border-top: 1px solid var(--fence-soft); }
 </style>

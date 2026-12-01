@@ -60,13 +60,17 @@ async fn running() -> T {
 
 /// The same, with `permissionWaitSec` set (below the setting's own minimum).
 async fn running_waiting(wait_sec: u64) -> T {
+    running_config(xherd_core::config::Config {
+        permission_wait_sec: wait_sec,
+        ..Default::default()
+    })
+    .await
+}
+
+async fn running_config(config: xherd_core::config::Config) -> T {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path());
     paths.ensure().unwrap();
-    let config = xherd_core::config::Config {
-        permission_wait_sec: wait_sec,
-        ..Default::default()
-    };
     config.save(&paths.config()).unwrap();
     let projects = dir.path().join("projects");
     std::fs::create_dir_all(projects.join("p")).unwrap();
@@ -347,4 +351,49 @@ async fn a_request_that_waits_at_a_restart_is_lost() {
         states(&t, &ids[0]),
         vec![Resolution::Waiting, Resolution::Lost]
     );
+}
+
+/// The `waiting` notices on the hub so far.
+fn waiting_notices(
+    rx: &mut tokio::sync::broadcast::Receiver<xherd_daemon::support::Change>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    while let Ok(c) = rx.try_recv() {
+        if let xherd_daemon::support::Change::Notify { kind, text, .. } = c
+            && kind == "waiting"
+        {
+            out.push(text);
+        }
+    }
+    out
+}
+
+fn muted() -> xherd_core::config::Config {
+    xherd_core::config::Config {
+        muted_notifications: vec!["waiting".into()],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_permission_request_sends_one_waiting_notice() {
+    let t = running().await;
+    let mut rx = t.d.hub.subscribe();
+    let hook = request(&t, "Bash", true);
+    cards(&t, 1).await;
+    assert_eq!(
+        waiting_notices(&mut rx),
+        ["SC-1: wants to use Bash: Bash: rm -rf target"]
+    );
+    hook.abort();
+}
+
+#[tokio::test]
+async fn a_muted_waiting_kind_sends_no_permission_notice() {
+    let t = running_config(muted()).await;
+    let mut rx = t.d.hub.subscribe();
+    let hook = request(&t, "Bash", true);
+    cards(&t, 1).await;
+    assert!(waiting_notices(&mut rx).is_empty());
+    hook.abort();
 }

@@ -21,9 +21,13 @@
   import Callout from './components/Callout.svelte';
   import { app, start, agentByName } from './lib/store.svelte';
   import { route, go } from './lib/router.svelte';
+  import { startRoute } from './lib/jobs';
   import { setup, loadChecks, loadConfig, failingRequired } from './lib/setup.svelte';
 
   start();
+  // The installed app opens on the Inbox when it starts with no route (R5).
+  const first = startRoute(location.hash, matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true);
+  if (first) location.replace(`#${first}`);
   // A device (or a browser about to pair) may not read checks or config: they would only answer 403/401.
   if (!pairCodeOf(route.path)) {
     loadChecks().catch((e) => console.error('checks', e));

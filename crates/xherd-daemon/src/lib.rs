@@ -34,6 +34,7 @@ mod plugin_dirs;
 pub mod plugin_install;
 pub mod pr_round;
 pub mod profiles;
+pub mod push;
 pub mod repos;
 pub mod runtime_install;
 pub mod scheduler;
@@ -100,6 +101,8 @@ pub struct Options {
     pub install_env: Option<InstallEnv>,
     /// The `curl` the plugin catalogue runs; tests point it at a script.
     pub catalog_curl: String,
+    /// Tests only: Web Push endpoints may be `http://127.0.0.1:<port>`.
+    pub push_allow_local: bool,
 }
 
 /// Environment lookup for pack destinations (see [`Options::install_env`]).
@@ -124,6 +127,7 @@ impl Options {
             allow_local_plugin_sources: false,
             install_env: None,
             catalog_curl: "curl".into(),
+            push_allow_local: false,
         }
     }
 }
@@ -275,6 +279,8 @@ pub struct Daemon {
     pub catalog_lock: Arc<tokio::sync::Mutex<()>>,
     /// See `Options::plugin_install`.
     pub plugin_install: bool,
+    /// See `Options::push_allow_local`.
+    pub push_allow_local: bool,
     /// See `Options::allow_local_plugin_sources`.
     pub allow_local_plugin_sources: bool,
     /// External plugins loaded at start (name, recorded sha or empty), to
@@ -350,6 +356,13 @@ impl Daemon {
     /// Tell open websockets that a credential was revoked (R9, R9a).
     pub fn revoked(&self) {
         self.revocations.send_modify(|n| *n += 1);
+        // The push subscriptions of what was revoked go too (R10).
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let d = self.clone();
+            tokio::spawn(async move {
+                let _ = d.push_sweep().await;
+            });
+        }
     }
 
     /// Prepare the data root, migrate config and database, load plugins and
@@ -531,6 +544,7 @@ impl Daemon {
             catalog_lock: Arc::default(),
             uploads: Arc::default(),
             plugin_install: opts.plugin_install,
+            push_allow_local: opts.push_allow_local,
             allow_local_plugin_sources: opts.allow_local_plugin_sources,
             plugin_state: Arc::new(std::sync::Mutex::new(loaded_plugins.clone())),
             loaded_plugins: Arc::new(loaded_plugins),

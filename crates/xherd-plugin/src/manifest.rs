@@ -241,9 +241,12 @@ impl Manifest {
         if !NAME.is_match(&self.name) {
             return Err(format!("name {:?} must match {}", self.name, NAME.as_str()));
         }
-        // `secrets.json` keeps the Git-access host tokens under this key, in
-        // the plugins' namespace: a plugin of that name would read them.
-        if self.name == xherd_core::config::GIT_SECRETS {
+        // `secrets.json` keeps the Git-access host tokens and the Web Push key
+        // under these keys, in the plugins' namespace: a plugin of that name
+        // would read them.
+        if self.name == xherd_core::config::GIT_SECRETS
+            || self.name == xherd_core::config::PUSH_SECRETS
+        {
             return Err(format!("name {:?} is reserved", self.name));
         }
         if parse_version(&self.version).is_none() {
@@ -588,6 +591,13 @@ mod tests {
     fn the_git_secrets_name_is_reserved() {
         let m = r#"{"name": "git", "kind": "host", "version": "0.1.0",
             "settings": [{"key": "github.com", "secret": true}]}"#;
+        assert!(Manifest::parse(m).unwrap_err().contains("reserved"));
+    }
+
+    #[test]
+    fn the_push_secrets_name_is_reserved() {
+        let m = r#"{"name": "push", "kind": "host", "version": "0.1.0",
+            "settings": [{"key": "vapidPkcs8", "secret": true}]}"#;
         assert!(Manifest::parse(m).unwrap_err().contains("reserved"));
     }
 

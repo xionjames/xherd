@@ -59,13 +59,17 @@ async fn running() -> T {
 }
 
 async fn running_waiting(wait_sec: u64) -> T {
+    running_config(xherd_core::config::Config {
+        permission_wait_sec: wait_sec,
+        ..Default::default()
+    })
+    .await
+}
+
+async fn running_config(config: xherd_core::config::Config) -> T {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path());
     paths.ensure().unwrap();
-    let config = xherd_core::config::Config {
-        permission_wait_sec: wait_sec,
-        ..Default::default()
-    };
     config.save(&paths.config()).unwrap();
     let projects = dir.path().join("projects");
     std::fs::create_dir_all(projects.join("p")).unwrap();
@@ -309,4 +313,66 @@ async fn a_question_card_does_not_outlive_the_job() {
     .await
     .unwrap();
     cards(&t, 0).await;
+}
+
+/// The `waiting` notices on the hub so far.
+fn waiting_notices(
+    rx: &mut tokio::sync::broadcast::Receiver<xherd_daemon::support::Change>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    while let Ok(c) = rx.try_recv() {
+        if let xherd_daemon::support::Change::Notify { kind, text, .. } = c
+            && kind == "waiting"
+        {
+            out.push(text);
+        }
+    }
+    out
+}
+
+fn muted() -> xherd_core::config::Config {
+    xherd_core::config::Config {
+        muted_notifications: vec!["waiting".into()],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_question_sends_one_waiting_notice() {
+    let t = running().await;
+    let mut rx = t.d.hub.subscribe();
+    append(&t.transcript, &ask("q1", store_question()));
+    cards(&t, 1).await;
+    cards(&t, 1).await;
+    assert_eq!(
+        waiting_notices(&mut rx),
+        ["SC-1: asks: Which store should the cache use?"]
+    );
+}
+
+#[tokio::test]
+async fn a_long_question_is_cut_in_the_notice() {
+    let t = running().await;
+    let mut rx = t.d.hub.subscribe();
+    let long = "x".repeat(300);
+    append(
+        &t.transcript,
+        &ask(
+            "q1",
+            json!([{"question": long, "header": "H", "multiSelect": false,
+            "options": [{"label": "A", "description": "a"}, {"label": "B", "description": "b"}]}]),
+        ),
+    );
+    cards(&t, 1).await;
+    let said = waiting_notices(&mut rx);
+    assert_eq!(said, [format!("SC-1: asks: {}", "x".repeat(120))]);
+}
+
+#[tokio::test]
+async fn a_muted_waiting_kind_sends_no_question_notice() {
+    let t = running_config(muted()).await;
+    let mut rx = t.d.hub.subscribe();
+    append(&t.transcript, &ask("q1", store_question()));
+    cards(&t, 1).await;
+    assert!(waiting_notices(&mut rx).is_empty());
 }

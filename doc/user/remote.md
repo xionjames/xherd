@@ -77,11 +77,32 @@ The code works once, for 10 minutes, and only for the host it was made for. A ne
 
 The phone's browser keeps the pairing in a cookie (`xherd_device`: `HttpOnly`, `Secure`, `SameSite=Strict`, kept for years). A device unused for 90 days is revoked the next time it is used. If a browser holds both a session and a device cookie, the device (fewer rights) wins.
 
+## Install it on the phone
+
+xherd is an installable web app (`/manifest.webmanifest`, icons and a service worker are served at the root, without credentials, so a browser can fetch them before you sign in). Open your trusted host on the phone, then:
+
+- **iPhone / iPad (iOS 16.4 or later):** Share → **Add to Home Screen**, then open xherd from the home-screen icon. Safari only allows push to an installed app, so do this before turning push on.
+- **Android (Chrome):** menu → **Install app** (or *Add to Home screen*).
+
+The installed app opens on the Inbox, keeps the bar and sheets out of the notch and home bar, and lays out for a phone under 760 px: the Inbox is a list of what needs you (open cards with their waiting cards and a decision button), then due TODOs, then the other live jobs.
+
+## Push notifications on the phone
+
+Push reaches the phone when the app is closed. In the installed app (or a browser on a secure page), open the bell and turn on **Push to this device**; the browser asks for permission on that click. The bell says why it cannot be turned on: the page is not secure, the browser has no push, an iPhone needs the home-screen app first, or permission was denied.
+
+- Push sends the same notices as the bell, plus `waiting`: the coding agent in the chat asks for a permission or asks a question (`<job>: wants to use <tool>` or `asks`, with a summary cut to 120 characters). Settings → Notifications → *Which ones* mutes a kind everywhere, push included.
+- Tapping a notification opens the job (or the TODOs) in the app.
+- While push is on for a browser, it does not also show its own in-page notification, so you do not get two. The bell list is unchanged.
+- A paired device can turn push on. Revoking a device or session, removing its host or rotating the user token ends its subscriptions too.
+- xherd keeps at most 50 subscriptions and drops one when the push service answers that it is gone.
+
+What leaves the machine: the notice text, encrypted for that browser (Web Push, RFC 8291), sent by the daemon to the browser vendor's push service (Apple, Google, Mozilla or Microsoft), which relays it. Notices carry job names and the short reasons you see in the bell, never document, comment or diff contents. The vendor sees that a message was sent to a subscription and its size, not its text. Pushing needs the machine running xherd to reach the internet (outbound https); the phone needs no route to the machine for it.
+
 ## Take access away
 
 - Remove the host from `trustedHosts`: its sessions are revoked, and adding the host back does not bring them back.
-- Revoke a paired device in Settings → Remote access → Devices (Revoke). Its open websockets close within a second, and so do those of any session or device you revoke by the means below.
-- Rotate the user token (Settings → Devices → Rotate the user token, or `xherd user-token --rotate`): a new token is saved in `config.json` and the old one, every browser session and every device stop working. Sign in again with the new token (`xherd user-token`); the local UI reloads by itself. The CLI reads the new token from `config.json`.
+- Revoke a paired device in Settings → Remote access → Devices (Revoke). Its open websockets close within a second, and so do those of any session or device you revoke by the means below. Its push subscriptions are removed with it.
+- Rotate the user token (Settings → Remote access → Devices → Rotate the user token, or `xherd user-token --rotate`): a new token is saved in `config.json` and the old one, every browser session and every device stop working. Sign in again with the new token (`xherd user-token`); the local UI reloads by itself. The CLI reads the new token from `config.json`.
 - Sign out in Settings, or `DELETE /api/v1/sessions` ([HTTP API](../reference/http-api.md#sessions)) to end every browser session.
 - `xherd security check` shows a *Remote access* finding naming each trusted host.
 

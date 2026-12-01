@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 const go = vi.hoisted(() => vi.fn());
 vi.mock('./store.svelte', () => ({ jobByName: (id: string) => (id === 'A1' ? { name: 'a' } : undefined) }));
 vi.mock('./router.svelte', () => ({ go }));
-import { addNotice, BLOCK_TEXT, browserBlock, notices, open, settle } from './notices.svelte';
+import { addNotice, BLOCK_TEXT, browserBlock, notices, open, settle, showInPage } from './notices.svelte';
 import type { Job } from './types';
 
 const agent = (status: Job['status'], gate?: Job['gate']) =>
@@ -54,6 +54,15 @@ describe('browserBlock', () => {
     expect(BLOCK_TEXT.insecure).toContain('127.0.0.1');
     expect(BLOCK_TEXT.denied).toContain('blocked');
     expect(BLOCK_TEXT.unsupported).toContain('does not support');
+  });
+});
+
+describe('showInPage', () => {
+  it('shows a browser notification only when it is on and push is not (R15)', () => {
+    expect(showInPage(true, false)).toBe(true);
+    expect(showInPage(true, true)).toBe(false);
+    expect(showInPage(false, false)).toBe(false);
+    expect(showInPage(false, true)).toBe(false);
   });
 });
 

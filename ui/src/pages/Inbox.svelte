@@ -9,7 +9,7 @@
   import { agoText, ago, waitText } from '../lib/format';
   import { showError } from '../lib/errors.svelte';
   import { attention, refresh, waitingAgents, dueTodos, unseenApprovals, approvalHref, type AutoApproval } from '../lib/attention.svelte';
-  import { decisionTab, actionLabel, waitTitle, waitMeta } from '../lib/inbox';
+  import { decisionTab, actionLabel, waitTitle, waitMeta, phoneInbox } from '../lib/inbox';
   import { stageNow } from '../lib/flow';
   import { agentFor } from '../lib/agents';
   import { initials, avatarBg } from '../lib/jobs';
@@ -55,6 +55,19 @@
     } catch (e) { showError('Could not mark them seen', e); }
   }
   const who = (j: Job) => agentFor(j, j.stage) ?? undefined;
+
+  // On a phone (R4) the list is the page: what needs you as open cards, due
+  // TODOs, then the other live jobs. Updates keep the list (and detail) view.
+  const narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 760px)') : null;
+  let phone = $state(narrow?.matches ?? false);
+  $effect(() => {
+    if (!narrow) return;
+    const on = () => { phone = narrow.matches; };
+    narrow.addEventListener('change', on);
+    return () => narrow.removeEventListener('change', on);
+  });
+  const pi = $derived(phoneInbox(waiting, todos, app.state?.jobs ?? []));
+  const phoneView = $derived(phone && show !== 'updates');
 </script>
 
 <PageHead title="Inbox">
@@ -67,7 +80,44 @@
 </PageHead>
 
 <div class="stack">
-  {#if !items.length}
+  {#if phoneView}
+    {#if !pi.needs.length && !pi.todos.length}<p class="empty">Nothing needs you right now.</p>{/if}
+    {#each pi.needs as j (j.id)}
+      <section class="card pcard" aria-label="{j.name}: {waitTitle(j)}">
+        <div class="row">
+          <span class="av ringg" style:background={avatarBg(who(j))}>{initials(who(j))}</span>
+          <div class="t"><b>{waitTitle(j)}</b><a class="mono" href={href(`/jobs/${j.name}`)}>{j.name}</a></div>
+          <span class="muted num" style="font-size:12px">{ago(j.statusSince)}</span>
+        </div>
+        <p class="wrap-any" style="margin:0" class:mono={j.gate?.kind === 'commit'}>{waitText(j)}</p>
+        <p class="hint" style="margin:0">{waitMeta(j)}</p>
+        {#each j.waiting ?? [] as w (w.id)}<WaitingCard jobId={j.id} card={cardFromWaiting(w)} from="inbox" />{/each}
+        <button class="btn gate" onclick={() => go(`/jobs/${j.name}`, { s: decisionTab(j) })}>{actionLabel(j)}</button>
+      </section>
+    {/each}
+    {#each pi.todos as t (t.id)}
+      <section class="card pcard" aria-label={t.title}>
+        <div class="row">
+          <span class="av ringg">✓</span>
+          <div class="t"><b>{t.title}</b><span class="muted">{t.status === 'error' ? 'TODO check failed' : 'TODO is due'}</span></div>
+          <span class="muted num" style="font-size:12px">{ago(t.due)}</span>
+        </div>
+        <a class="btn gate" href={href('/todos')}>Open TODOs</a>
+      </section>
+    {/each}
+    {#if pi.live.length}
+      <section class="card" style="overflow:hidden" aria-label="Other jobs">
+        <div class="glabel">Running · {pi.live.length}</div>
+        {#each pi.live as j (j.id)}
+          <a class="item" href={href(`/jobs/${j.name}`)}>
+            <span class="av">{initials(who(j))}</span>
+            <div class="t"><b>{j.name}</b><span>{j.status}{j.flow ? ` · ${j.flow}` : ''}</span></div>
+            <span class="muted num" style="font-size:12px">{ago(j.statusSince)}</span>
+          </a>
+        {/each}
+      </section>
+    {/if}
+  {:else if !items.length}
     <p class="empty">{needsCount || updates.length ? 'Nothing here.' : 'Nothing needs you right now.'}</p>
   {:else}
     <div class="jcols inbox">

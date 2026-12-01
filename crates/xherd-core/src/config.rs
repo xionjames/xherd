@@ -434,6 +434,7 @@ pub const NOTIFY_KINDS: &[&str] = &[
     "todo",
     "suggestion",
     "outside-commit",
+    "waiting",
 ];
 
 impl Config {
@@ -633,6 +634,9 @@ pub fn normalize_host(raw: &str) -> Result<String, String> {
 
 /// Key of git host tokens in `secrets.json` (host → token).
 pub const GIT_SECRETS: &str = "git";
+
+/// Key of the Web Push VAPID private key in `secrets.json` (`vapidPkcs8`).
+pub const PUSH_SECRETS: &str = "push";
 
 /// `secrets.json`: plugin secrets by plugin name, then key. Never sent to the UI.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -976,5 +980,14 @@ mod tests {
                 .unwrap();
         assert_eq!(s.values(), vec!["ghp_abc123".to_string()]);
         assert_eq!(s.for_plugin("github")["token"], "ghp_abc123");
+    }
+
+    #[test]
+    fn the_push_key_is_redacted() {
+        let s: Secrets = serde_json::from_str(&format!(
+            r#"{{"{PUSH_SECRETS}": {{"vapidPkcs8": "MIGHAgEAMBMG"}}}}"#
+        ))
+        .unwrap();
+        assert_eq!(s.values(), vec!["MIGHAgEAMBMG".to_string()]);
     }
 }

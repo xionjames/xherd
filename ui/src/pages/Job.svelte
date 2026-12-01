@@ -17,6 +17,7 @@
   import { PANELS, agentTabs } from '../lib/panels';
   import { viewOf } from '../lib/jobView.svelte';
   import { canPush, flowOf, prGate } from '../lib/flow';
+  import { defaultTab } from '../lib/jobs';
   import { agentRunning, agoText, needsYou, repoName, shortBase, waitsAtGate } from '../lib/format';
   import { get, post } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
@@ -72,13 +73,7 @@
   const tabs = $derived(agentTabs(agent)
     .filter((t) => !app.device || (t.id === 'terminal' ? hasChat : !['ticket', 'agent-memory'].includes(t.id)))
     .map((t) => (t.id === 'terminal' && (chatOn || app.device) ? { ...t, label: 'Chat' } : t)));
-  const fallback = $derived.by(() => {
-    const g = agent.gate;
-    if (g?.kind === 'commit') return 'changes';
-    if (prGate(g)) return 'pr';
-    if (g?.kind === 'docs') return 'spec';
-    return 'terminal';
-  });
+  const fallback = $derived(defaultTab(agent.gate));
   const tabId = $derived(tabs.find((t) => t.id === route.query.get('s'))?.id ?? fallback);
   const tab = $derived(tabs.find((t) => t.id === tabId) ?? tabs[0]);
   const Panel = $derived(tab ? PANELS[tab.panel] : undefined);

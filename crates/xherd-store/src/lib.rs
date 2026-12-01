@@ -96,6 +96,17 @@ pub struct TokenRow {
     pub last_seen: Option<Millis>,
 }
 
+/// One Web Push subscription (R9). `token_id` is the token of the device that
+/// subscribed; `None` is the local user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushSub {
+    pub endpoint: String,
+    pub token_id: Option<String>,
+    pub p256dh: String,
+    pub auth: String,
+    pub created_at: Millis,
+}
+
 const TOKEN_COLS: &str = "SELECT id, kind, subject, scopes, revoked_at IS NOT NULL, created_at, label, last_seen FROM tokens";
 
 fn token_row(r: &rusqlite::Row) -> rusqlite::Result<TokenRow> {
@@ -1480,6 +1491,81 @@ impl Store {
         })
         .await
     }
+
+    // ---- Web Push subscriptions (R9, R10, R14) ---------------------------------
+
+    /// Add a subscription, or replace the keys and owner of the same endpoint.
+    pub async fn push_upsert(&self, sub: &PushSub) -> Result<()> {
+        let s = sub.clone();
+        self.write(move |c| {
+            c.execute(
+                "INSERT INTO push_subscriptions (endpoint, token_id, p256dh, auth, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(endpoint) DO UPDATE SET token_id = excluded.token_id, p256dh = excluded.p256dh, auth = excluded.auth",
+                params![s.endpoint, s.token_id, s.p256dh, s.auth, s.created_at],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Remove a subscription; true when it existed.
+    pub async fn push_delete(&self, endpoint: &str) -> Result<bool> {
+        let endpoint = endpoint.to_string();
+        self.write(move |c| {
+            Ok(c.execute(
+                "DELETE FROM push_subscriptions WHERE endpoint = ?1",
+                [endpoint],
+            )? > 0)
+        })
+        .await
+    }
+
+    pub async fn push_count(&self) -> Result<usize> {
+        self.read(|c| {
+            Ok(
+                c.query_row("SELECT COUNT(*) FROM push_subscriptions", [], |r| {
+                    r.get::<_, i64>(0)
+                })? as usize,
+            )
+        })
+        .await
+    }
+
+    /// Delete the subscriptions whose token is gone: missing, revoked, a
+    /// session older than `session_ms` or a device idle for `idle_ms` (the
+    /// rules of the `User` extractor). A subscription with no token (the local
+    /// user) stays. Returns the live ones, oldest first.
+    pub async fn push_live(
+        &self,
+        now: Millis,
+        session_ms: i64,
+        idle_ms: i64,
+    ) -> Result<Vec<PushSub>> {
+        self.write(move |c| {
+            c.execute(
+                "DELETE FROM push_subscriptions WHERE token_id IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM tokens t WHERE t.id = push_subscriptions.token_id AND t.revoked_at IS NULL
+                     AND (t.kind <> 'session' OR t.created_at + ?2 > ?1)
+                     AND (t.kind <> 'device' OR COALESCE(t.last_seen, t.created_at) + ?3 > ?1))",
+                params![now, session_ms, idle_ms],
+            )?;
+            let mut st = c.prepare(
+                "SELECT endpoint, token_id, p256dh, auth, created_at FROM push_subscriptions ORDER BY created_at, endpoint",
+            )?;
+            Ok(st
+                .query_map([], |r| {
+                    Ok(PushSub {
+                        endpoint: r.get(0)?,
+                        token_id: r.get(1)?,
+                        p256dh: r.get(2)?,
+                        auth: r.get(3)?,
+                        created_at: r.get(4)?,
+                    })
+                })?
+                .collect::<std::result::Result<_, _>>()?)
+        })
+        .await
+    }
 }
 
 #[cfg(test)]
@@ -2097,6 +2183,87 @@ mod tests {
         assert!(!s.token_live("d1").await.unwrap());
         assert!(!s.token_live("nope").await.unwrap());
         assert_eq!(ids(s.list_tokens("device").await.unwrap()), ["d2"]);
+    }
+
+    fn sub(endpoint: &str, token: Option<&str>, at: Millis) -> PushSub {
+        PushSub {
+            endpoint: endpoint.into(),
+            token_id: token.map(str::to_string),
+            p256dh: "k".into(),
+            auth: "a".into(),
+            created_at: at,
+        }
+    }
+
+    #[tokio::test]
+    async fn push_subscriptions_upsert_delete_count() {
+        let (_d, s) = open();
+        s.push_upsert(&sub("e1", None, 1)).await.unwrap();
+        s.push_upsert(&sub("e2", None, 2)).await.unwrap();
+        let mut again = sub("e1", Some("d1"), 9);
+        again.p256dh = "k2".into();
+        s.push_upsert(&again).await.unwrap();
+        assert_eq!(s.push_count().await.unwrap(), 2);
+        let live = s.push_live(10, 1000, 1000).await.unwrap();
+        // e1 now belongs to d1, which has no token row: it goes.
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].endpoint, "e2");
+        assert!(!s.push_delete("e1").await.unwrap());
+        assert!(s.push_delete("e2").await.unwrap());
+        assert_eq!(s.push_count().await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn push_live_drops_dead_tokens_and_keeps_local() {
+        let (_d, s) = open();
+        let day = 86_400_000;
+        for (id, kind, hash) in [
+            ("dev", "device", "h1"),
+            ("gone", "device", "h2"),
+            ("idle", "device", "h3"),
+            ("sess", "session", "h4"),
+            ("old", "session", "h5"),
+        ] {
+            s.insert_token(id, kind, Some("h"), None, &["*"], hash, 0)
+                .await
+                .unwrap();
+        }
+        s.touch_token("dev", 99 * day).await.unwrap();
+        s.revoke_token_id("gone", 1).await.unwrap();
+        for (i, tok) in [
+            None,
+            Some("dev"),
+            Some("gone"),
+            Some("idle"),
+            Some("sess"),
+            Some("old"),
+            Some("nope"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.push_upsert(&sub(&format!("e{i}"), tok, i as i64))
+                .await
+                .unwrap();
+        }
+        // now = day 100; sessions last 30 days (old: made at 0), devices idle 90 days.
+        let now = 100 * day;
+        s.touch_token("sess", now).await.unwrap();
+        s.write(move |c| {
+            c.execute(
+                "UPDATE tokens SET created_at = ?1 WHERE id = 'sess'",
+                [90 * day],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let live = s.push_live(now, 30 * day, 90 * day).await.unwrap();
+        let ends: Vec<_> = live.iter().map(|p| p.endpoint.as_str()).collect();
+        // local (e0), recently seen device (e1), young session (e4) stay;
+        // revoked, idle 100 days, 100-day-old session and unknown token go.
+        assert_eq!(ends, ["e0", "e1", "e4"]);
+        assert_eq!(s.push_count().await.unwrap(), 3);
     }
 
     #[tokio::test]
