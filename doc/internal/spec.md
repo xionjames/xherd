@@ -613,7 +613,7 @@ Supported: Docker Desktop (reference), and OrbStack, Colima, Podman Desktop, Ran
 | ID | Requirement |
 |---|---|
 | R-671 | The UI offers only the Open-in entries that work in the current mode and client. |
-| R-672 | Remote modes require HTTPS and device pairing; a Compose + Caddy variant and a Helm chart (one pod per user, PVCs for workspace and home, `Recreate` strategy) are shipped. Part 1 (#230) is done: a browser reaches the daemon through a local HTTPS proxy (`tailscale serve`, Caddy) under a host named in `trustedHosts`, signs in with the user token and gets a 30-day session cookie with full rights; proxied requests are refused otherwise, wrong sign-ins are rate-limited, and removing a host revokes its sessions. Still open: pairing with one-time codes and phone steering rights (part 2), a layout checked on a phone (part 3), push notifications beyond the browser's (part 4), the Helm chart. |
+| R-672 | Remote modes require HTTPS and device pairing; a Compose + Caddy variant and a Helm chart (one pod per user, PVCs for workspace and home, `Recreate` strategy) are shipped. Part 1 (#230) is done: a browser reaches the daemon through a local HTTPS proxy (`tailscale serve`, Caddy) under a host named in `trustedHosts`, signs in with the user token and gets a 30-day session cookie with full rights; proxied requests are refused otherwise, wrong sign-ins are rate-limited, and removing a host revokes its sessions. Part 2 is done: a client with full rights makes a one-time pairing code (10 minutes, in memory, `xherd pair` or Settings → Devices, with a link and a QR code), a phone redeems it through a trusted host for a device cookie with steering rights only (403 `steer_only` elsewhere), devices are listed and revoked, revoking a device or session, removing its host or rotating the user token closes its websockets, and a device idle for 90 days is revoked. Still open: a layout checked on a phone (part 3), push notifications beyond the browser's (part 4), the Helm chart. |
 | R-673 | Remote credentials come from secrets; the Welcome screen asks for them. |
 
 ### 12.6 Open in…
@@ -794,7 +794,7 @@ Memory has three levels: `memory.md` (one job, carried between its steps), the s
 
 ### 17.3 Phones
 
-Phones (LAN with a token link or QR code, optional HTTPS with a local CA) get **steering rights**: view everything except settings and terminals; approve, request changes, answer, decide PR comments, approve replies, pause, resume, add notes, handle TODOs, answer ACP permission prompts and, in the chat view, permission requests and questions (R-517, R-518). No terminals, commands, settings, plugin installs or new jobs.
+Phones (paired through a trusted host with a one-time code or QR code, R-672; a LAN mode with optional HTTPS and a local CA is not built) get **steering rights**: view everything except settings and terminals; approve, request changes, answer, decide PR comments, approve replies, pause, resume, add notes, handle TODOs, answer ACP permission prompts and, in the chat view, permission requests and questions (R-517, R-518). No terminals, commands, settings, plugin installs or new jobs.
 
 ## 18. CLI
 

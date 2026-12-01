@@ -111,8 +111,38 @@ export const needsSignIn = (e: unknown): boolean => e instanceof ApiError && e.s
 export const signIn = (token: string) => post<{ ok?: boolean }>('/session', { token });
 /** Ends this browser's session and clears its cookie. */
 export const signOut = () => del<unknown>('/session');
-/** `session` is true when this browser is signed in with a cookie (so Settings shows "Sign out"). */
-export const sessionInfo = () => get<{ session: boolean }>('/session');
+/** `session` is true when this browser is signed in with a cookie (so Settings shows "Sign out"); `device` when it is a paired device (steering rights only), with its `name`. */
+export const sessionInfo = () => get<{ session: boolean; device: boolean; name?: string }>('/session');
+
+/** A paired device has steering rights only: any other route answers 403 `steer_only`. */
+export const isSteerOnly = (e: unknown): boolean => e instanceof ApiError && e.status === 403 && e.code === 'steer_only';
+
+/** A paired device as Settings lists it (times in ms since the epoch). */
+export interface DeviceInfo {
+  id: string;
+  name: string;
+  host: string;
+  pairedAt: number;
+  lastSeen?: number | null;
+}
+/** A new one-time pairing code: `url` is what the phone opens, `qrSvg` its QR code (an SVG document). */
+export interface PairCode {
+  code: string;
+  url: string;
+  host: string;
+  expiresAt: number;
+  qrSvg: string;
+}
+/** Creates a pairing code (valid 10 minutes, one use; it replaces the previous one) for a trusted `host` (the first by default). */
+export const pairDevice = (host?: string) => post<PairCode>('/devices/pair', host ? { host } : {});
+/** The paired devices, oldest first. */
+export const devices = () => get<{ devices: DeviceInfo[] }>('/devices').then((r) => r.devices);
+/** Revokes a device and closes its websockets. */
+export const revokeDevice = (id: string) => del<unknown>(`/devices/${encodeURIComponent(id)}`);
+/** Rotates the user token: every device, session and the old token are revoked. The answer never carries the token. */
+export const rotateUserToken = () => post<{ ok: boolean }>('/user-token/rotate');
+/** Redeems a pairing code from the phone (a proxied request with no credential); the daemon answers with the device cookie. A wrong code is `ApiError` `bad_code`. */
+export const redeemPair = (code: string, name: string) => post<{ ok: boolean }>('/pair', { code, name });
 
 /** Re-executes the daemon in place; `waitForRestart` (restart.ts) polls `/api/v1/healthz` until it answers again. */
 export const restartDaemon = () => post<{ restarting: boolean }>('/admin/restart');

@@ -66,7 +66,17 @@ enum Cmd {
     /// Is the daemon up?
     Status,
     /// Print the user token (what a browser signs in with behind a proxy).
-    UserToken,
+    UserToken {
+        /// Make a new token first: the old one, every signed-in browser and every paired device stop working.
+        #[arg(long)]
+        rotate: bool,
+    },
+    /// Show a one-time pairing link and QR code for a phone (valid 10 minutes).
+    Pair {
+        /// The trusted host to pair for (default: the first one in Settings → Remote access).
+        #[arg(long)]
+        host: Option<String>,
+    },
     /// Create a job: worktree, branch and `.xherd/`.
     New {
         /// Job name: lowercase letters, digits and `-` (also the tmux session and worktree folder).
@@ -474,7 +484,8 @@ fn main() -> ExitCode {
             with_client(|c| docker::update(c, force, !no_pull))
         }
         Cmd::Status => status(),
-        Cmd::UserToken => user_token(),
+        Cmd::UserToken { rotate } => user_token(rotate),
+        Cmd::Pair { host } => pair(host),
         Cmd::Ls => ls(),
         Cmd::Agent(c) => agent::run(c, json),
         Cmd::Flow(c) => flow::run(c, json),
@@ -1009,7 +1020,15 @@ fn status() -> i32 {
 
 /// `xherd user-token`: the token the sign-in screen asks for (R5). Reads
 /// `config.json`, so it needs the same rights as reading that file.
-fn user_token() -> i32 {
+fn user_token(rotate: bool) -> i32 {
+    if rotate {
+        // The daemon writes the new token to `config.json` and never sends it
+        // back (R10); the read below picks it up.
+        if let Err(e) = Client::new().and_then(|c| c.call("POST", "/user-token/rotate", None)) {
+            eprintln!("{e}");
+            return 1;
+        }
+    }
     match Config::load(&Paths::from_env().config()) {
         Ok((cfg, _)) => match cfg.user_token.filter(|t| !t.is_empty()) {
             Some(t) => {
@@ -1026,6 +1045,31 @@ fn user_token() -> i32 {
             1
         }
     }
+}
+
+/// `xherd pair`: a one-time code, its link and a QR code to scan with the
+/// phone (R1, R2). The daemon makes the code; this only shows it.
+fn pair(host: Option<String>) -> i32 {
+    let body = host.map(|h| serde_json::json!({ "host": h }));
+    let v = match Client::new().and_then(|c| c.call("POST", "/devices/pair", body)) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let url = v["url"].as_str().unwrap_or_default();
+    match xherd_daemon::devices::qr_text(url) {
+        Ok(qr) => println!("{qr}"),
+        Err(e) => eprintln!("no QR code: {}", e.message),
+    }
+    println!("{url}");
+    println!(
+        "Code {} for {}, valid 10 minutes, one use.",
+        v["code"].as_str().unwrap_or_default(),
+        v["host"].as_str().unwrap_or_default()
+    );
+    0
 }
 
 fn ls() -> i32 {

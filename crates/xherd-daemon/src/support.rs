@@ -79,6 +79,14 @@ pub const TOKEN_AGENT: &str = "agent";
 /// A browser's signed-in session on a trusted host (#230); the subject is the host.
 pub const TOKEN_SESSION: &str = "session";
 pub const SESSION_DAYS: i64 = 30;
+/// A paired phone (#230, part 2): steering rights only; the subject is the
+/// host and the label the device's name.
+pub const TOKEN_DEVICE: &str = "device";
+pub const SCOPE_STEER: &str = "steer";
+/// A device unused for this long is refused and revoked (R9b).
+pub const DEVICE_IDLE_DAYS: i64 = 90;
+/// How long a pairing code lasts (R1).
+pub const PAIR_CODE_MS: Millis = 600_000;
 pub const SCOPE_HOOKS: &str = "hooks";
 pub const SCOPE_XAP: &str = "xap";
 /// `xherd credential` from the agent's session (R-684).
@@ -109,6 +117,7 @@ pub async fn mint_token(
             &xherd_core::new_id(),
             kind,
             subject,
+            None,
             scopes,
             &hash_token(&token),
             now,

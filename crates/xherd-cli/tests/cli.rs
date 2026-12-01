@@ -188,6 +188,7 @@ fn end_to_end_replay_and_live_hooks() {
                     "t1",
                     "agent",
                     Some(&a.id),
+                    None,
                     &["hooks", "xap"],
                     &xherd_daemon::hash_token(token),
                     1,
@@ -842,4 +843,78 @@ fn permission_request_is_silent_without_token_or_daemon() {
         );
     }
     assert!(queue_lines(home.path()).is_empty());
+}
+
+#[test]
+fn pair_prints_the_link_the_code_and_a_qr_code() {
+    let home = tempfile::tempdir().unwrap();
+    let reply = r#"{"code":"ABCDE23456","url":"https://box.example/#/pair/ABCDE23456","host":"box.example","expiresAt":600000,"qrSvg":"<svg/>"}"#;
+    let (url, h) = canned_server("200 OK", reply);
+    let env = [("XHERD_URL", url.as_str())];
+    let o = xherd(
+        home.path(),
+        home.path(),
+        &["pair", "--host", "box.example"],
+        &env,
+        "",
+    );
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let out = String::from_utf8(o.stdout).unwrap();
+    assert!(
+        out.contains("https://box.example/#/pair/ABCDE23456"),
+        "{out}"
+    );
+    assert!(out.contains("Code ABCDE23456 for box.example"), "{out}");
+    assert!(out.lines().count() > 5, "a QR code of several rows: {out}");
+    let req = h.join().unwrap();
+    assert!(req.starts_with("POST /api/v1/devices/pair "), "{req}");
+    let body: serde_json::Value =
+        serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body, serde_json::json!({"host": "box.example"}));
+
+    // A refusal is the daemon's message on stderr and exit 1.
+    let (url, _) = canned_server("400 Bad Request", r#"{"error":"no trusted host set"}"#);
+    let env = [("XHERD_URL", url.as_str())];
+    let o = xherd(home.path(), home.path(), &["pair"], &env, "");
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("no trusted host set"));
+}
+
+#[test]
+fn user_token_rotate_asks_the_daemon_then_prints_the_new_token() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("config.json"),
+        r#"{"userToken":"xh_new_token"}"#,
+    )
+    .unwrap();
+    let (url, h) = canned_server("200 OK", r#"{"ok":true}"#);
+    let env = [("XHERD_URL", url.as_str())];
+    let o = xherd(
+        home.path(),
+        home.path(),
+        &["user-token", "--rotate"],
+        &env,
+        "",
+    );
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "xh_new_token");
+    assert!(
+        h.join()
+            .unwrap()
+            .starts_with("POST /api/v1/user-token/rotate ")
+    );
+
+    // The daemon refuses or is down: nothing is printed, the old token stays.
+    let (url, _) = canned_server("500 Internal Server Error", r#"{"error":"boom"}"#);
+    let env = [("XHERD_URL", url.as_str())];
+    let o = xherd(
+        home.path(),
+        home.path(),
+        &["user-token", "--rotate"],
+        &env,
+        "",
+    );
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(o.stdout.is_empty());
 }

@@ -19,7 +19,8 @@ use xherd_core::chat::{AnsweredFrom, PermOption};
 use xherd_core::report::Report;
 use xherd_core::xap::XapCall;
 use xherd_daemon::support::{
-    SCOPE_HOOKS, SCOPE_XAP, SESSION_DAYS, TOKEN_AGENT, TOKEN_JOB, TOKEN_SESSION, TOKEN_USER,
+    DEVICE_IDLE_DAYS, SCOPE_HOOKS, SCOPE_XAP, SESSION_DAYS, TOKEN_AGENT, TOKEN_DEVICE, TOKEN_JOB,
+    TOKEN_SESSION, TOKEN_USER,
 };
 use xherd_daemon::{ActionError, Daemon, PermRequest, UserAction, hash_token};
 
@@ -149,6 +150,11 @@ pub fn router(d: Daemon) -> Router {
             get(session_info).post(sign_in).delete(sign_out),
         )
         .route("/api/v1/sessions", delete(sign_out_all))
+        .route("/api/v1/pair", post(redeem_pair))
+        .route("/api/v1/devices", get(devices_list))
+        .route("/api/v1/devices/pair", post(device_pair))
+        .route("/api/v1/devices/{id}", delete(device_revoke))
+        .route("/api/v1/user-token/rotate", post(rotate_user_token))
         .route("/api/v1/config", get(get_config).put(put_config))
         .route("/api/v1/checks", get(checks))
         .route("/api/v1/security", get(security))
@@ -270,13 +276,21 @@ pub struct ApiError {
     code: String,
     message: String,
     location: Option<String>,
-    /// Also tell the browser to drop its `xherd_session` cookie (#230).
-    clear_session: bool,
+    /// Also tell the browser to drop its `xherd_session` and `xherd_device`
+    /// cookies (#230).
+    clear_cookies: bool,
 }
 
 /// `Set-Cookie` value that removes the session cookie.
 const CLEAR_SESSION_COOKIE: &str =
     "xherd_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0";
+
+/// Max-Age of the device cookie: 10 years, so only the daemon's idle rule ends a device.
+const DEVICE_COOKIE_SECS: u64 = 315_360_000;
+
+/// `Set-Cookie` value that removes the device cookie.
+const CLEAR_DEVICE_COOKIE: &str =
+    "xherd_device=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0";
 
 impl ApiError {
     fn new(status: StatusCode, code: &str, message: impl Into<String>) -> ApiError {
@@ -285,7 +299,7 @@ impl ApiError {
             code: code.into(),
             message: message.into(),
             location: None,
-            clear_session: false,
+            clear_cookies: false,
         }
     }
     fn internal(e: impl std::fmt::Display) -> ApiError {
@@ -337,10 +351,15 @@ impl IntoResponse for ApiError {
             body["location"] = json!(l);
         }
         let mut res = (self.status, Json(body)).into_response();
-        if self.clear_session {
-            res.headers_mut().insert(
+        if self.clear_cookies {
+            let h = res.headers_mut();
+            h.append(
                 header::SET_COOKIE,
                 header::HeaderValue::from_static(CLEAR_SESSION_COOKIE),
+            );
+            h.append(
+                header::SET_COOKIE,
+                header::HeaderValue::from_static(CLEAR_DEVICE_COOKIE),
             );
         }
         res
@@ -437,13 +456,14 @@ fn origin_matches(headers: &HeaderMap, host: &str) -> Result<bool, ApiError> {
     }
 }
 
-fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+/// The value of the cookie `name` (`xherd_session=`, `xherd_device=`).
+fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
-        .find_map(|c| c.trim().strip_prefix("xherd_session="))
+        .find_map(|c| c.trim().strip_prefix(name)?.strip_prefix('='))
 }
 
 /// How a request proved its rights (#230).
@@ -454,6 +474,8 @@ pub enum Auth {
     Bearer,
     /// A browser session cookie on a proxied request.
     Session { id: String },
+    /// A paired device's cookie on a proxied request: steering rights only.
+    Device { id: String },
 }
 
 /// Who the request is. A request is *proxied* when its peer is local and its
@@ -505,7 +527,9 @@ async fn authenticate_proxied(parts: &Parts, d: &Daemon, host: &str) -> Result<A
     let origin_present = origin_matches(&parts.headers, host)?;
     let now = d.clock.now();
     let token = bearer(&parts.headers);
-    let cookie = session_cookie(&parts.headers);
+    // A device cookie wins over a session cookie: least rights.
+    let device_cookie = cookie_value(&parts.headers, "xherd_device");
+    let cookie = device_cookie.or_else(|| cookie_value(&parts.headers, "xherd_session"));
     if token.is_none() && cookie.is_none() {
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
@@ -520,14 +544,14 @@ async fn authenticate_proxied(parts: &Parts, d: &Daemon, host: &str) -> Result<A
             "too many failed attempts, try again in a minute",
         ));
     }
-    let denied = |clear_session: bool| {
+    let denied = |clear_cookies: bool| {
         d.auth_limit.fail(now);
         let mut e = ApiError::new(
             StatusCode::UNAUTHORIZED,
             "auth_required",
             "authentication required",
         );
-        e.clear_session = clear_session;
+        e.clear_cookies = clear_cookies;
         e
     };
     // A bearer takes precedence: the cookie is then ignored.
@@ -550,14 +574,29 @@ async fn authenticate_proxied(parts: &Parts, d: &Daemon, host: &str) -> Result<A
         .find_token(&hash_token(cookie.unwrap_or_default()))
         .await
         .map_err(ApiError::internal)?;
+    let is_device = device_cookie.is_some();
     let Some(row) = row.filter(|r| {
-        r.kind == TOKEN_SESSION
+        let kind = if is_device {
+            TOKEN_DEVICE
+        } else {
+            TOKEN_SESSION
+        };
+        r.kind == kind
             && !r.revoked
             && r.subject.as_deref() == Some(host)
-            && now < r.created_at + SESSION_DAYS * 86_400_000
+            && (is_device || now < r.created_at + SESSION_DAYS * 86_400_000)
     }) else {
         return Err(denied(true));
     };
+    // A device unused for 90 days is refused and revoked (R9b).
+    if is_device && now - row.last_seen.unwrap_or(row.created_at) >= DEVICE_IDLE_DAYS * 86_400_000 {
+        d.store
+            .revoke_token_id(&row.id, now)
+            .await
+            .map_err(ApiError::internal)?;
+        d.revoked();
+        return Err(denied(true));
+    }
     // A cookie is sent by the browser on its own: state changes and
     // websocket upgrades must prove their origin (R2a).
     let upgrade = parts
@@ -574,7 +613,11 @@ async fn authenticate_proxied(parts: &Parts, d: &Daemon, host: &str) -> Result<A
         ));
     }
     let _ = d.store.touch_token(&row.id, now).await;
-    Ok(Auth::Session { id: row.id })
+    Ok(if is_device {
+        Auth::Device { id: row.id }
+    } else {
+        Auth::Session { id: row.id }
+    })
 }
 
 /// A browser request from another site carries its `Origin`: only local
@@ -594,6 +637,21 @@ fn origin_local(headers: &HeaderMap) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
+/// The job actions a paired device may run (R5).
+const DEVICE_ACTIONS: [&str; 7] = [
+    "send",
+    "ask",
+    "finish",
+    "approve",
+    "request-changes",
+    "pause",
+    "resume",
+];
+
+/// What the UI needs of the config to show jobs; a device sees nothing more (R5).
+const DEVICE_CONFIG_KEYS: [&str; 4] =
+    ["ui", "maxConcurrentJobs", "freshSessions", "defaultRuntime"];
+
 /// The local user: full rights.
 pub struct User;
 
@@ -601,7 +659,85 @@ impl FromRequestParts<Daemon> for User {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, d: &Daemon) -> Result<User, ApiError> {
-        authenticate(parts, d).await.map(|_| User)
+        match authenticate(parts, d).await? {
+            Auth::Device { .. } => Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "steer_only",
+                "a paired device may only steer jobs",
+            )),
+            _ => Ok(User),
+        }
+    }
+}
+
+/// Who may steer: the local user, a session or a paired device (R5). A route
+/// takes `User` unless it is a steering route, so a device is refused by default.
+pub struct Steer {
+    /// The request came from a paired device: only the device actions apply.
+    pub device: bool,
+    /// The session or device id, for the websocket revocation guard.
+    pub token: Option<String>,
+}
+
+impl FromRequestParts<Daemon> for Steer {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, d: &Daemon) -> Result<Steer, ApiError> {
+        Ok(match authenticate(parts, d).await? {
+            Auth::Device { id } => Steer {
+                device: true,
+                token: Some(id),
+            },
+            Auth::Session { id } => Steer {
+                device: false,
+                token: Some(id),
+            },
+            Auth::Local | Auth::Bearer => Steer {
+                device: false,
+                token: None,
+            },
+        })
+    }
+}
+
+/// The local user on a websocket that must close when its session is revoked
+/// (R9a). Like `User`, it refuses a device.
+pub struct UserSocket {
+    /// The session id; `None` for a local or bearer request, which never expires.
+    pub token: Option<String>,
+}
+
+impl FromRequestParts<Daemon> for UserSocket {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, d: &Daemon) -> Result<UserSocket, ApiError> {
+        match authenticate(parts, d).await? {
+            Auth::Device { .. } => Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "steer_only",
+                "a paired device may only steer jobs",
+            )),
+            Auth::Session { id } => Ok(UserSocket { token: Some(id) }),
+            Auth::Local | Auth::Bearer => Ok(UserSocket { token: None }),
+        }
+    }
+}
+
+/// Resolves once the session or device `token` is no longer live (R9a): at
+/// once if it already is not, else when a revocation is announced and finds
+/// the row revoked. Never resolves for a request without a token.
+pub(crate) async fn revoked(d: &Daemon, token: Option<&str>) {
+    let Some(id) = token else {
+        return std::future::pending().await;
+    };
+    let mut rx = d.revocations.subscribe();
+    loop {
+        if !d.store.token_live(id).await.unwrap_or(true) {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            return;
+        }
     }
 }
 
@@ -665,7 +801,7 @@ async fn healthz() -> Json<Value> {
     }))
 }
 
-async fn state(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     let agents = d.store.list_jobs().await.map_err(ApiError::internal)?;
     let records = d.store.plugin_records().await.map_err(ApiError::internal)?;
     let mut config = serde_json::to_value(&*d.config).map_err(ApiError::internal)?;
@@ -676,6 +812,9 @@ async fn state(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
         if let Ok(saved) = d.saved_config() {
             c.insert("ui".into(), json!(saved.ui));
         }
+        if steer.device {
+            c.retain(|k, _| DEVICE_CONFIG_KEYS.contains(&k.as_str()));
+        }
     }
     let plugins: Vec<Value> = d
         .plugins
@@ -685,6 +824,7 @@ async fn state(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
                 .manifest
                 .settings
                 .iter()
+                .filter(|_| !steer.device)
                 .map(|s| {
                     json!({"key": s.key, "label": s.label, "type": s.kind, "default": s.default,
                            "secret": s.secret, "required": s.required})
@@ -779,7 +919,7 @@ fn flows(d: &Daemon) -> Vec<Value> {
         .collect()
 }
 
-async fn list_jobs(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn list_jobs(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     let agents = d.store.list_jobs().await.map_err(ApiError::internal)?;
     Ok(Json(json!({"jobs": agents})))
 }
@@ -916,9 +1056,17 @@ impl FromRequestParts<Daemon> for Auth {
     }
 }
 
-/// `{"session": true}` when the request is a signed-in browser session.
-async fn session_info(auth: Auth) -> Json<Value> {
-    Json(json!({"session": matches!(auth, Auth::Session { .. })}))
+/// `{"session": bool, "device": bool, "name"?: string}`: what the credential is
+/// and, for a device, the name it was paired under.
+async fn session_info(auth: Auth, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    Ok(Json(match auth {
+        Auth::Session { .. } => json!({"session": true, "device": false}),
+        Auth::Device { id } => {
+            let name = d.devices().await?.into_iter().find(|x| x.id == id);
+            json!({"session": false, "device": true, "name": name.map(|x| x.name)})
+        }
+        Auth::Local | Auth::Bearer => json!({"session": false, "device": false}),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -926,14 +1074,11 @@ struct SignIn {
     token: String,
 }
 
-/// Sign in with the user token: a session cookie for the request's host.
-/// Cookies on the request are ignored, so a stale one cannot lock sign-in out.
-async fn sign_in(
-    mut parts: Parts,
-    State(d): State<Daemon>,
-    Json(body): Json<SignIn>,
-) -> ApiResult<Response> {
-    let host = if peer_local(&mut parts, &d).await {
+/// The trusted host of a request that may sign in or pair: a local peer on a
+/// trusted `Host`, with its `Origin`, and not blocked by the failure limiter.
+/// Cookies on the request are ignored, so a stale one cannot lock it out.
+async fn proxied_host(parts: &mut Parts, d: &Daemon) -> Result<String, ApiError> {
+    let host = if peer_local(parts, d).await {
         host_of(&parts.headers).filter(|h| d.settings.get().trusted_hosts.contains(h))
     } else {
         None
@@ -942,7 +1087,7 @@ async fn sign_in(
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "not_proxied",
-            "sign-in is only for requests through a trusted host",
+            "this is only for requests through a trusted host",
         ));
     };
     if !origin_matches(&parts.headers, &host)? {
@@ -952,14 +1097,24 @@ async fn sign_in(
             "this request needs an Origin header",
         ));
     }
-    let now = d.clock.now();
-    if d.auth_limit.blocked(now) {
+    if d.auth_limit.blocked(d.clock.now()) {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many_attempts",
             "too many failed attempts, try again in a minute",
         ));
     }
+    Ok(host)
+}
+
+/// Sign in with the user token: a session cookie for the request's host.
+async fn sign_in(
+    mut parts: Parts,
+    State(d): State<Daemon>,
+    Json(body): Json<SignIn>,
+) -> ApiResult<Response> {
+    let host = proxied_host(&mut parts, &d).await?;
+    let now = d.clock.now();
     let row = d
         .store
         .find_token(&hash_token(&body.token))
@@ -980,26 +1135,39 @@ async fn sign_in(
         "xherd_session={session}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={}",
         SESSION_DAYS * 86_400
     );
+    // Signing in as the user drops a device cookie of this browser.
     let mut res = Json(json!({"ok": true})).into_response();
-    res.headers_mut().insert(
+    let h = res.headers_mut();
+    h.append(
         header::SET_COOKIE,
         header::HeaderValue::from_str(&cookie).map_err(ApiError::internal)?,
+    );
+    h.append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_static(CLEAR_DEVICE_COOKIE),
     );
     Ok(res)
 }
 
-/// Revoke the current session (when there is one) and clear the cookie.
+/// Revoke the current session or device (when there is one) and clear both
+/// cookies; open sockets of it close (R9a).
 async fn sign_out(auth: Auth, State(d): State<Daemon>) -> ApiResult<Response> {
-    if let Auth::Session { id } = auth {
+    if let Auth::Session { id } | Auth::Device { id } = auth {
         d.store
             .revoke_token_id(&id, d.clock.now())
             .await
             .map_err(ApiError::internal)?;
+        d.revoked();
     }
     let mut res = Json(json!({"ok": true})).into_response();
-    res.headers_mut().insert(
+    let h = res.headers_mut();
+    h.append(
         header::SET_COOKIE,
         header::HeaderValue::from_static(CLEAR_SESSION_COOKIE),
+    );
+    h.append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_static(CLEAR_DEVICE_COOKIE),
     );
     Ok(res)
 }
@@ -1011,7 +1179,100 @@ async fn sign_out_all(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>
         .revoke_kind(TOKEN_SESSION, d.clock.now())
         .await
         .map_err(ApiError::internal)?;
+    d.revoked();
     Ok(Json(json!({"revoked": n})))
+}
+
+// ---- paired devices (#230 part 2) -----------------------------------------------
+
+#[derive(Deserialize)]
+struct PairBody {
+    host: Option<String>,
+}
+
+/// A new pairing code with its URL and QR code (R1, R2). Full rights only.
+async fn device_pair(
+    _: User,
+    State(d): State<Daemon>,
+    body: Option<Json<PairBody>>,
+) -> ApiResult<Json<Value>> {
+    let host = body.and_then(|Json(b)| b.host);
+    let p = d.pair_code(host.as_deref())?;
+    let qr = xherd_daemon::devices::qr_svg(&p.url)?;
+    let mut v = serde_json::to_value(&p).map_err(ApiError::internal)?;
+    v["qrSvg"] = json!(qr);
+    Ok(Json(v))
+}
+
+async fn devices_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"devices": d.devices().await?})))
+}
+
+async fn device_revoke(
+    _: User,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    d.revoke_device(&id).await.map_err(|e| {
+        if e.code == "unknown_device" {
+            ApiError::new(StatusCode::NOT_FOUND, e.code, e.message)
+        } else {
+            e.into()
+        }
+    })?;
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct RedeemBody {
+    code: String,
+    name: String,
+}
+
+/// Redeem a pairing code: a device cookie for the request's host (R3). It
+/// takes no credential, so it repeats `sign_in`'s guards; a wrong code counts
+/// as a failed attempt. The response also clears a session cookie.
+async fn redeem_pair(
+    mut parts: Parts,
+    State(d): State<Daemon>,
+    Json(body): Json<RedeemBody>,
+) -> ApiResult<Response> {
+    let host = proxied_host(&mut parts, &d).await?;
+    let token = d
+        .redeem_pair(&body.code, &host, &body.name)
+        .await
+        .map_err(|e| {
+            if e.code == "bad_code" {
+                d.auth_limit.fail(d.clock.now());
+                ApiError::new(StatusCode::UNAUTHORIZED, e.code, e.message)
+            } else {
+                e.into()
+            }
+        })?;
+    // R9b: idleness is enforced by the daemon (DEVICE_IDLE_DAYS since last use), so the
+    // cookie must outlive it: a fixed 90-day Max-Age would expire a phone used daily.
+    let cookie = format!(
+        "xherd_device={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={}",
+        DEVICE_COOKIE_SECS
+    );
+    let mut res = Json(json!({"ok": true})).into_response();
+    let h = res.headers_mut();
+    h.append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_str(&cookie).map_err(ApiError::internal)?,
+    );
+    h.append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_static(CLEAR_SESSION_COOKIE),
+    );
+    Ok(res)
+}
+
+/// Rotate the user token (R10). The new token is never returned: it is in
+/// `config.json` for the CLI.
+async fn rotate_user_token(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    d.rotate_user_token().await?;
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn profiles_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
@@ -1056,7 +1317,7 @@ async fn profiles_import(
     Ok(Json(d.import_profiles(i).await?))
 }
 
-async fn todos_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn todos_list(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"todos": d.todos().await?})))
 }
 
@@ -1087,7 +1348,7 @@ async fn todo_delete(
 }
 
 async fn todo_complete(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -1109,7 +1370,7 @@ struct RescheduleBody {
 }
 
 async fn todo_reschedule(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Json(b): Json<RescheduleBody>,
@@ -1152,7 +1413,7 @@ async fn user_time(
 }
 
 /// `GET /api/v1/reviews` (R-111): what xherd approved by itself, newest first.
-async fn reviews(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn reviews(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     let events =
         d.store.auto_approvals(100).await.map_err(|e| {
             ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "store", e.to_string())
@@ -1210,7 +1471,7 @@ struct SeenBody {
 /// `POST /api/v1/reviews/seen` (R-111, "Mark seen"): the listed
 /// auto-approvals are marked as looked at.
 async fn reviews_seen(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Json(b): Json<SeenBody>,
 ) -> ApiResult<Json<Value>> {
@@ -1743,7 +2004,7 @@ async fn git_credential(
 }
 
 async fn get_job(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -1771,7 +2032,7 @@ struct DiffQuery {
 /// `GET /jobs/:id/diff`: the open commit proposal's diff, else every
 /// uncommitted change (`Daemon::diff`).
 async fn diff(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(q): Query<DiffQuery>,
@@ -1792,7 +2053,7 @@ struct SourceQuery {
 /// `GET /jobs/:id/diff/source`: the whole new-side file of a diff, so the
 /// Changes panel can expand context around hunks (`Daemon::diff_source`).
 async fn diff_source(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(q): Query<SourceQuery>,
@@ -1806,7 +2067,7 @@ async fn diff_source(
 /// `GET /jobs/:id/pr-review`: this round's PR comments, the agent's
 /// proposals and the user's decisions (R-306).
 async fn pr_review(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -1821,7 +2082,7 @@ struct DecisionsReq {
 /// `PUT /jobs/:id/pr-decisions`: replace the user's decisions on the
 /// comments of this round (R-306).
 async fn put_pr_decisions(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Json(req): Json<DecisionsReq>,
@@ -1832,7 +2093,7 @@ async fn put_pr_decisions(
 
 /// `GET /jobs/:id/findings`: the findings of `review.md`.
 async fn findings(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -1841,7 +2102,7 @@ async fn findings(
 
 /// `GET /jobs/:id/memory`: the pending shared-memory proposal (§16.6).
 async fn memory(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -1905,7 +2166,7 @@ async fn suggestion_dismiss(
 }
 
 /// `GET /jobs/:id/docs`: the agent's documents, open gate's first.
-async fn docs(_: User, State(d): State<Daemon>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+async fn docs(_: Steer, State(d): State<Daemon>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"docs": d.docs(&id).await?})))
 }
 
@@ -1941,7 +2202,7 @@ struct ImageQuery {
 /// SVG opened as a page runs nothing, loads nothing and is never cached. No
 /// CORS header: only the UI's own origin reads it.
 async fn image(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(q): Query<ImageQuery>,
@@ -2084,7 +2345,7 @@ async fn download(
 
 /// `GET /jobs/:id/viewed`: the files of the Changes panel marked viewed.
 async fn get_viewed(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
@@ -2101,7 +2362,7 @@ struct ViewedBody {
 
 /// `POST /jobs/:id/viewed`: mark a file viewed, or clear the mark.
 async fn post_viewed(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Json(b): Json<ViewedBody>,
@@ -2325,11 +2586,18 @@ async fn gone_job(
 }
 
 async fn agent_action(
-    _: User,
+    steer: Steer,
     State(d): State<Daemon>,
     Path((id, action)): Path<(String, String)>,
     body: Option<Json<ActionBody>>,
 ) -> ApiResult<Json<Value>> {
+    if steer.device && !DEVICE_ACTIONS.contains(&action.as_str()) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "steer_only",
+            "a paired device may not do this",
+        ));
+    }
     let b = body.map(|Json(b)| b).unwrap_or_default();
     let required = |v: Option<String>, field: &str| {
         v.ok_or_else(|| {
@@ -2507,7 +2775,7 @@ struct PermissionAnswerBody {
 
 /// `POST /api/v1/jobs/{id}/permissions/{pid}` (R20).
 async fn permission_answer(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path((id, pid)): Path<(String, String)>,
     Json(b): Json<PermissionAnswerBody>,
@@ -2539,7 +2807,7 @@ struct QuestionAnswerBody {
 
 /// `POST /api/v1/jobs/{id}/questions/{qid}` (R22): `option` is the 0-based index.
 async fn question_answer(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path((id, qid)): Path<(String, String)>,
     Json(b): Json<QuestionAnswerBody>,

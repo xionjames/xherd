@@ -35,6 +35,7 @@
   const timeId = $derived(agent.id);
   $effect(() => {
     const id = timeId;
+    if (app.device) return; // the heartbeat is for the user only
     const t = setInterval(() => {
       if (document.visibilityState === 'visible' && document.hasFocus()) post(`/jobs/${id}/user-time`, { ms: 30000 }).catch(() => {});
     }, 30000);
@@ -66,7 +67,11 @@
   const chatOn = $derived(
     viewOf(agent.id, !!app.state?.plugins.find((p) => p.name === agent.runtime)?.chat,
       (app.state?.config.ui as { jobView?: unknown } | undefined)?.jobView) === 'chat');
-  const tabs = $derived(agentTabs(agent).map((t) => (t.id === 'terminal' && chatOn ? { ...t, label: 'Chat' } : t)));
+  // A device reaches the chat and the read-only tabs, not terminals, tickets or agent memory (R5).
+  const hasChat = $derived(!!app.state?.plugins.find((p) => p.name === agent.runtime)?.chat);
+  const tabs = $derived(agentTabs(agent)
+    .filter((t) => !app.device || (t.id === 'terminal' ? hasChat : !['ticket', 'agent-memory'].includes(t.id)))
+    .map((t) => (t.id === 'terminal' && (chatOn || app.device) ? { ...t, label: 'Chat' } : t)));
   const fallback = $derived.by(() => {
     const g = agent.gate;
     if (g?.kind === 'commit') return 'changes';
@@ -80,7 +85,7 @@
   // Services and Actions after the tabs (R24): open by default with at most 4
   // entries; the choice is kept per viewer; under 760px a group is a sheet.
   const KINDS: GroupKind[] = ['service', 'task'];
-  const grouped = $derived(groups(agent.actions));
+  const grouped = $derived(groups(app.device ? [] : agent.actions));
   const openKey = (k: GroupKind) => `xherd.actions.${k}`;
   let openSet = $state<Partial<Record<GroupKind, boolean>>>({});
   let showAll = $state<Partial<Record<GroupKind, boolean>>>({});
@@ -164,8 +169,10 @@
 </script>
 
 {#if needsYou(agent)}<YourCallBand {agent} {flow} tabId={tab?.id} />{/if}
-<TicketPrompt {agent} />
-<SuggestAgent {agent} bind:open={saveOpen} />
+{#if !app.device}
+  <TicketPrompt {agent} />
+  <SuggestAgent {agent} bind:open={saveOpen} />
+{/if}
 {#if curAgent?.skills?.some((s) => !s.installed)}
   <Callout tone="info">{#each curAgent.skills.filter((s) => !s.installed) as s (s.name)}<div>
     Skill <b>{s.name}</b> was not installed: {s.skipped ?? 'skipped'}.</div>{/each}</Callout>
@@ -203,7 +210,9 @@
           <span>active {agoText(agent.lastActivity)}</span>
         </div>
         <div class="hctl">
-          {#if owned}
+          {#if app.device}
+            <!-- a device does not change model, autonomy or tools -->
+          {:else if owned}
             <button class="btn ghost" title="Set the model, autonomy or tools for this job only. The job then stops switching agents at each stage." onclick={() => (override = true)}>Override for this job</button>
           {:else}
           {#if canModel}
@@ -239,10 +248,10 @@
       {:else if live}
         <button class="btn" onclick={() => act('pause', 'Could not pause')}><Icon name="pause" />Pause</button>
       {/if}
-      {#if canPromote(agent)}
+      {#if canPromote(agent) && !app.device}
         <button class="btn" title="This change is bigger than a quick one: continue it in the feature flow, at the spec step. The branch and commits are kept." onclick={() => act('promote', 'Could not promote it')}>Promote to feature</button>
       {/if}
-      {#if agent.workdir && !removed}
+      {#if agent.workdir && !removed && !app.device}
         <div class="anchor">
           <button class="btn" aria-haspopup="menu" aria-expanded={openMenu} onclick={toggleOpen}>Open worktree in…</button>
           {#if openMenu}
@@ -256,10 +265,10 @@
           {/if}
         </div>
       {/if}
-      {#if canRemove}
+      {#if canRemove && !app.device}
         <button class="btn danger" title="Delete the worktree folder; the branch is kept" onclick={() => (confirmRemove = true)}>Remove worktree…</button>
       {/if}
-      <div class="anchor">
+      {#if !app.device}<div class="anchor">
         <button class="btn icon" aria-label="More actions" aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" /></button>
         {#if menu}
           <div class="pop" role="menu">
@@ -272,7 +281,7 @@
             <button role="menuitem" class="btn ghost danger" disabled={finished} onclick={openCancel}>Cancel job…</button>
           </div>
         {/if}
-      </div>
+      </div>{/if}
     </div>
   </div>
   <Stepper {agent} {flow} />
@@ -323,7 +332,7 @@
     {:else if openAction}
       {#key `${agent.id}/${openAction}`}<ActionPanel {agent} actionId={openAction} />{/key}
     {:else if Panel}
-      {#key agent.id}<SaveActions {agent} />{#if canShipWithoutOrigin(agent)}<NoOrigin {agent} />{/if}<Panel {agent} />{/key}
+      {#key agent.id}{#if !app.device}<SaveActions {agent} />{/if}{#if canShipWithoutOrigin(agent) && !app.device}<NoOrigin {agent} />{/if}<Panel {agent} />{/key}
     {/if}
   </div>
 </div>

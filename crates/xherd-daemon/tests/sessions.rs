@@ -29,6 +29,7 @@ async fn session(d: &Daemon, host: &str, secret: &str) {
             &xherd_core::new_id(),
             TOKEN_SESSION,
             Some(host),
+            None,
             &["*"],
             &hash_token(secret),
             d.clock.now(),
@@ -75,6 +76,24 @@ async fn sessions_of_a_host_that_is_no_longer_trusted_are_revoked() {
     .unwrap();
     assert_eq!(d.revoke_untrusted_sessions().await.unwrap(), 0);
     assert!(!live(&d, "sa").await);
+}
+
+#[tokio::test]
+async fn revoking_sessions_bumps_the_revocation_counter_only_when_one_goes() {
+    let home = tempfile::tempdir().unwrap();
+    let d = start(home.path(), &["a.example.com"], Arc::new(SystemClock)).await;
+    session(&d, "a.example.com", "sa").await;
+    let rx = d.revocations.subscribe();
+    assert_eq!(d.revoke_untrusted_sessions().await.unwrap(), 0);
+    assert!(!rx.has_changed().unwrap());
+
+    d.save_config(ConfigPatch {
+        trusted_hosts: Some(vec![]),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(d.revoke_untrusted_sessions().await.unwrap(), 1);
+    assert!(rx.has_changed().unwrap());
 }
 
 #[tokio::test]

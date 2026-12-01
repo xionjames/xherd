@@ -26,7 +26,8 @@
   const hasChat = $derived(!!app.state?.plugins.find((p) => p.name === agent.runtime)?.chat);
   const configView = $derived((app.state?.config.ui as { jobView?: unknown } | undefined)?.jobView);
   const view = $derived(viewOf(id, hasChat, configView));
-  const chat = $derived(hasChat && view === 'chat');
+  // A paired device has no terminal (steering rights only): it always gets the chat.
+  const chat = $derived(hasChat && (app.device || view === 'chat'));
 
   let text = $state('');
   let busy = $state(false);
@@ -57,7 +58,7 @@
 </script>
 
 <div class="stack">
-  {#if hasChat}
+  {#if hasChat && !app.device}
     <div class="row">
       <button class="btn ghost sm" onclick={() => chooseView(id, chat ? 'terminal' : 'chat')}>
         {chat ? 'Open the terminal' : 'Open the chat'}

@@ -414,14 +414,14 @@ Errors are `{error, code}` with an HTTP status; request bodies are validated str
 | Client | Recognised by | Rights |
 |---|---|---|
 | Local | Loopback address, local Host header, no proxy headers | Full (user token injected into the served page) |
-| Phone | Private LAN address with LAN access on | Steering rights (spec §17.3) |
-| Device | Configured remote hostname over HTTPS, matching Origin | Full or phone rights; authenticated by a device cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), renewed when older than a day; paired with a one-time code (10 min, in memory) |
-| Proxied browser (#230, built) | A request through a local HTTPS proxy (it carries `X-Forwarded-*`, `Via` or `Tailscale-*`), `Host` and `Origin` in `config.trustedHosts` | Full; user token signed in once (`POST /session`) for a 30-day `session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`); a `tokens` row of kind `session` whose subject is the host; 5 wrong sign-ins in 60 s block sign-in for 60 s; removing a host revokes its sessions. Not the device pairing above, which is still to build. |
+| Phone (LAN) | Private LAN address with LAN access on (not built) | Steering rights (spec §17.3) |
+| Device (#230 part 2, built) | A proxied request (below) with the `xherd_device` cookie | Steering rights only: a `tokens` row of kind `device`, scope `steer`, subject the host, `label` the name, 90 days idle. Paired with a one-time code (`POST /devices/pair`, 10 min, in memory, one live code, bound to a trusted host; redeemed by `POST /pair`, which clears the session cookie). The `User` extractor refuses a device (403 `steer_only`); `Steer` is on the steer routes only (default deny) and `agent_action` allows seven actions. Revocations bump `Daemon.revocations` and the websockets (`/ws`, `/ws/chat`, terminals) re-check `token_live` and close |
+| Proxied browser (#230, built) | A request through a local HTTPS proxy (it carries `X-Forwarded-*`, `Via` or `Tailscale-*`), `Host` and `Origin` in `config.trustedHosts` | Full; user token signed in once (`POST /session`) for a 30-day `session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`); a `tokens` row of kind `session` whose subject is the host; 5 wrong sign-ins in 60 s block sign-in for 60 s; removing a host revokes its sessions. |
 | Job | `Authorization: Bearer` job token | `POST /hooks`, `POST /xap` for its job only |
 | Plugin | `Authorization: Bearer` plugin token | Declared scopes |
 | CLI | Token from `config.json` (local) or a device token from `xherd login` | Full |
 
-Only token hashes are stored. Revoking a device closes its websockets; rotating the user token logs every phone out.
+Only token hashes are stored. Revoking a device or session closes its websockets; rotating the user token (`POST /user-token/rotate`, `xherd user-token --rotate`) revokes every session and device and closes their websockets. The new token is only in `config.json`.
 
 ## 8. Docker-first deployment
 
@@ -789,7 +789,7 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [x] Job actions (#193, branch `193-dynamic-job-actions`; §5.1, R-609…R-613): `xherd action add|rm|ls|log`, one tmux session per action with approval by command hash, ports kept while an action runs, output logs, repo-profile actions and the Save card, job menu groups, action page, Herd and ⌘K marks, CLI `actions|run|stop|attach --action`, config `jobActions`/`maxActionsPerJob`. Not checked with a real runtime
   - [ ] Phones
     - [x] Part 1 (#230, R-672): remote access behind a local HTTPS proxy: `trustedHosts`, proxied-request authentication (user token to a session cookie), failure limiter, session routes, sign-in screen, Settings field, `xherd user-token`, `doc/user/remote.md`. Not checked through a real `tailscale serve` or Caddy
-    - [ ] Part 2: device pairing (`xherd pair`, one-time codes) and phone steering rights
+    - [x] Part 2 (#230, R-672): device pairing (`xherd pair`, Settings → Devices, one-time codes, QR), steering rights for devices (`Steer`, `steer_only`), device list and revoke, websocket closing on revocation, user-token rotation, pairing screen and device UI, `doc/user/remote.md`. Not checked through a real `tailscale serve` or Caddy with a phone
     - [ ] Part 3: a layout checked on a phone
     - [ ] Part 4: push notifications beyond the browser's
 - [ ] **v1.x**

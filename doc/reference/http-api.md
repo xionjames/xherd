@@ -51,9 +51,23 @@ All paths are under `/api/v1`. `{id}` is a job id or name.
 | Method and path | Does |
 |---|---|
 | `POST /session` | Body `{token}` (the user token). Needs a proxied request with a matching `Origin` (403 `not_proxied`, 403 `bad_origin`). Cookies on the request are ignored. Answers `{ok: true}` and sets `xherd_session` (`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=2592000`), a random token stored only as a hash with the host. 401 `bad_token`, 429 `too_many_attempts` |
-| `GET /session` | `{session: bool}`: whether this request authenticates by session cookie (the UI shows *Sign out* when true) |
-| `DELETE /session` | Revoke the current session and clear the cookie |
-| `DELETE /sessions` | Revoke every browser session: `{revoked: n}`. Removing a host from `trustedHosts` also revokes that host's sessions |
+| `GET /session` | `{session, device, name?}`: whether this request authenticates by session cookie (the UI shows *Sign out* when true), or by a device cookie (`device: true`, with the device's `name`) |
+| `DELETE /session` | Revoke the current session or device and clear its cookies |
+| `DELETE /sessions` | Revoke every browser session: `{revoked: n}`. Removing a host from `trustedHosts` also revokes that host's sessions and devices |
+| `POST /user-token/rotate` | Generate a new user token, save it in `config.json` and revoke the old one, every session and every device, closing their websockets. Full rights only. Answers `{ok: true}`; the token itself is never returned (`xherd user-token` reads it) |
+
+### Devices
+
+A paired device has the `steer` scope: the `xherd_device` cookie from `POST /pair`. Requests with it are accepted only on the steer routes below, and every other route (websockets included) answers 403 `steer_only`. A device cannot use the routes of this section except `POST /pair`.
+
+| Method and path | Does |
+|---|---|
+| `POST /devices/pair` | Full rights only. Body `{host?}` (a trusted host; the first by default). Makes the one live pairing code, replacing the last: `{code, url, host, expiresAt, qrSvg}` (`url` is `https://<host>/#/pair/<code>`, `qrSvg` an SVG of it). Valid for 10 minutes. Refused with `no_trusted_host`, `unknown_host` |
+| `POST /pair` | Body `{code, name}` (`name` 1–40 characters). Needs a proxied request with a matching `Origin` and no credential (403 `not_proxied`, 403 `bad_origin`); cookies on the request are ignored. Consumes the code and answers `{ok: true}`, setting `xherd_device` (`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=315360000`, ten years: the daemon ends a device after 90 idle days) and clearing `xherd_session`. 401 `bad_code` (wrong, expired or for another host; counts toward the failure limiter), 400 `bad_name` (the code is kept), 429 `too_many_attempts` |
+| `GET /devices` | `{devices: [{id, name, host, pairedAt, lastSeen?}]}` |
+| `DELETE /devices/{id}` | Revoke a device and close its websockets. 404 `unknown_device` |
+
+The steer routes: `GET /state` (its `config` reduced to the keys the UI needs, without `trustedHosts`, notification targets or plugin settings), `/ws` and `/ws/chat/{id}`, reading jobs (`GET /jobs`, `/jobs/{id}` and its `diff`, `diff/source`, `docs`, `findings`, `memory`, `pr-review`, `image`, `viewed`), `POST /jobs/{id}/viewed`, `GET /reviews`, `POST /reviews/seen`, `GET /todos`, `POST /todos/{id}/complete` and `/reschedule`, permission and question answers, `PUT /jobs/{id}/pr-decisions`, `GET`/`DELETE /session`, and the job actions `send`, `ask`, `finish`, `approve`, `request-changes`, `pause`, `resume`. A device unused for 90 days is revoked and answers 401 on its next use.
 
 ### Jobs
 

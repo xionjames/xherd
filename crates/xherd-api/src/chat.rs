@@ -14,7 +14,7 @@ use tokio::sync::broadcast::error::RecvError;
 use xherd_daemon::chat::ChatMsg;
 use xherd_daemon::{ChatSubscription, Daemon};
 
-use crate::{ApiError, User};
+use crate::{ApiError, Steer, revoked};
 
 #[derive(Deserialize)]
 pub struct After {
@@ -23,14 +23,14 @@ pub struct After {
 }
 
 pub async fn chat(
-    _: User,
+    s: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(q): Query<After>,
     ws: WebSocketUpgrade,
 ) -> Response {
     match d.chat_subscribe(&id, q.after).await {
-        Ok(sub) => ws.on_upgrade(move |socket| stream(socket, d, sub, q.after)),
+        Ok(sub) => ws.on_upgrade(move |socket| stream(socket, d, sub, q.after, s.token)),
         Err(e) => ApiError::from(e).into_response(),
     }
 }
@@ -43,7 +43,13 @@ fn event(e: &xherd_core::chat::ChatEvent) -> Value {
     json!({"type": "event", "event": e})
 }
 
-async fn stream(mut socket: WebSocket, d: Daemon, sub: ChatSubscription, after: u64) {
+async fn stream(
+    mut socket: WebSocket,
+    d: Daemon,
+    sub: ChatSubscription,
+    after: u64,
+    token: Option<String>,
+) {
     let ChatSubscription {
         job,
         unknown,
@@ -68,8 +74,15 @@ async fn stream(mut socket: WebSocket, d: Daemon, sub: ChatSubscription, after: 
         return;
     }
     let mut changes = d.hub.subscribe();
+    let gone = revoked(&d, token.as_deref());
+    tokio::pin!(gone);
     loop {
         tokio::select! {
+            // The session or device was revoked: close (R9a).
+            _ = &mut gone => {
+                let _ = socket.send(Message::Close(None)).await;
+                return;
+            }
             m = rx.recv() => match m {
                 Ok(ChatMsg::Event(e)) => {
                     if e.seq <= last {

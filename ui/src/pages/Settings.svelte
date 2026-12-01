@@ -10,6 +10,7 @@
   import GitIdentity from '../components/GitIdentity.svelte';
   import GitHosts from '../components/GitHosts.svelte';
   import Backups from '../components/Backups.svelte';
+  import Devices from '../components/Devices.svelte';
   import Profiles from '../components/Profiles.svelte';
   import OpenIn from '../components/OpenIn.svelte';
   import PluginList from '../components/PluginList.svelte';
@@ -179,6 +180,7 @@
           <div class="row"><button class="btn sm" onclick={leave}>Sign out</button><span class="hint">This browser is signed in through the proxy.</span></div>
         {/if}
       </Panel>
+      <Devices hosts={String(saved.trustedHosts ?? '').split('\n').filter(Boolean)} />
     </div>
   {:else if tab === 'gates'}
     <div class="secs">

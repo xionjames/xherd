@@ -26,22 +26,23 @@
        aria-disabled={blocked} href={blocked ? undefined : href('/')}>Jobs</a>
     {#if !blocked}<a class="gt" class:on={route.path === '/board'} aria-current={route.path === '/board' ? 'page' : undefined}
        href={href('/board')}>Board</a>{/if}
-    {#if !blocked}<a class="gt" class:on={onTeam} aria-current={onTeam ? 'page' : undefined}
+    {#if !blocked && !app.device}<a class="gt" class:on={onTeam} aria-current={onTeam ? 'page' : undefined}
        href={href('/agents')}>Team</a>{/if}
     {#if !blocked}<a class="gt" class:on={route.path === '/todos'} aria-current={route.path === '/todos' ? 'page' : undefined}
        href={href('/todos')}>TODOs</a>{/if}
-    {#if !blocked}<a class="gt" class:on={route.path === '/time'} aria-current={route.path === '/time' ? 'page' : undefined}
+    {#if !blocked && !app.device}<a class="gt" class:on={route.path === '/time'} aria-current={route.path === '/time' ? 'page' : undefined}
        href={href('/time')}>Time</a>{/if}
-    {#if failing || route.path === '/setup'}<a class="gt" class:on={route.path === '/setup'} aria-current={route.path === '/setup' ? 'page' : undefined}
+    {#if !app.device && (failing || route.path === '/setup')}<a class="gt" class:on={route.path === '/setup'} aria-current={route.path === '/setup' ? 'page' : undefined}
        href={href('/setup')}>Setup checks{#if failing}<span class="gcount g">{failing}</span>{/if}</a>{/if}
   </nav>
   <div class="grow"></div>
-  {#if !blocked}<JumpBox />{/if}
+  {#if app.device && app.deviceName}<span class="muted mono" title="This browser is a paired device: it can steer jobs only">{app.deviceName}</span>{/if}
+  {#if !blocked && !app.device}<JumpBox />{/if}
   {#if !blocked}<Bell />{/if}
   <ThemeButton />
-  <a class="bb" class:on={route.path === '/settings'} href={href('/settings')} aria-label="Settings"
-     aria-current={route.path === '/settings' ? 'page' : undefined}><Icon name="settings" /></a>
-  {#if !blocked}
+  {#if !app.device}<a class="bb" class:on={route.path === '/settings'} href={href('/settings')} aria-label="Settings"
+     aria-current={route.path === '/settings' ? 'page' : undefined}><Icon name="settings" /></a>{/if}
+  {#if !blocked && !app.device}
     <a class="btn primary newb" href={href('/new')} aria-label="New job"><Icon name="plus" /><span class="nl">New job</span></a>
   {/if}
 </header>
