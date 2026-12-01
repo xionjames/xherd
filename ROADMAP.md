@@ -147,7 +147,8 @@ by theme; update it together with them.
 - [ ] Dynamic job actions, remaining: actions declared by plugins and flow packs (`runCommand`, R-1105), a Ports panel, and per-state or per-stage visibility. Job actions themselves (registered by the job, saved on repo profiles, run by you) are done, checked above
 - [x] Mobile access, part 1 (#230, R-672): remote access behind a local HTTPS proxy (`tailscale serve`, Caddy): `trustedHosts`, sign in with the user token for a 30-day session cookie, `xherd user-token`, sign-out in Settings; see `doc/user/remote.md`. Not checked through a real `tailscale serve` or Caddy
 - [x] Mobile access, part 2 (#230, R-672): device pairing (`xherd pair`, Settings → Devices, one-time codes and QR), phones with steering rights only, device list and revoke, user-token rotation, websockets closed on revocation; see `doc/user/remote.md`. Not checked with a real phone through `tailscale serve` or Caddy
-- [ ] Mobile access, parts 3-4 (R-672, T7): a layout checked on a phone, push notifications beyond the browser's
+- [x] Mobile access, parts 3-4 (#230, R-672): installable app (manifest, icons, service worker), a phone Inbox and a 360 px pass, Web Push with a `waiting` notice for chat permissions and questions; see `doc/user/remote.md`. Not checked on a real phone or against a real push service
+- [ ] Mobile access, remaining: the Helm chart (R-672)
 - [ ] Windows: native binary and WSL2 guidance
 - [x] Chat view (terminal driver, #202, R-515…R-519): Claude Code jobs open in a chat that follows the session transcript, with permission and question cards (chat, Inbox, strip above the Terminal), a composer, and Appearance in Welcome and Settings → General. Not run against a real Claude Code yet (question keys unverified)
 - [ ] Chat view for opencode and Codex, and a "needs the terminal" card for other TUI states

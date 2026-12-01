@@ -495,7 +495,7 @@ Native installs keep one user: the 0600 files are a guardrail, not a boundary, a
 | macOS bind-mount I/O speed | Acceptable for most repos; `workspaceMode: volume` for heavy ones. |
 | Jobs interfering (ports, caches) | `XHERD_PORT_BASE` blocks of 10; content-addressed caches are safe to share; no Docker-in-Docker in v1. |
 | Coding-agent CLI logins | Done once through the Welcome screen (each CLI's login in a web terminal); kept in `xherd-home`. |
-| Notifications from a headless container | Browser notifications, ntfy, later the desktop app. |
+| Notifications from a headless container | Browser notifications, Web Push to installed apps (`push.rs`: RFC 8291 `aes128gcm` with `ring`, VAPID JWT, `ureq` to the browser vendors' services only; table `push_subscriptions` with the creating token, swept by `push_live` before each send and on `revoked()`; key in `secrets.json` → `push` → `vapidPkcs8`), ntfy, later the desktop app. |
 | Engine differences | `xherd docker doctor` (spec R-606). |
 
 ### 8.6 Toolchain resolution
@@ -790,8 +790,8 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [ ] Phones
     - [x] Part 1 (#230, R-672): remote access behind a local HTTPS proxy: `trustedHosts`, proxied-request authentication (user token to a session cookie), failure limiter, session routes, sign-in screen, Settings field, `xherd user-token`, `doc/user/remote.md`. Not checked through a real `tailscale serve` or Caddy
     - [x] Part 2 (#230, R-672): device pairing (`xherd pair`, Settings → Devices, one-time codes, QR), steering rights for devices (`Steer`, `steer_only`), device list and revoke, websocket closing on revocation, user-token rotation, pairing screen and device UI, `doc/user/remote.md`. Not checked through a real `tailscale serve` or Caddy with a phone
-    - [ ] Part 3: a layout checked on a phone
-    - [ ] Part 4: push notifications beyond the browser's
+    - [x] Part 3 (#230, R-672): installable app (`ui/public/` manifest, icons, `sw.js`; `ROOT_FILES` served without credentials), phone Inbox list (`phoneInbox`), start on the Inbox in a standalone window, a 360 px pass with safe-area padding. Checked in a 360 × 640 viewport, not on a phone
+    - [x] Part 4 (#230, R-672): Web Push (`push.rs`, `push_subscriptions`, `GET /push/key`, `POST`/`DELETE /push/subscriptions` as steer routes, the `waiting` notice kind, the Bell's *Push to this device*, in-page notices skipped while push is on). Not tried against a real push service or on a phone
 - [ ] **v1.x**
   - [ ] Stage hooks (R-401…R-404): `pre.<role>`, `post.<role>`, `gate.<role>`, `pr.opened`, `pr.merged`, `job.created` declared by profiles and pack `stageHooks`; kinds command, job, builtin
   - [x] Repo profiles, first slice (branch `m5-profiles`): `profiles` table, CRUD/import/export API, Settings → Repo profiles; matched by remote URL then path; base branch, autonomy, `sensitivePaths`, `maxDiffLines`, per-job token budget, test command tripwire (R-115) and repo instructions, each falling back to the global setting

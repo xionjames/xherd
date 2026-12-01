@@ -263,9 +263,10 @@ TODOs are reminders that are not jobs. A TODO is due at a time, once or every N 
 
 ## Notifications
 
-Every notification (a gate, a blocked job, an idle one, a failure, a budget or limit, PR news, new PR comments, a due TODO, a suggestion to save an agent) goes to the bell, and from there:
+Every notification (a gate, a blocked job, an idle one, a failure, a budget or limit, PR news, new PR comments, a due TODO, a suggestion to save an agent, a permission request or a question in the chat of a job that waits for you) goes to the bell, and from there:
 
 - to the browser, once you allow it from the bell. A newer notice for the same job and kind replaces the earlier one and alerts again (Chrome; Firefox and Safari replace it silently). Browsers only allow notifications on a secure page: open xherd at `http://localhost` or `http://127.0.0.1` (or over https), not at a LAN address over http. When they cannot be turned on, the bell says why. Once on, the bell's **Send a test** shows one at once; if nothing appears, the operating system is holding it back (macOS: System Settings → Notifications → your browser, and Focus / Do Not Disturb), and if the browser refuses it, the bell shows its error;
+- to a phone or another browser as **push**, even when xherd is closed: the bell's *Push to this device* (the installed app on an iPhone). While it is on, that browser shows no second in-page notification. Setup and what leaves the machine: [Remote access](remote.md#push-notifications-on-the-phone);
 - to your phone through [ntfy](https://ntfy.sh): Settings → Notifications, server and topic. Messages carry job names and reasons in plain text, never document or comment contents;
 - to the desktop (`osascript` on macOS, `notify-send` on Linux) with `desktopNotifications`, native installs only: in Docker the daemon cannot reach your desktop, so Settings does not offer it there; use the browser or ntfy.
 
@@ -283,7 +284,7 @@ From a terminal, `xherd attach`, `xherd shell` and `xherd open` still work.
 
 ## Remote access
 
-To use xherd from a phone or another computer on your private network, run `tailscale serve` (or Caddy) on the machine that runs it, add its name under Settings → General → Remote access, and sign in with the user token. Setup and limits: [Remote access](remote.md).
+To use xherd from a phone or another computer on your private network, run `tailscale serve` (or Caddy) on the machine that runs it, add its name under Settings → General → Remote access, and sign in with the user token, or pair the phone. On a phone xherd installs as an app (Add to Home Screen), opens on the Inbox and can push notifications. Setup and limits: [Remote access](remote.md).
 
 ## Backups
 

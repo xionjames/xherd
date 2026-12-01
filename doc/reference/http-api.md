@@ -67,6 +67,20 @@ A paired device has the `steer` scope: the `xherd_device` cookie from `POST /pai
 | `GET /devices` | `{devices: [{id, name, host, pairedAt, lastSeen?}]}` |
 | `DELETE /devices/{id}` | Revoke a device and close its websockets. 404 `unknown_device` |
 
+### Push and app files
+
+Web Push for the installed app ([Remote access](../user/remote.md#push-notifications-on-the-phone)). The two push routes are steer routes, so a paired device can subscribe.
+
+| Route | |
+|---|---|
+| `GET /push/key` | `{key}`: the daemon's VAPID public key (base64url) that the browser subscribes with. The private key is made once and kept in `secrets.json` under `push` (`vapidPkcs8`) |
+| `POST /push/subscriptions` | Body `{endpoint, keys: {p256dh, auth}}` (a browser `PushSubscription`). Answers 204 and keeps the subscription with the credential that made it. Refused with 400 `bad_endpoint` (only https push services of Apple, Google, Mozilla and Microsoft are accepted), 400 `bad_keys`, 409 `too_many` (50 subscriptions) |
+| `DELETE /push/subscriptions` | Body `{endpoint}`. Answers 204, also when it was not known |
+
+Subscriptions of a session or device that is revoked, expired or idle for 90 days are dropped before the next send, and one the push service reports gone (404, 410) is dropped when it is tried. A notice is sent as a JSON `{title, body, tag, kind, url}` of at most 3 KiB, encrypted (`aes128gcm`); `tag` is the job id and kind, so a newer notice replaces the older one, and `url` is the in-app link the tap opens. `gate`, `waiting` and `blocked` go with `Urgency: high`, the rest normal. The notice kinds are those of `mutedNotifications`; `waiting` is the chat's permission request or question.
+
+The app files are served without credentials, from the root and outside `/api/v1`, and only these names: `/manifest.webmanifest`, `/sw.js` (scope `/`, no fetch handler), `/icon.svg`, `/icon-180.png`, `/icon-192.png` and `/icon-512.png`. Any other name at the root answers 404.
+
 The steer routes: `GET /state` (its `config` reduced to the keys the UI needs, without `trustedHosts`, notification targets or plugin settings), `/ws` and `/ws/chat/{id}`, reading jobs (`GET /jobs`, `/jobs/{id}` and its `diff`, `diff/source`, `docs`, `findings`, `memory`, `pr-review`, `image`, `viewed`), `POST /jobs/{id}/viewed`, `GET /reviews`, `POST /reviews/seen`, `GET /todos`, `POST /todos/{id}/complete` and `/reschedule`, permission and question answers, `PUT /jobs/{id}/pr-decisions`, `GET`/`DELETE /session`, and the job actions `send`, `ask`, `finish`, `approve`, `request-changes`, `pause`, `resume`. A device unused for 90 days is revoked and answers 401 on its next use.
 
 ### Jobs
