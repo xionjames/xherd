@@ -199,6 +199,7 @@
             {#if agent.flow && agent.flow !== 'none'}<span title="Autonomy">autonomy {agent.autonomy ?? 'ask'}</span>{/if}
             {#if agent.permissionMode}<span title={MODE_HINT[agent.permissionMode]}>tools {agent.permissionMode}</span>{/if}
           {/if}
+          {#if agent.triage}<span title="The flow was chosen by triage">Flow chosen by triage: {agent.triage.flow} — {agent.triage.reason}</span>{/if}
           <span>started {agoText(agent.createdAt)}</span>
           <span>active {agoText(agent.lastActivity)}</span>
         </div>

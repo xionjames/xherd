@@ -91,7 +91,8 @@ export type Gate =
   | ({ kind: 'commit' } & Commit)
   | { kind: 'pr-triage'; count: number }
   | { kind: 'pr-replies'; count: number }
-  | { kind: 'question'; text: string };
+  | { kind: 'question'; text: string }
+  | { kind: 'flow-pick'; pack: string; flow: string; reason: string };
 
 /** An agent's ticket (#114): a key (`PAY-412`, `#12`), an issue URL, or both. */
 export interface Ticket { key?: string; url?: string }
@@ -185,6 +186,8 @@ export interface Job {
   runtime?: string;
   pack?: string;
   flow?: string;
+  /** The flow triage chose for an `auto` job, and why (by the agent or the user). */
+  triage?: { pack: string; flow: string; reason: string; by: 'agent' | 'user' | 'autonomy' };
   stage?: string;
   /** Stages entered, in order; earlier ones missing were skipped. */
   visitedStages?: string[];

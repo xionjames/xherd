@@ -57,6 +57,25 @@
     return i >= 0 ? flow.stages[i + 1] : undefined;
   });
   const answering = $derived(!g || g.kind === 'question');
+  // Triage (R6, R10): an `auto` job's flow is chosen by confirming the agent's
+  // pick (flow-pick gate) or, on its question, by picking one here.
+  const picking = $derived(g?.kind === 'flow-pick');
+  const autoJob = $derived(agent.pack === 'xherd' && agent.flow === 'auto' && !agent.triage);
+  const canPick = $derived(picking || (autoJob && answering));
+  const candidates = $derived(
+    (app.state?.flows ?? []).filter((f) => f.pack === (g?.kind === 'flow-pick' ? g.pack : agent.pack) && f.description && f.flow !== 'auto' && f.flow !== 'none'),
+  );
+  let chosen = $state('');
+  let chosenFor = '';
+  $effect(() => {
+    const key = g?.kind === 'flow-pick' ? `${agent.id}|${g.pack}/${g.flow}` : `${agent.id}|`;
+    if (key !== chosenFor) { chosenFor = key; chosen = g?.kind === 'flow-pick' ? `${g.pack}/${g.flow}` : ''; }
+  });
+  const chosenFlow = $derived(candidates.find((f) => `${f.pack}/${f.flow}` === chosen));
+  function pickFlow() {
+    if (!chosenFlow) return;
+    run('pick-flow', { flow: chosenFlow.flow, pack: chosenFlow.pack }, 'Could not pick the flow');
+  }
   const approvable = $derived(g?.kind === 'docs' || g?.kind === 'commit');
   // The user approves what they read: the controls show on the tab that
   // holds it; elsewhere the band offers a button that goes there.
@@ -78,6 +97,7 @@
         return `${g.files.map((f) => f.path).join(', ') || g.stage} ${g.files.length > 1 ? 'are' : 'is'} ready for review`;
       case 'commit': return `commit ${g.id} is ready`;
       case 'question': return 'the agent asks you';
+      case 'flow-pick': return `triage picked the ${g.flow} flow`;
       case 'pr-triage': return `${g.count} new PR review comments`;
       case 'pr-replies': return `${g.count} PR replies to approve`;
     }
@@ -91,6 +111,7 @@
       if (g.role === 'ship') return `Approve to push the branch and open the draft PR${how}. ${wait}`;
       return nextStage ? `Approve to start the ${stageLabel(nextStage).toLowerCase()} step${how}. ${wait}` : `${wait}`;
     }
+    if (g.kind === 'flow-pick') return `Use it, or choose another flow: the job then continues in that flow${fresh ? ', in a fresh session' : ''}. ${wait}`;
     if (g.kind === 'commit') return `${g.subject} · ${g.files.length} files. Approve to let the agent commit them. ${wait}`;
     return wait;
   });
@@ -147,6 +168,7 @@
           {#if !doctor.checking}<button class="btn ghost sm" onclick={checkGit}>Check again</button>{/if}
         </p>
       {/if}
+      {#if g?.kind === 'flow-pick'}<p class="gwhy">Why: {g.reason}</p>{/if}
       {#if answering && question}<p class="gwhy">“{question}”</p>{/if}
       {#if agent.memoryProposal}
         <p class="gwhy">The agent proposes an update of AGENTS.md (shared memory):
@@ -175,6 +197,8 @@
         <button class="btn lg" disabled={busy || !text.trim()}
           onclick={() => run('request-changes', { comment: text.trim() }, 'Could not request changes')}>Request changes</button>
         <button class="btn gate lg" disabled={busy} onclick={approve}><Icon name="check" />{approveLabel}</button>
+      {:else if picking}
+        <!-- the flow choice is below, see .ganswer -->
       {:else if answering}
         <!-- the answer box sits below the question, see .ganswer -->
       {:else}
@@ -182,6 +206,15 @@
       {/if}
     </div>
   </div>
+  {#if canPick}
+    <div class="ganswer">
+      <select bind:value={chosen} aria-label="Flow" style="flex:1 1 auto;min-width:0">
+        {#if !picking}<option value="" disabled>Choose a flow…</option>{/if}
+        {#each candidates as f (`${f.pack}/${f.flow}`)}<option value={`${f.pack}/${f.flow}`}>{f.flow} — {f.description}</option>{/each}
+      </select>
+      <button class="btn gate lg" disabled={busy || !chosenFlow} onclick={pickFlow}>{picking ? `Use ${chosenFlow?.flow ?? 'this flow'}` : 'Pick a flow'}</button>
+    </div>
+  {/if}
   {#if answering && !approvable}
     <div class="ganswer">
       <textarea bind:this={answerBox} rows="1" bind:value={text} placeholder="Your answer" aria-label="Your answer"></textarea>
