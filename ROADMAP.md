@@ -117,6 +117,8 @@ by theme; update it together with them.
 - [x] PR *Check now* (#131): `POST /jobs/{id}/pr-check` and a button in the Pull request tab
 - [x] Resolve conflicts (#139): `xherd resolve-conflicts`, the pack's `conflicts` command merges the base (never a rebase), the merge commit is always held for a human
 - [ ] Run a whole Resolve conflicts round against a real PR
+- [x] Fix failing checks (#255): the PR page shows a failed check's log tail (`GET /jobs/{id}/checks/log`, host plugin command `pr-check-log`) and `xherd fix-checks` / `POST /jobs/{id}/fix-checks` start the pack's `ci-fix` session (up to five failing checks in `ci-failures.json`, logs wrapped as untrusted), commit held at the usual gate. Only fake `gh` / `glab` so far
+- [ ] Run a whole Fix failing checks round against a real PR (GitHub, GitLab)
 - [x] `pr-template` (R-153): templates looked up on entering the ship stage, `pr-templates.json` read by the `ship` prompt
 - [ ] Stage hooks (R-401…R-404), including `pr.merged` (R-307): v1.x, with profiles / pack `stageHooks`
 - [x] Notifications: typed (one per job and kind), the bell and browser notifications in the UI, ntfy from Settings → Notifications
