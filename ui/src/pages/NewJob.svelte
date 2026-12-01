@@ -104,7 +104,7 @@
   const flowInfo = $derived(flows.find((x) => x.pack === f.pack && x.flow === f.flow));
   const rows = $derived<PreviewRow[]>(picks.map((pk) => {
     const info = flowInfo?.stages.find((s) => s.id === pk.stage);
-    const autonomy = own ? f.autonomy : (agents.find((a) => a.name === pk.agent)?.autonomy ?? 'ask');
+    const autonomy = own ? f.autonomy : (agents.find((a) => a.name === pk.agent)?.autonomy ?? f.autonomy);
     return { id: pk.stage, label: stageNames[pk.stage] ?? pk.stage, agent: pk.agent, wait: info ? waits(info, pk.human, autonomy) : null };
   }));
   let autonomyTouched = $state(false); // a profile's autonomy fills the selector until the user picks one
@@ -353,7 +353,6 @@
           onchange={(v) => { const [p, ...r] = v.split('/'); if (v === 'none') f.flow = 'none'; else { f.pack = p; f.flow = r.join('/'); } }}
           options={[...flows.map((x) => ({ value: `${x.pack}/${x.flow}`, label: x.pack === 'xherd' ? (x.flow === 'auto' ? 'Auto (triage)' : x.flow) : `${x.pack} / ${x.flow}` })), { value: 'none', label: 'No workflow' }]} />
       </div>
-      {#if flowDesc}<span class="hint">{flowDesc}</span>{/if}
     {#if f.flow === 'none'}
     <label class="f">Agent (optional)
       <select value={agentName} onchange={(e) => pickAgent(e.currentTarget.value)}>
@@ -368,6 +367,7 @@
     {#if flowView}
       <FlowPreview {rows} />
     {/if}
+    {#if flowDesc}<span class="hint">{flowDesc}</span>{/if}
     {#if flowView && (agents.length || anyStageAgent)}
       <div class="stages">
         <button type="button" class="btn ghost sm" aria-expanded={stagesOpen || Object.keys(stagePick).length > 0}
