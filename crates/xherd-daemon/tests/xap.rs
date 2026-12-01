@@ -2266,6 +2266,111 @@ async fn promote_is_refused_outside_its_cases() {
     assert_eq!(get(&t).await.flow.as_deref(), Some("quick"));
 }
 
+fn pick(reason: &str, flow: &str) -> Value {
+    json!({"flow": flow, "reason": reason})
+}
+
+/// R3, R5, R7: under `important` the pick is kept until the agent stops; the
+/// job then restarts on the picked flow with its start command and the reason,
+/// and `Job.triage` records who chose.
+#[tokio::test]
+async fn triage_pick_switches_the_flow_at_the_stop() {
+    let t = setup_flow("auto").await;
+    act(&t, level("important")).await.unwrap();
+    let md = std::fs::read_to_string(t.wt.path().join(".xherd/instructions.md")).unwrap();
+    assert!(md.contains("Flow: xherd / auto"), "{md}");
+
+    let r = xap(&t, "t1", "triage.pick", pick("a stack trace", "bugfix"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], true);
+    // Not applied before the stop.
+    let a = get(&t).await;
+    assert_eq!(a.flow.as_deref(), Some("auto"));
+    assert!(a.gate.is_none());
+    let tr = a.triage.unwrap();
+    assert_eq!(
+        (tr.flow.as_str(), tr.by),
+        ("bugfix", xherd_core::job::PickedBy::Agent)
+    );
+
+    // A replay of the same call changes nothing.
+    let r = xap(&t, "t1", "triage.pick", pick("a stack trace", "bugfix"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], false);
+
+    stop(&t, 1).await;
+    let a = get(&t).await;
+    assert_eq!(a.flow.as_deref(), Some("bugfix"));
+    assert_eq!(a.stage.as_deref(), Some("analysis"));
+    // A new session: queued, or already started again.
+    assert!(
+        matches!(a.status, Status::Queued | Status::Running),
+        "{}",
+        a.status
+    );
+    let prompt = a.next_prompt.unwrap();
+    assert!(prompt.starts_with("/xherd:bugfix"), "{prompt}");
+    assert!(prompt.contains("a stack trace"), "{prompt}");
+    let md = std::fs::read_to_string(t.wt.path().join(".xherd/instructions.md")).unwrap();
+    assert!(md.contains("Flow: xherd / bugfix"), "{md}");
+    assert!(!md.contains("## Triage"), "{md}");
+}
+
+/// R6, R9: under `ask` the pick waits at a `flow-pick` gate for the user.
+#[tokio::test]
+async fn triage_pick_under_ask_opens_a_flow_pick_gate() {
+    let t = setup_flow("auto").await;
+    xap(&t, "t1", "triage.pick", pick("small change", "quick"))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    let a = get(&t).await;
+    assert_eq!(a.flow.as_deref(), Some("auto"));
+    assert_eq!(a.status, Status::WaitingInput);
+    let Some(Gate::FlowPick { flow, reason, .. }) = &a.gate else {
+        panic!("{:?}", a.gate)
+    };
+    assert_eq!((flow.as_str(), reason.as_str()), ("quick", "small change"));
+}
+
+#[tokio::test]
+async fn triage_pick_is_refused_outside_its_cases() {
+    let t = setup_flow("auto").await;
+    for (id, flow, reason, code) in [
+        ("e1", "nope", "x", "unknown_flow"),
+        ("e2", "none", "x", "unknown_flow"),
+        ("e3", "auto", "x", "unknown_flow"),
+        ("e4", "bugfix", "  ", "reason_missing"),
+    ] {
+        let e = xap(&t, id, "triage.pick", pick(reason, flow))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, code, "{flow}: {e:?}");
+    }
+    assert!(get(&t).await.triage.is_none());
+
+    let t = setup_flow("feature").await;
+    let e = xap(&t, "e5", "triage.pick", pick("x", "bugfix"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_triage", "{e:?}");
+}
+
+/// R4: instructions.md of an `auto` job lists the flows to pick from.
+#[tokio::test]
+async fn an_auto_job_lists_the_flows_it_may_pick() {
+    let t = setup_flow("auto").await;
+    act(&t, level("important")).await.unwrap();
+    let md = std::fs::read_to_string(t.wt.path().join(".xherd/instructions.md")).unwrap();
+    assert!(md.contains("## Triage"), "{md}");
+    for f in ["bugfix", "feature", "quick"] {
+        assert!(md.contains(&format!("- `{f}`:")), "{f}: {md}");
+    }
+    assert!(!md.contains("- `auto`:"), "{md}");
+}
+
 #[tokio::test]
 async fn a_file_too_large_to_scan_holds_a_commit() {
     let t = setup().await;

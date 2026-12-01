@@ -8,7 +8,7 @@ use xherd_core::config::{Config, ConfigError, Secrets};
 use xherd_core::paths::Paths;
 use xherd_core::queue::Queued;
 use xherd_core::report::{Origin, Report};
-use xherd_core::xap::{Refusal, XapCall};
+use xherd_core::xap::{Refusal, XapCall, XapCmd};
 use xherd_core::{Job, Status, queue};
 use xherd_flow::Pack;
 use xherd_plugin::Registry;
@@ -556,7 +556,32 @@ impl Daemon {
 
     /// Route an XAP call from an agent (design §6.5).
     pub async fn xap(&self, call: XapCall) -> Result<serde_json::Value, Refusal> {
+        if let XapCmd::TriagePick { flow, pack, .. } = &call.cmd {
+            let plan = self.triage_plan(&call.job_id, pack.as_deref(), flow).await;
+            return self.sup.pick(call, plan).await;
+        }
         self.sup.xap(call).await
+    }
+
+    /// What the job needs to move to the flow triage picked (R5, R9). `None`
+    /// when it cannot be resolved here: the actor then asks the user instead.
+    async fn triage_plan(
+        &self,
+        job_id: &str,
+        pack: Option<&str>,
+        flow: &str,
+    ) -> Option<actor::FlowPlan> {
+        let pack = pack.unwrap_or(xherd_flow::BUILTIN);
+        if !self.pack_selectable(pack) {
+            return None;
+        }
+        let job = self.action(job_id, UserAction::Get).await.ok()?;
+        let (stage_agents, fresh_checks, agents) = self.flow_plan(&job, pack, flow).await.ok()?;
+        Some(actor::FlowPlan {
+            stage_agents,
+            fresh_checks,
+            agents,
+        })
     }
 
     pub async fn action(&self, who: &str, a: UserAction) -> Result<Job, ActionError> {
