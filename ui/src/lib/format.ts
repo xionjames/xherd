@@ -65,6 +65,7 @@ export function waitText(a: Job): string {
     case 'pr-triage': return `${g.count} new PR review comments waiting for your decision`;
     case 'pr-replies': return `${g.count} PR replies waiting for your approval`;
     case 'question': return g.text;
+    case 'flow-pick': return `Triage picked the ${g.flow} flow: confirm or change it`;
   }
 }
 

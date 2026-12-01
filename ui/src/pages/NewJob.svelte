@@ -20,7 +20,7 @@
 
   // The (pack, flow) pairs a job can start on: `flow` for the built-in pack, `pack / flow` for a plugin's.
   const flows = $derived((app.state?.flows ?? []).filter((x) => x.selectable !== false));
-  let f = $state({ name: '', ticket: '', repo: '', base: '', pack: 'xherd', flow: 'feature', prompt: '', autonomy: 'ask', mode: '' as PermissionMode | '', runtime: '', model: '' });
+  let f = $state({ name: '', ticket: '', repo: '', base: '', pack: 'xherd', flow: 'auto', prompt: '', autonomy: 'ask', mode: '' as PermissionMode | '', runtime: '', model: '' });
   let busy = $state(false);
   // New project (R2, R8): no repository; the daemon makes a git folder under
   // the workspace's projects/ (named after the job unless a name is given).
@@ -84,6 +84,7 @@
       .then((v) => { if (f.flow === flow) flowView = v; })
       .catch(() => { flowView = null; });
   });
+  const flowDesc = $derived(f.flow === 'none' ? '' : (flows.find((x) => x.pack === f.pack && x.flow === f.flow)?.description ?? ''));
   const picks = $derived(flowView ? resolveStages(flowView.stages, agentName || undefined, stagePick) : []);
   const stageNames = $derived(flowView ? Object.fromEntries(flowView.stages.map((x) => [x.id, stageLabel({ ...x, gate: false })])) : {});
   const anyStageAgent = $derived(picks.some((x) => x.agent));
@@ -257,7 +258,8 @@
       <div class="f">Workflow
         <Seg label="Workflow" value={f.flow === 'none' ? 'none' : `${f.pack}/${f.flow}`}
           onchange={(v) => { const [p, ...r] = v.split('/'); if (v === 'none') f.flow = 'none'; else { f.pack = p; f.flow = r.join('/'); } }}
-          options={[...flows.map((x) => ({ value: `${x.pack}/${x.flow}`, label: x.pack === 'xherd' ? x.flow : `${x.pack} / ${x.flow}` })), { value: 'none', label: 'No workflow' }]} /></div>
+          options={[...flows.map((x) => ({ value: `${x.pack}/${x.flow}`, label: x.pack === 'xherd' ? (x.flow === 'auto' ? 'Auto (triage)' : x.flow) : `${x.pack} / ${x.flow}` })), { value: 'none', label: 'No workflow' }]} />
+        {#if flowDesc}<span class="hint">{flowDesc}</span>{/if}</div>
     </div>
     {#if f.flow === 'none'}
     <label class="f">Agent (optional)

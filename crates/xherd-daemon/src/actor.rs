@@ -34,6 +34,13 @@ pub enum Msg {
     Report(Report, Origin, Option<oneshot::Sender<ReportResult>>),
     User(UserAction, oneshot::Sender<Result<Job, ActionError>>),
     Xap(XapCall, oneshot::Sender<Result<Value, Refusal>>),
+    /// A `triage.pick` call with what the daemon resolved for the picked flow
+    /// (`None` when it could not: the user then decides, R9).
+    Pick(
+        XapCall,
+        Option<FlowPlan>,
+        oneshot::Sender<Result<Value, Refusal>>,
+    ),
     Tick(TickKind),
     /// A tool's permission request from the runtime's hook (R19): the answer
     /// goes back on the channel, `None` when xherd does not decide (the
@@ -46,6 +53,25 @@ pub enum Msg {
         generation: u64,
         result: WorkResult,
     },
+}
+
+/// What a job needs to move to another flow, resolved by the daemon (it needs
+/// the store): the stages' agents, the fresh-context checks and the agents the
+/// job does not hold yet.
+#[derive(Debug, Clone)]
+pub struct FlowPlan {
+    pub stage_agents: BTreeMap<String, xherd_core::agent_def::StageAgent>,
+    pub fresh_checks: BTreeSet<String>,
+    pub agents: BTreeMap<String, xherd_core::agent_def::JobAgent>,
+}
+
+/// A flow the agent picked that waits for its stop to be applied (R5).
+#[derive(Debug)]
+struct PendingSwitch {
+    pack: String,
+    flow: String,
+    reason: String,
+    plan: FlowPlan,
 }
 
 /// What the runtime's permission hook sends (R19).
@@ -147,6 +173,16 @@ pub enum UserAction {
     /// resolved the feature stages' agents and fresh checks first (they need
     /// the store); the actor re-checks the job and applies them.
     Promote {
+        stage_agents: BTreeMap<String, xherd_core::agent_def::StageAgent>,
+        fresh_checks: BTreeSet<String>,
+        agents: BTreeMap<String, xherd_core::agent_def::JobAgent>,
+    },
+    /// The user picks the flow of an `auto` job (R6, R10): either answering
+    /// the agent's question or confirming/changing its `FlowPick` gate.
+    /// `Daemon::pick_flow` resolved the flow's agents and checks first.
+    SwitchFlow {
+        pack: String,
+        flow: String,
         stage_agents: BTreeMap<String, xherd_core::agent_def::StageAgent>,
         fresh_checks: BTreeSet<String>,
         agents: BTreeMap<String, xherd_core::agent_def::JobAgent>,
@@ -334,6 +370,13 @@ pub struct ActionError {
 /// Lines of scrollback an action's pane keeps for its log (R13).
 const ACTION_HISTORY_LINES: u32 = 20_000;
 /// The feature start command's prompt for a promoted job (R7).
+/// What the flow chosen by triage starts with (R4).
+fn triage_note(reason: &str) -> String {
+    format!(
+        "Triage chose this flow because: {reason}. .xherd/spec/ticket.md holds what was asked and memory.md what triage found; nothing is committed yet."
+    )
+}
+
 const PROMOTE_NOTE: &str = "This job was promoted from the quick flow: .xherd/spec/ticket.md holds what was asked, the commits on the branch are already made and memory.md says what was done. Run git status: uncommitted changes left by a dropped proposal belong in the tasks' files. Delete the stale .xherd/spec/pr.md if there is one.";
 
 /// How long Stop waits after Ctrl-C before killing the session (R11).
@@ -743,6 +786,7 @@ pub fn spawn(agent: Job, env: Env) -> AgentTx {
         prompt_on_launch: false,
         resume_session: None,
         resume_unconfirmed: false,
+        pending_switch: None,
         notified_gate: None,
         auto_resumes: Vec::new(),
         actions_running,
@@ -800,6 +844,8 @@ struct Actor {
     /// The last start used a runtime resume and no `session-start` came yet:
     /// if the session dies again, the next resume starts a clean session.
     resume_unconfirmed: bool,
+    /// The flow triage picked, applied at the agent's next stop (R5).
+    pending_switch: Option<PendingSwitch>,
     /// The gate the last `gate` notice was about (once per gate). In memory
     /// only: after a restart the same gate may notify again.
     notified_gate: Option<Gate>,
@@ -900,6 +946,9 @@ impl Actor {
                 }
                 Msg::Xap(call, reply) => {
                     let _ = reply.send(self.on_xap(call).await);
+                }
+                Msg::Pick(call, plan, reply) => {
+                    let _ = reply.send(self.on_pick(call, plan).await);
                 }
                 Msg::Tick(t) => self.on_tick(t).await,
                 Msg::Permission(req, reply) => self.on_permission(req, reply).await,
@@ -1289,6 +1338,9 @@ impl Actor {
                     // R7: an Ask session stays open while the agent only
                     // answers; flow work ends the hold.
                     if self.job.ask_hold.is_some() {
+                        continue;
+                    }
+                    if self.apply_pending_switch().await {
                         continue;
                     }
                     self.try_auto_approve().await;
@@ -2474,6 +2526,169 @@ impl Actor {
         Ok(answer)
     }
 
+    /// `triage.pick` (R3–R7, R9): the agent of an `auto` job names the flow.
+    /// Under `ask` the user confirms at a `FlowPick` gate; otherwise the switch
+    /// waits for the agent's stop (`apply_pending_switch`). Without a plan
+    /// (the daemon could not resolve the flow's agents) the user decides.
+    async fn on_pick(&mut self, call: XapCall, plan: Option<FlowPlan>) -> Result<Value, Refusal> {
+        use xherd_core::new::{FLOW_AUTO, FLOW_NONE};
+        let XapCmd::TriagePick { flow, pack, reason } = &call.cmd else {
+            return Err(refusal("internal", "not a triage call"));
+        };
+        if !self.job.status.is_live() {
+            return Err(refusal(
+                "not_live",
+                format!("{} is {}", self.job.name, self.job.status),
+            ));
+        }
+        if self.env.store.event_exists(&call.id).await.unwrap_or(false) {
+            return Ok(json!({
+                "changed": false,
+                "duplicate": true,
+                "reason": "this call was already applied",
+            }));
+        }
+        let builtin = self.job.pack.as_deref() == Some(xherd_flow::BUILTIN);
+        if !builtin || self.job.flow.as_deref() != Some(FLOW_AUTO) {
+            return Err(refusal(
+                "not_triage",
+                format!("{} does not run the auto flow", self.job.name),
+            ));
+        }
+        let pack_name = pack.as_deref().unwrap_or(xherd_flow::BUILTIN).to_string();
+        let known = self
+            .env
+            .packs
+            .get(&pack_name)
+            .is_some_and(|p| p.flow(flow).is_some());
+        if !known || flow == FLOW_AUTO || flow == FLOW_NONE {
+            return Err(refusal(
+                "unknown_flow",
+                format!(
+                    "{pack_name} has no flow {flow} to pick: see the Triage list in instructions.md"
+                ),
+            ));
+        }
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(refusal(
+                "reason_missing",
+                "say why this flow fits: --reason \"...\"",
+            ));
+        }
+        let before = self.job.status;
+        // A repeat is a no-op only while its switch or gate is alive; after
+        // a restart both are gone and the pick is made again.
+        let same = (self.pending_switch.is_some()
+            || matches!(self.job.gate, Some(Gate::FlowPick { .. })))
+            && self
+                .job
+                .triage
+                .as_ref()
+                .is_some_and(|t| t.pack == pack_name && &t.flow == flow);
+        if !same {
+            self.job.triage = Some(xherd_core::job::TriagePick {
+                pack: pack_name.clone(),
+                flow: flow.clone(),
+                reason: reason.to_string(),
+                by: xherd_core::job::PickedBy::Agent,
+            });
+            self.pending_switch = None;
+            self.job.gate = None;
+            let plan = plan.filter(|_| self.job.autonomy != xherd_core::autonomy::Autonomy::Ask);
+            match plan {
+                Some(plan) => {
+                    self.pending_switch = Some(PendingSwitch {
+                        pack: pack_name.clone(),
+                        flow: flow.clone(),
+                        reason: reason.to_string(),
+                        plan,
+                    });
+                }
+                None => {
+                    self.job.gate = Some(Gate::FlowPick {
+                        pack: pack_name.clone(),
+                        flow: flow.clone(),
+                        reason: reason.to_string(),
+                    });
+                }
+            }
+            self.job.generation += 1;
+        }
+        self.log(
+            Some(call.id.clone()),
+            "xap.triage.pick",
+            Some(json!({"args": {"flow": flow, "pack": pack_name}, "changed": !same})),
+        )
+        .await;
+        if !same {
+            self.log(
+                None,
+                "triage-picked",
+                Some(json!({"pack": pack_name, "flow": flow, "by": "agent", "reason": reason})),
+            )
+            .await;
+            self.commit(before).await;
+        }
+        let mut answer = json!({"changed": !same, "stage": self.job.stage, "gate": self.job.gate});
+        if same {
+            answer["reason"] = format!("{flow} is already picked").into();
+        }
+        Ok(answer)
+    }
+
+    /// Apply the flow triage picked now that the agent stopped (R5). True
+    /// when the job moved: the new session's first command is queued.
+    async fn apply_pending_switch(&mut self) -> bool {
+        let Some(p) = self.pending_switch.take() else {
+            return false;
+        };
+        let before = self.job.status;
+        let packs = self.env.packs.clone();
+        let Some(pack) = packs.get(&p.pack) else {
+            return false;
+        };
+        let Some(flow) = pack.flow(&p.flow) else {
+            return false;
+        };
+        let Some(stage) = flow.stages.first().map(|s| s.id.clone()) else {
+            return false;
+        };
+        let key = self.job.ticket_ref().to_string();
+        let note = triage_note(&p.reason);
+        let command = match pack.command(
+            self.runtime_name(),
+            &flow.start,
+            &[("key", &key), ("prompt", &note), ("commit", "")],
+        ) {
+            Ok(c) => c.trim_end().to_string(),
+            Err(e) => {
+                // The user can still choose: show the pick at a gate.
+                tracing::warn!(agent = %self.job.name, %e, "triage start command");
+                self.job.gate = Some(Gate::FlowPick {
+                    pack: p.pack,
+                    flow: p.flow,
+                    reason: p.reason,
+                });
+                self.job.generation += 1;
+                self.commit(before).await;
+                return false;
+            }
+        };
+        self.switch_flow(
+            &p.flow,
+            &stage,
+            command,
+            &p.plan.stage_agents,
+            &p.plan.fresh_checks,
+            &p.plan.agents,
+            "triage chose another flow",
+        )
+        .await;
+        self.commit(before).await;
+        true
+    }
+
     /// `action.add|rm|ls|log` (R1–R7, R17): the job's own list of actions.
     /// Running, stopping and approving are the user's, never an XAP call.
     async fn on_action_xap(&mut self, call: &XapCall) -> Result<Value, Refusal> {
@@ -3481,6 +3696,17 @@ impl Actor {
                 self.promote(stage_agents, fresh_checks, agents).await?;
                 "user.promote"
             }
+            UserAction::SwitchFlow {
+                pack,
+                flow,
+                stage_agents,
+                fresh_checks,
+                agents,
+            } => {
+                self.user_pick(pack, flow, stage_agents, fresh_checks, agents)
+                    .await?;
+                "user.pick-flow"
+            }
             UserAction::FinishLocal => {
                 self.require_stopped_without_origin()?;
                 if self.job.status.is_live() {
@@ -4157,6 +4383,139 @@ impl Actor {
             .map_err(|e| refuse("flow", e))?
             .trim_end()
             .to_string();
+        self.switch_flow(
+            FLOW_FEATURE,
+            "spec",
+            command,
+            stage_agents,
+            fresh_checks,
+            agents,
+            "promoted to feature",
+        )
+        .await;
+        Ok(())
+    }
+
+    /// The user's pick for an `auto` job (R6, R7, R10): it answers the agent's
+    /// question or settles its `FlowPick` gate (the same flow or another one).
+    /// Once triage picked and no gate waits, the choice is made: refused.
+    /// Checked again here: the job may have moved since `Daemon::pick_flow`.
+    async fn user_pick(
+        &mut self,
+        pack_name: &str,
+        flow_name: &str,
+        stage_agents: &BTreeMap<String, xherd_core::agent_def::StageAgent>,
+        fresh_checks: &BTreeSet<String>,
+        agents: &BTreeMap<String, xherd_core::agent_def::JobAgent>,
+    ) -> Result<(), ActionError> {
+        use xherd_core::new::{FLOW_AUTO, FLOW_NONE};
+        let name = self.job.name.clone();
+        let builtin = self.job.pack.as_deref() == Some(xherd_flow::BUILTIN);
+        if !builtin || self.job.flow.as_deref() != Some(FLOW_AUTO) {
+            return Err(refuse(
+                "not_triage",
+                format!("{name} does not run the auto flow"),
+            ));
+        }
+        let gate_reason = match &self.job.gate {
+            Some(Gate::FlowPick { pack, flow, reason })
+                if pack == pack_name && flow == flow_name =>
+            {
+                Some(reason.clone())
+            }
+            _ => None,
+        };
+        let waits = matches!(self.job.gate, Some(Gate::FlowPick { .. }));
+        // A pick whose switch is still pending is about to happen; one that
+        // is lost (a restart before the stop) leaves the choice to the user.
+        if self.pending_switch.is_some() && !waits {
+            return Err(refuse(
+                "already_picked",
+                format!("{name} already has a flow: triage picked it"),
+            ));
+        }
+        if next_status(self.job.status, Trigger::Promote).is_none() {
+            return Err(refuse(
+                "not_allowed",
+                format!(
+                    "{name} is {}: pick the flow when it waits for you, idles, is paused or failed",
+                    self.job.status
+                ),
+            ));
+        }
+        if self.job.worktree_removed_at.is_some() {
+            return Err(refuse(
+                "worktree_removed",
+                format!("{name}'s worktree was removed"),
+            ));
+        }
+        let packs = self.env.packs.clone();
+        let flow = packs
+            .get(pack_name)
+            .and_then(|p| p.flow(flow_name).map(|f| (p, f)));
+        let Some((pack, flow)) = flow.filter(|_| flow_name != FLOW_AUTO && flow_name != FLOW_NONE)
+        else {
+            return Err(refuse(
+                "unknown_flow",
+                format!("{pack_name} has no flow {flow_name} to pick"),
+            ));
+        };
+        let Some(stage) = flow.stages.first().map(|s| s.id.clone()) else {
+            return Err(refuse("unknown_flow", format!("{flow_name} has no stage")));
+        };
+        let reason = gate_reason.unwrap_or_else(|| "the user chose it".to_string());
+        let key = self.job.ticket_ref().to_string();
+        let note = triage_note(&reason);
+        let command = pack
+            .command(
+                self.runtime_name(),
+                &flow.start,
+                &[("key", &key), ("prompt", &note), ("commit", "")],
+            )
+            .map_err(|e| refuse("flow", e))?
+            .trim_end()
+            .to_string();
+        self.job.triage = Some(xherd_core::job::TriagePick {
+            pack: pack_name.to_string(),
+            flow: flow_name.to_string(),
+            reason: reason.clone(),
+            by: xherd_core::job::PickedBy::User,
+        });
+        self.log(
+            None,
+            "triage-picked",
+            Some(json!({"pack": pack_name, "flow": flow_name, "by": "user", "reason": reason})),
+        )
+        .await;
+        self.switch_flow(
+            flow_name,
+            &stage,
+            command,
+            stage_agents,
+            fresh_checks,
+            agents,
+            "the user chose another flow",
+        )
+        .await;
+        Ok(())
+    }
+
+    /// The tail shared by every flow switch (R5): drop the open commit
+    /// proposals, end the session and restart the job at `stage` of `flow` in
+    /// a new session that types `command`. The worktree, branch, done commits
+    /// and `memory.md` stay.
+    #[allow(clippy::too_many_arguments)]
+    async fn switch_flow(
+        &mut self,
+        flow: &str,
+        stage: &str,
+        command: String,
+        stage_agents: &BTreeMap<String, xherd_core::agent_def::StageAgent>,
+        fresh_checks: &BTreeSet<String>,
+        agents: &BTreeMap<String, xherd_core::agent_def::JobAgent>,
+        drop_reason: &str,
+    ) {
+        let from = self.job.flow.clone();
         let open: Vec<String> = self
             .job
             .commits
@@ -4171,7 +4530,7 @@ impl Actor {
             self.log(
                 None,
                 "commit-dropped",
-                Some(json!({"id": id, "reason": "promoted to feature"})),
+                Some(json!({"id": id, "reason": drop_reason})),
             )
             .await;
             self.write_commit_progress(&id);
@@ -4180,8 +4539,8 @@ impl Actor {
             self.end_session().await;
         }
         self.job.gate = None;
-        self.job.flow = Some(FLOW_FEATURE.to_string());
-        self.job.stage = Some("spec".to_string());
+        self.job.flow = Some(flow.to_string());
+        self.job.stage = Some(stage.to_string());
         self.job.stage_agents = stage_agents.clone();
         self.job.fresh_checks = fresh_checks.clone();
         for (id, a) in agents {
@@ -4190,6 +4549,7 @@ impl Actor {
                 .entry(id.clone())
                 .or_insert_with(|| a.clone());
         }
+        self.pending_switch = None;
         self.job.ask_hold = None;
         self.job.pause_requested_at = None;
         self.resume_session = None;
@@ -4197,7 +4557,12 @@ impl Actor {
         self.job.next_prompt = Some(command);
         self.write_instructions().await;
         self.job.fire(Trigger::Promote, self.now());
-        Ok(())
+        self.log(
+            None,
+            "flow-switched",
+            Some(json!({"from": from, "to": flow, "stage": stage})),
+        )
+        .await;
     }
 
     /// Remove the agent's worktree (R14): `git worktree remove --force` as the
@@ -4709,6 +5074,12 @@ impl Actor {
                 "the agent asked a question; answer it with `xherd send`",
             ));
         }
+        if let Gate::FlowPick { .. } = gate {
+            return Err(refuse(
+                "use_pick_flow",
+                "the flow is the user's choice: use `xherd pick-flow`, not approve",
+            ));
+        }
         match self.job.status {
             Status::WaitingInput | Status::Idle => Ok(gate),
             Status::Parked if parked_ok => Ok(gate),
@@ -4868,9 +5239,18 @@ impl Actor {
         let Ok(wd) = self.workdir() else { return };
         let file = wd.join(".xherd").join("instructions.md");
         let extra = self.profile().await.and_then(|p| p.instructions);
+        let candidates = self
+            .job
+            .pack
+            .as_deref()
+            .and_then(|p| self.env.packs.get(p))
+            .filter(|_| self.job.flow.as_deref() == Some(xherd_core::new::FLOW_AUTO))
+            .map(|p| p.triage_candidates())
+            .unwrap_or_default();
         if let Err(e) = xherd_core::paths::write_atomic(
             &file,
-            xherd_core::new::instructions_md(&self.job, extra.as_deref()).as_bytes(),
+            xherd_core::new::instructions_md_triage(&self.job, extra.as_deref(), &candidates)
+                .as_bytes(),
             None,
         ) {
             tracing::warn!(agent = %self.job.name, %e, "instructions.md not rewritten");

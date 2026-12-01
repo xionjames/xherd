@@ -13,8 +13,10 @@ Read the xherd rules in `{{path:rules}}` first and follow them.
 1. Mark the stage: `xherd stage enter analysis`.
 2. If there is a ticket, read it with the tracker tools you have (MCP server
    or CLI). If there is none, or you have no tools for it, use the
-   description given above. Write
-   `.xherd/spec/ticket.md` (create the folder if needed).
+   description given above. If `.xherd/spec/ticket.md` already exists (a job
+   moved here by triage), read it and keep it, adding only what the tracker
+   has newer; otherwise write `.xherd/spec/ticket.md` (create the folder if
+   needed).
 3. Investigate: read the code, the logs and the tests around the bug, and run
    existing tests or commands to see it. **Change no file of the
    repository** in this step (not even a temporary test or debug line): only

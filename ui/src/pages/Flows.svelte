@@ -95,6 +95,7 @@
           {@const n = jobsOf(f.flow)}
           <a class="flw-item" class:on={f.pack === pack && f.flow === flowName} href={href(`/flows/${f.pack}/${f.flow}`)}>
             <b class="mono">{f.flow}</b>
+            {#if f.description}<span class="hint">{f.description}</span>{/if}
             <span class="hint">{f.source ? `plugin ${f.source} · ` : ''}{f.stages.length} stages · {n ? `${n} job${n === 1 ? '' : 's'}` : 'not used'}</span>
           </a>
         {/each}
@@ -108,6 +109,7 @@
           {@const st = view.stages[sel] ?? view.stages[0]}
           {@const i = view.stages.indexOf(st)}
           <div class="flw-head"><b class="mono big">{flowName}</b> <span class="hint">{view.source ? `from plugin ${view.source}` : `from pack ${pack}`}</span></div>
+          {#if view.description}<p class="hint">{view.description}</p>{/if}
           <div class="flw-track">
             {#each view.stages as s, k (s.id)}
               {@const who = resolved[k]}
