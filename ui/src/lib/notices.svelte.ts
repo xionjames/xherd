@@ -48,11 +48,18 @@ export const browserEnv = (): BrowserEnv => ({
   permission: supported() ? Notification.permission : undefined,
 });
 
+/** Pure. While push is on the service worker shows the notice, so the page does not (R15); the bell list is unchanged. */
+export const showInPage = (browserOn: boolean, pushOn: boolean): boolean => browserOn && !pushOn;
+
+/** `localStorage` mirror of "push is on for this device", written by `lib/push.ts`. */
+export const PUSH_KEY = 'xherd.push';
+const pushSaved = (): boolean => { try { return localStorage.getItem(PUSH_KEY) === '1'; } catch { return false; } };
+
 export function addNotice(jobId: string, kind: string, text: string) {
   const key = `${jobId}:${kind}`;
   const n: Notice = { key, jobId, kind, text, at: Date.now(), read: false };
   notices.list = [n, ...notices.list.filter((x) => x.key !== key)].slice(0, 50);
-  if (notices.browser && supported() && Notification.permission === 'granted') {
+  if (showInPage(notices.browser, pushSaved()) && supported() && Notification.permission === 'granted') {
     show(text, key, () => open(n));
   }
 }
