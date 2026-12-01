@@ -292,6 +292,25 @@ async fn agent_actions() {
     );
     let (s, _) = call(app.clone(), post("/api/v1/jobs/NOPE/pause", None)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+    // pick-flow: a body with the flow is required; the job is not an auto one.
+    let (s, v) = call(app.clone(), post("/api/v1/jobs/SC-1/pick-flow", None)).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_request"))
+    );
+    let (s, v) = call(
+        app.clone(),
+        post(
+            "/api/v1/jobs/SC-1/pick-flow",
+            Some(json!({"flow": "bugfix"})),
+        ),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("not_triage")),
+        "{v}"
+    );
     // Check now (issue #131): refused without a pull request URL.
     let (s, v) = call(app.clone(), post("/api/v1/jobs/SC-1/pr-check", None)).await;
     assert_eq!(
@@ -1892,7 +1911,28 @@ async fn flow_assignment_routes() {
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(v["flows"].as_array().unwrap().len(), 3);
+    assert_eq!(v["flows"].as_array().unwrap().len(), 4);
+    let flow_of = |name: &str| {
+        v["flows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["flow"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert!(flow_of("bugfix")["description"].is_string());
+    let (s, one) = call(
+        app.clone(),
+        get("/api/v1/flows/xherd/bugfix")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        (s, one["description"].clone()),
+        (StatusCode::OK, flow_of("bugfix")["description"].clone())
+    );
     let url = "/api/v1/flows/xherd/feature/assignments";
     let put = |body| send("PUT", url, Some(body));
     let (s, v) = call(
