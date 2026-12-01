@@ -682,3 +682,13 @@ label.f.chk.top { align-items: flex-start; }
 .flw-hand { color: var(--gate); }
 .flw-arr { align-self: center; color: var(--ink-4); }
 @media (max-width: 760px) { .flw { grid-template-columns: 1fr; } .flw-list { flex-direction: row; overflow-x: auto; } }
+
+/* ---- phone pass (360px) and the installed app ---- */
+@media (max-width: 760px) { .x .pa .ctr { flex-wrap: wrap; } }
+@media (max-width: 760px) and (pointer: coarse) { .seg button { height: 40px; } }
+/* An installed app has no browser bars: keep the content out of the notch, the home bar and the rounded corners. */
+@media (display-mode: standalone) {
+  .bar { padding-top: calc(env(safe-area-inset-top) + 6px); padding-left: max(var(--gut), env(safe-area-inset-left)); padding-right: max(var(--gut), env(safe-area-inset-right)); }
+  .x { padding-bottom: env(safe-area-inset-bottom); }
+  .scrim .dlg, .pop { margin-bottom: env(safe-area-inset-bottom); }
+}
