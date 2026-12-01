@@ -246,6 +246,85 @@ pub fn link(job_id: &str, job_name: &str, kind: &str) -> String {
     }
 }
 
+/// Most subscriptions the daemon keeps (R10).
+pub const MAX_SUBSCRIPTIONS: usize = 50;
+
+/// `secrets.json` → `push` → this key: the VAPID private key (PKCS#8, base64url).
+const VAPID_KEY: &str = "vapidPkcs8";
+
+impl crate::Daemon {
+    /// The VAPID key pair: read from `secrets.json`, or made once and saved
+    /// (0600) under `secrets_write` (R8).
+    pub fn vapid_key(&self) -> Result<EcdsaKeyPair, &'static str> {
+        use xherd_core::config::PUSH_SECRETS;
+        let _w = self.secrets_write.lock().unwrap_or_else(|e| e.into_inner());
+        let mut secrets = self.live_secrets();
+        let mut mine = secrets.for_plugin(PUSH_SECRETS);
+        if let Some(pkcs8) = mine.get(VAPID_KEY).and_then(|v| v.as_str()).and_then(unb64) {
+            return vapid_pair(&pkcs8);
+        }
+        let pkcs8 = vapid_generate()?;
+        mine.insert(VAPID_KEY.into(), b64(&pkcs8).into());
+        secrets.0.insert(PUSH_SECRETS.into(), mine.into());
+        secrets.save(&self.paths.secrets()).map_err(|_| "io")?;
+        vapid_pair(&pkcs8)
+    }
+
+    /// The application server key the browser subscribes with.
+    pub fn push_public_key(&self) -> Result<String, &'static str> {
+        self.vapid_key().map(|k| public_key(&k))
+    }
+
+    /// Add (or replace) a subscription owned by `token_id` (`None` = the local
+    /// user). Refuses an endpoint outside the push services, malformed keys
+    /// and a 51st subscription (R9, R10, R11).
+    pub async fn push_subscribe(
+        &self,
+        endpoint: &str,
+        p256dh: &str,
+        auth: &str,
+        token_id: Option<String>,
+    ) -> Result<(), &'static str> {
+        if !endpoint_ok(endpoint, self.push_allow_local) {
+            return Err("bad_endpoint");
+        }
+        let key_ok = unb64(p256dh).is_some_and(|k| k.len() == 65 && k[0] == 4);
+        if !key_ok || !unb64(auth).is_some_and(|a| a.len() == 16) {
+            return Err("bad_keys");
+        }
+        let live = self.push_sweep().await?;
+        if live.len() >= MAX_SUBSCRIPTIONS && !live.iter().any(|s| s.endpoint == endpoint) {
+            return Err("too_many");
+        }
+        self.store
+            .push_upsert(&xherd_store::PushSub {
+                endpoint: endpoint.into(),
+                token_id,
+                p256dh: p256dh.into(),
+                auth: auth.into(),
+                created_at: self.clock.now(),
+            })
+            .await
+            .map_err(|_| "store")
+    }
+
+    /// Remove a subscription; true when it existed.
+    pub async fn push_unsubscribe(&self, endpoint: &str) -> Result<bool, &'static str> {
+        self.store.push_delete(endpoint).await.map_err(|_| "store")
+    }
+
+    /// Drop the subscriptions of revoked, expired or idle tokens and return
+    /// the live ones (R10).
+    pub async fn push_sweep(&self) -> Result<Vec<xherd_store::PushSub>, &'static str> {
+        use crate::support::{DEVICE_IDLE_DAYS, SESSION_DAYS};
+        let day = 86_400_000;
+        self.store
+            .push_live(self.clock.now(), SESSION_DAYS * day, DEVICE_IDLE_DAYS * day)
+            .await
+            .map_err(|_| "store")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +495,74 @@ mod tests {
         assert_eq!(link("j1", "fix-it", "pr"), "/#/jobs/fix-it?s=pr");
         assert_eq!(link("j1", "fix-it", "gate"), "/#/inbox?item=j:fix-it");
         assert_eq!(link("j1", "a b/c", "waiting"), "/#/inbox?item=j:a%20b%2Fc");
+    }
+
+    async fn daemon(dir: &std::path::Path) -> crate::Daemon {
+        let paths = xherd_core::paths::Paths::at(dir);
+        paths.ensure().unwrap();
+        let drv = std::sync::Arc::new(crate::driver::FakeDriver::default());
+        let mut o = crate::Options::new(drv, std::sync::Arc::new(crate::support::SystemClock));
+        o.builtin_plugins.clear();
+        crate::Daemon::start(paths, o).await.unwrap()
+    }
+
+    fn keys() -> (String, String) {
+        let rng = SystemRandom::new();
+        let k = EphemeralPrivateKey::generate(&ECDH_P256, &rng).unwrap();
+        (
+            b64(k.compute_public_key().unwrap().as_ref()),
+            b64(&[7u8; 16]),
+        )
+    }
+
+    const FCM: &str = "https://fcm.googleapis.com/fcm/send/";
+
+    #[tokio::test]
+    async fn the_vapid_key_is_made_once_and_kept_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = daemon(dir.path()).await;
+        let first = d.push_public_key().unwrap();
+        assert_eq!(first, d.push_public_key().unwrap());
+        assert_eq!(unb64(&first).unwrap().len(), 65);
+        // A restart finds the same key in secrets.json.
+        let again = daemon(dir.path()).await;
+        assert_eq!(first, again.push_public_key().unwrap());
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(d.paths.secrets())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[tokio::test]
+    async fn subscribe_refuses_bad_endpoints_keys_and_the_51st() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = daemon(dir.path()).await;
+        let (p, a) = keys();
+        async fn sub(d: &crate::Daemon, e: &str, p: &str, a: &str) -> Result<(), &'static str> {
+            d.push_subscribe(e, p, a, None).await
+        }
+        assert_eq!(
+            sub(&d, "https://evil.example/x", &p, &a).await,
+            Err("bad_endpoint")
+        );
+        assert_eq!(
+            sub(&d, &format!("{FCM}1"), "AAAA", &a).await,
+            Err("bad_keys")
+        );
+        assert_eq!(
+            sub(&d, &format!("{FCM}1"), &p, "AAAA").await,
+            Err("bad_keys")
+        );
+        for i in 0..MAX_SUBSCRIPTIONS {
+            sub(&d, &format!("{FCM}{i}"), &p, &a).await.unwrap();
+        }
+        assert_eq!(sub(&d, &format!("{FCM}new"), &p, &a).await, Err("too_many"));
+        // The same endpoint again only replaces its keys.
+        sub(&d, &format!("{FCM}3"), &p, &a).await.unwrap();
+        assert!(d.push_unsubscribe(&format!("{FCM}3")).await.unwrap());
+        assert!(!d.push_unsubscribe(&format!("{FCM}3")).await.unwrap());
+        sub(&d, &format!("{FCM}new"), &p, &a).await.unwrap();
     }
 }
