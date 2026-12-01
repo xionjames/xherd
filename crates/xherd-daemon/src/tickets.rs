@@ -11,6 +11,9 @@ use xherd_plugin::tracker::Tracker;
 
 use crate::{ActionError, Daemon};
 
+/// How long a ticket preview waits for the tracker.
+const TICKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// An enabled tracker plugin that reads tickets: name, rules, and its
 /// `baseUrl` setting (for `{baseUrl}` in its URL pattern).
 pub struct Reader {
@@ -193,10 +196,21 @@ impl Daemon {
         let Some(ticket) = a.ticket.clone() else {
             return Ok((a, None));
         };
+        let r = self.ticket_reader(wd, &ticket).await?;
+        Ok((a, r))
+    }
+
+    /// The tracker that reads `ticket` from the repository in `wd`, ready to
+    /// be asked; `None` when no enabled tracker reads it.
+    async fn ticket_reader(
+        &self,
+        wd: std::path::PathBuf,
+        ticket: &Ticket,
+    ) -> Result<Option<Resolved>, ActionError> {
         let remote = crate::actor::origin_host(&wd).await;
         let trackers = self.ticket_readers();
-        let Some((tracker, issue)) = pick_tracker(&trackers, remote.as_deref(), &ticket) else {
-            return Ok((a, None));
+        let Some((tracker, issue)) = pick_tracker(&trackers, remote.as_deref(), ticket) else {
+            return Ok(None);
         };
         let p = self
             .plugins
@@ -224,17 +238,66 @@ impl Daemon {
         });
         let git_hosts = self.live_config().git_hosts;
         let host = crate::actor::with_git_token(host, served, &git_hosts, &self.paths.secrets());
-        Ok((
-            a,
-            Some(Resolved {
-                wd,
-                tracker,
-                issue,
-                url: ticket.url,
-                key: ticket.key.unwrap_or_default(),
-                host,
-            }),
-        ))
+        Ok(Some(Resolved {
+            wd,
+            tracker,
+            issue,
+            url: ticket.url.clone(),
+            key: ticket.key.clone().unwrap_or_default(),
+            host,
+        }))
+    }
+
+    /// `POST /tickets/preview {ticket, repo?}`: what the New job form shows
+    /// beside the ticket: `{tracker, title, state, url}`, or `{tracker: null}`
+    /// when no enabled tracker reads it. Only the title and state are
+    /// returned, never the body or comments (the text is untrusted). Read
+    /// from the repository `repo` when it is a local directory, else from the
+    /// workspace; gives up after `TICKET_TIMEOUT`.
+    pub async fn preview_ticket(
+        &self,
+        ticket: &str,
+        repo: Option<&str>,
+    ) -> Result<Value, ActionError> {
+        let Some(input) = xherd_core::new::parse_ticket(ticket)? else {
+            return Ok(json!({"tracker": null}));
+        };
+        let wd = repo
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute() && p.is_dir())
+            .unwrap_or_else(|| self.live_config().workspace_root());
+        let ticket = match input {
+            TicketInput::Key(k) => Ticket {
+                key: Some(k),
+                url: None,
+            },
+            TicketInput::Url(u) => Ticket {
+                key: None,
+                url: Some(u),
+            },
+        };
+        let Some(r) = self.ticket_reader(wd, &ticket).await? else {
+            return Ok(json!({"tracker": null}));
+        };
+        let view = tokio::time::timeout(
+            TICKET_TIMEOUT,
+            r.host.ticket_get(&r.wd, &r.key, &r.issue, r.url.as_deref()),
+        )
+        .await
+        .map_err(|_| ActionError {
+            code: "ticket_failed",
+            message: "the tracker did not answer in time".into(),
+        })?
+        .map_err(|e| ActionError {
+            code: "ticket_failed",
+            message: e.to_string(),
+        })?;
+        Ok(json!({
+            "tracker": r.tracker,
+            "title": view.title,
+            "state": view.state,
+            "url": view.url,
+        }))
     }
 
     /// `GET /jobs/{id}/ticket`: `{tracker, issue, ticket}`, or
