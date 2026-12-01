@@ -211,6 +211,8 @@ enum Cmd {
     Done { job: String },
     /// Have the job merge its PR's base branch into its branch and resolve the conflicts (a new session; the merge commit waits for your approval).
     ResolveConflicts { job: String },
+    /// Have the job fix its PR's failing checks (a new session reads the failed logs, fixes the cause and proposes a commit for your approval, then pushes).
+    FixChecks { job: String },
     /// Approve the job's open gate (documents or commit) as they are now.
     Approve {
         job: String,
@@ -580,6 +582,7 @@ fn main() -> ExitCode {
         Cmd::Finish { job } => action(&job, "finish", None),
         Cmd::Done { job } => action(&job, "mark-done", None),
         Cmd::ResolveConflicts { job } => action(&job, "resolve-conflicts", None),
+        Cmd::FixChecks { job } => action(&job, "fix-checks", None),
         Cmd::Approve { job, reason } => {
             action(&job, "approve", Some(serde_json::json!({"reason": reason})))
         }
@@ -1892,6 +1895,13 @@ mod tests {
         let cli = Cli::try_parse_from(["xherd", "resolve-conflicts", "shop"]).unwrap();
         assert!(matches!(cli.cmd, Cmd::ResolveConflicts { ref job } if job == "shop"));
         assert!(Cli::try_parse_from(["xherd", "resolve-conflicts"]).is_err());
+    }
+
+    #[test]
+    fn fix_checks_parses() {
+        let cli = Cli::try_parse_from(["xherd", "fix-checks", "shop"]).unwrap();
+        assert!(matches!(cli.cmd, Cmd::FixChecks { ref job } if job == "shop"));
+        assert!(Cli::try_parse_from(["xherd", "fix-checks"]).is_err());
     }
 
     #[test]
