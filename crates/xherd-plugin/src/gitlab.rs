@@ -10,7 +10,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use xherd_core::exec::{Cmd, run};
-use xherd_core::pr::{Comment, Snapshot};
+use xherd_core::pr::{CheckRun, Comment, Snapshot};
 
 use crate::PluginError;
 use crate::host::{Host, parse_checks, parse_status, parse_stream};
@@ -116,6 +116,13 @@ pub fn status(mr: &Value, approvals: &Value) -> Value {
         "title": mr["title"],
         "body": mr["description"],
     })
+}
+
+/// `https://host/group/project/-/jobs/42` (query and fragment allowed) → 42.
+fn job_id(link: &str) -> Option<u64> {
+    let rest = link.split_once("/-/jobs/")?.1;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    rest[..end].parse().ok()
 }
 
 /// A pipeline's jobs in the `pr-checks` shape. A failed job that is allowed
@@ -320,6 +327,27 @@ impl Host {
         Ok(snap)
     }
 
+    /// The job trace of a failed check (`pr-check-log`): the job comes from
+    /// the check's link, the project from the merge request's URL. `None` for a
+    /// check with no job link or an empty trace.
+    pub(crate) async fn gl_check_log(
+        &self,
+        dir: &Path,
+        url: &str,
+        check: &CheckRun,
+    ) -> Result<Option<String>, PluginError> {
+        let (host, project, _) = self.mr("pr-check-log", url)?;
+        let Some(job) = check.link.as_deref().and_then(job_id) else {
+            return Ok(None);
+        };
+        let path = format!("projects/{}/jobs/{job}/trace", project_id(&project));
+        let args = [path.as_str()];
+        let out = self.glab_api(dir, &host, &args).await?;
+        let bytes = self.ok(out, &args)?;
+        let log = String::from_utf8_lossy(&bytes).into_owned();
+        Ok((!log.trim().is_empty()).then_some(log))
+    }
+
     pub(crate) async fn gl_pr_comments(
         &self,
         dir: &Path,
@@ -468,6 +496,20 @@ mod tests {
     }
 
     #[test]
+    fn job_links_name_the_job() {
+        assert_eq!(job_id("https://gl.test/g/sub/p/-/jobs/42"), Some(42));
+        assert_eq!(job_id("https://gl.test/g/p/-/jobs/7?x=1#L3"), Some(7));
+        for bad in [
+            "https://gl.test/g/p/-/pipelines/42",
+            "https://gl.test/g/p/-/jobs/",
+            "https://gl.test/g/p/-/jobs/abc",
+            "https://github.com/a/b/actions/runs/1/job/2",
+        ] {
+            assert_eq!(job_id(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn discussions_become_comments_and_replies_find_their_thread() {
         let d = [
             json!({"id": "abc1", "individual_note": true, "notes": [
@@ -520,6 +562,8 @@ for a; do last="$a"; done
 case "$*" in
   *"-X POST"*) echo '{{}}' ;;
   *"/approvals") echo '{{"approved_by":[]}}' ;;
+  *"/jobs/21/trace") echo 'error: test failed' ;;
+  *"/jobs/22/trace") echo '' ;;
   *"/pipelines/9/jobs"*) echo '[{{"name":"t","status":"failed","stage":"test"}}]' ;;
   *"merge_requests?source_branch=feat%2Fx"*) echo '[{{"web_url":"https://gl.test/g/p/-/merge_requests/3"}}]' ;;
   *"/discussions"*) echo '[{{"id":"ab","individual_note":false,"notes":[{{"id":5,"body":"fix it","author":{{"username":"u"}}}}]}}]' ;;
@@ -583,7 +627,36 @@ esac
         assert_eq!(c[0].id, "review-comment:ab:5");
         host.pr_reply(&repo, url, &c[0].id, "ok").await.unwrap();
 
+        // A failed check's log is the trace of the job in its link.
+        let check = |link: Option<&str>| CheckRun {
+            name: "t".into(),
+            bucket: "fail".into(),
+            workflow: None,
+            link: link.map(Into::into),
+        };
+        let got = host
+            .pr_check_log(&repo, url, &check(Some("https://gl.test/g/p/-/jobs/21")))
+            .await
+            .unwrap();
+        assert_eq!(got.as_deref(), Some("error: test failed\n"));
+        for link in [
+            Some("https://gl.test/g/p/-/jobs/22"),
+            Some("https://x/y"),
+            None,
+        ] {
+            assert_eq!(
+                host.pr_check_log(&repo, url, &check(link)).await.unwrap(),
+                None,
+                "{link:?}"
+            );
+        }
+
         let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            calls.contains("api --hostname gl.test projects/g%2Fp/jobs/21/trace"),
+            "{calls}"
+        );
+        assert!(!calls.contains("x/y"), "{calls}");
         assert!(calls.contains("api --hostname gl.test projects/g%2Fp/merge_requests?source_branch=feat%2Fx&state=all&per_page=1"), "{calls}");
         assert!(
             calls.contains(

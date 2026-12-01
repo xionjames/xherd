@@ -249,7 +249,7 @@ impl Host {
         let name = "pr-check-log";
         let non_empty = |s: String| (!s.trim().is_empty()).then_some(s);
         if self.is_gitlab() {
-            return Ok(None);
+            return self.gl_check_log(dir, url, check).await;
         }
         if !self.plugin.builtin() {
             if !self.plugin.manifest.commands.contains_key(name) {
