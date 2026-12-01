@@ -30,6 +30,11 @@ pub enum SupMsg {
         oneshot::Sender<Result<Job, ActionError>>,
     ),
     Xap(XapCall, oneshot::Sender<Result<Value, Refusal>>),
+    Pick(
+        XapCall,
+        Option<crate::actor::FlowPlan>,
+        oneshot::Sender<Result<Value, Refusal>>,
+    ),
     Tick(TickKind),
     /// A permission request of a job (R19); the answer is `None` when xherd
     /// does not decide.
@@ -84,6 +89,19 @@ impl SupervisorHandle {
         let gone = || refuse("unavailable", "daemon is shutting down");
         let (tx, rx) = oneshot::channel();
         self.tx.send(SupMsg::Xap(call, tx)).map_err(|_| gone())?;
+        rx.await.map_err(|_| gone())?
+    }
+
+    pub async fn pick(
+        &self,
+        call: XapCall,
+        plan: Option<crate::actor::FlowPlan>,
+    ) -> Result<Value, Refusal> {
+        let gone = || refuse("unavailable", "daemon is shutting down");
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SupMsg::Pick(call, plan, tx))
+            .map_err(|_| gone())?;
         rx.await.map_err(|_| gone())?
     }
 
@@ -270,6 +288,14 @@ impl Supervisor {
             SupMsg::Xap(call, reply) => match self.agents.get(&call.job_id) {
                 Some(e) => {
                     let _ = e.tx.send(Msg::Xap(call, reply));
+                }
+                None => {
+                    let _ = reply.send(Err(refuse("unknown_job", "no such job")));
+                }
+            },
+            SupMsg::Pick(call, plan, reply) => match self.agents.get(&call.job_id) {
+                Some(e) => {
+                    let _ = e.tx.send(Msg::Pick(call, plan, reply));
                 }
                 None => {
                     let _ = reply.send(Err(refuse("unknown_job", "no such job")));

@@ -228,6 +228,7 @@ pub fn no_change_reason(cmd: &XapCmd) -> Option<String> {
             format!("the {stage} gate is already open with these documents")
         }
         XapCmd::Ask { .. } => "this question is already asked".into(),
+        XapCmd::TriagePick { flow, .. } => format!("{flow} is already picked"),
         XapCmd::TasksSync { file } => format!(
             "the tasks already match {}",
             file.as_deref().unwrap_or("tasks.md")
@@ -257,6 +258,7 @@ pub fn apply(
     if !matches!(
         cmd,
         XapCmd::Ask { .. }
+            | XapCmd::TriagePick { .. }
             | XapCmd::PrOpened { .. }
             | XapCmd::HandoffWritten { .. }
             | XapCmd::IssueAdd { .. }
@@ -846,12 +848,13 @@ pub fn apply(
             Ok(true)
         }
 
-        // The actor handles actions before the flow checks (R7); reaching
-        // here means it did not.
+        // The actor handles actions and the triage pick before the flow
+        // checks (R7); reaching here means it did not.
         XapCmd::ActionAdd { .. }
         | XapCmd::ActionRm { .. }
         | XapCmd::ActionLs { .. }
-        | XapCmd::ActionLog { .. } => Err(refuse(
+        | XapCmd::ActionLog { .. }
+        | XapCmd::TriagePick { .. } => Err(refuse(
             "internal",
             format!("{}: not a flow call", cmd.name()),
         )),

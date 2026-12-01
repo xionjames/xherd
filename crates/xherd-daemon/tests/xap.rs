@@ -2266,6 +2266,234 @@ async fn promote_is_refused_outside_its_cases() {
     assert_eq!(get(&t).await.flow.as_deref(), Some("quick"));
 }
 
+fn pick(reason: &str, flow: &str) -> Value {
+    json!({"flow": flow, "reason": reason})
+}
+
+/// R3, R5, R7: under `important` the pick is kept until the agent stops; the
+/// job then restarts on the picked flow with its start command and the reason,
+/// and `Job.triage` records who chose.
+#[tokio::test]
+async fn triage_pick_switches_the_flow_at_the_stop() {
+    let t = setup_flow("auto").await;
+    act(&t, level("important")).await.unwrap();
+    let md = std::fs::read_to_string(t.wt.path().join(".xherd/instructions.md")).unwrap();
+    assert!(md.contains("Flow: xherd / auto"), "{md}");
+
+    let r = xap(&t, "t1", "triage.pick", pick("a stack trace", "bugfix"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], true);
+    let events = t.d.store.events(&t.a.id, 50).await.unwrap();
+    let ev = events.iter().find(|e| e.kind == "triage-picked").unwrap();
+    let p = ev.payload.as_ref().unwrap();
+    assert_eq!(
+        (p["by"].as_str(), p["flow"].as_str()),
+        (Some("agent"), Some("bugfix"))
+    );
+    assert_eq!(p["reason"], "a stack trace");
+    // Not applied before the stop.
+    let a = get(&t).await;
+    assert_eq!(a.flow.as_deref(), Some("auto"));
+    assert!(a.gate.is_none());
+    let tr = a.triage.unwrap();
+    assert_eq!(
+        (tr.flow.as_str(), tr.by),
+        ("bugfix", xherd_core::job::PickedBy::Agent)
+    );
+
+    // A replay of the same call changes nothing.
+    let r = xap(&t, "t1", "triage.pick", pick("a stack trace", "bugfix"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], false);
+
+    stop(&t, 1).await;
+    let a = get(&t).await;
+    assert_eq!(a.flow.as_deref(), Some("bugfix"));
+    assert_eq!(a.stage.as_deref(), Some("analysis"));
+    // A new session: queued, or already started again.
+    assert!(
+        matches!(a.status, Status::Queued | Status::Running),
+        "{}",
+        a.status
+    );
+    let prompt = a.next_prompt.unwrap();
+    assert!(prompt.starts_with("/xherd:bugfix"), "{prompt}");
+    assert!(prompt.contains("a stack trace"), "{prompt}");
+    let md = std::fs::read_to_string(t.wt.path().join(".xherd/instructions.md")).unwrap();
+    assert!(md.contains("Flow: xherd / bugfix"), "{md}");
+    assert!(!md.contains("## Triage"), "{md}");
+}
+
+/// R6, R9: under `ask` the pick waits at a `flow-pick` gate for the user.
+#[tokio::test]
+async fn triage_pick_under_ask_opens_a_flow_pick_gate() {
+    let t = setup_flow("auto").await;
+    xap(&t, "t1", "triage.pick", pick("small change", "quick"))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    let a = get(&t).await;
+    assert_eq!(a.flow.as_deref(), Some("auto"));
+    assert_eq!(a.status, Status::WaitingInput);
+    let Some(Gate::FlowPick { flow, reason, .. }) = &a.gate else {
+        panic!("{:?}", a.gate)
+    };
+    assert_eq!((flow.as_str(), reason.as_str()), ("quick", "small change"));
+}
+
+#[tokio::test]
+async fn triage_pick_is_refused_outside_its_cases() {
+    let t = setup_flow("auto").await;
+    for (id, flow, reason, code) in [
+        ("e1", "nope", "x", "unknown_flow"),
+        ("e2", "none", "x", "unknown_flow"),
+        ("e3", "auto", "x", "unknown_flow"),
+        ("e4", "bugfix", "  ", "reason_missing"),
+    ] {
+        let e = xap(&t, id, "triage.pick", pick(reason, flow))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, code, "{flow}: {e:?}");
+    }
+    assert!(get(&t).await.triage.is_none());
+
+    let t = setup_flow("feature").await;
+    let e = xap(&t, "e5", "triage.pick", pick("x", "bugfix"))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_triage", "{e:?}");
+}
+
+/// R6, R10: the agent asks, the user's pick decides: the job moves to the
+/// flow with its start command and `Job.triage` records the user.
+#[tokio::test]
+async fn pick_flow_answers_a_triage_question() {
+    let t = setup_flow("auto").await;
+    xap(&t, "q1", "ask", json!({"text": "bug or feature?"}))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    assert!(matches!(get(&t).await.gate, Some(Gate::Question { .. })));
+
+    let a = t.d.pick_flow("SC-1", "bugfix", None).await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("bugfix"));
+    assert_eq!(a.stage.as_deref(), Some("analysis"));
+    assert!(a.gate.is_none());
+    let tr = a.triage.unwrap();
+    assert_eq!(
+        (tr.flow.as_str(), tr.by),
+        ("bugfix", xherd_core::job::PickedBy::User)
+    );
+    assert!(a.next_prompt.unwrap().starts_with("/xherd:bugfix"));
+    let events = t.d.store.events(&t.a.id, 50).await.unwrap();
+    let ev = events.iter().find(|e| e.kind == "triage-picked").unwrap();
+    let p = ev.payload.as_ref().unwrap();
+    assert_eq!(p["by"], "user");
+    assert_eq!(p["reason"], "the user chose it");
+
+    // The choice is made: a second pick is refused.
+    let e = t.d.pick_flow("SC-1", "quick", None).await.unwrap_err();
+    assert_eq!(e.code, "not_triage", "{e}");
+}
+
+/// R6, R7, R10: a `FlowPick` gate is confirmed with the same flow (keeping the
+/// agent's reason) or settled with another one; approving it is refused.
+#[tokio::test]
+async fn pick_flow_settles_a_flow_pick_gate() {
+    let t = setup_flow("auto").await;
+    xap(&t, "t1", "triage.pick", pick("small change", "quick"))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    let e = act(&t, approve(None)).await.unwrap_err();
+    assert_eq!(e.code, "use_pick_flow", "{e}");
+
+    let a = t.d.pick_flow("SC-1", "quick", None).await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("quick"));
+    assert!(a.gate.is_none());
+    let prompt = a.next_prompt.unwrap();
+    assert!(prompt.starts_with("/xherd:quick"), "{prompt}");
+    assert!(prompt.contains("small change"), "{prompt}");
+
+    let t = setup_flow("auto").await;
+    xap(&t, "t1", "triage.pick", pick("small change", "quick"))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    let a = t.d.pick_flow("SC-1", "feature", None).await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("feature"));
+    assert_eq!(a.stage.as_deref(), Some("spec"));
+    let tr = a.triage.unwrap();
+    assert_eq!(
+        (tr.flow.as_str(), tr.by),
+        ("feature", xherd_core::job::PickedBy::User)
+    );
+}
+
+/// R6: only an `auto` job that waits can be given a flow, and only a flow of
+/// the pack that is not `auto`.
+#[tokio::test]
+async fn pick_flow_is_refused_outside_its_cases() {
+    let t = setup().await;
+    stop(&t, 1).await;
+    let e = t.d.pick_flow("SC-1", "bugfix", None).await.unwrap_err();
+    assert_eq!(e.code, "not_triage", "{e}");
+
+    let t = setup_flow("auto").await;
+    let e = t.d.pick_flow("SC-1", "bugfix", None).await.unwrap_err();
+    assert_eq!(e.code, "not_allowed", "{e}");
+    stop(&t, 1).await;
+    let e = t.d.pick_flow("SC-1", "auto", None).await.unwrap_err();
+    assert_eq!(e.code, "unknown_flow", "{e}");
+    let e = t.d.pick_flow("SC-1", "nope", None).await.unwrap_err();
+    assert!(e.code == "unknown_flow" || e.code == "not_allowed", "{e}");
+    assert_eq!(get(&t).await.flow.as_deref(), Some("auto"));
+}
+
+/// R6 (F01): a pick whose pending switch was lost (a daemon restart between
+/// the pick and the stop) leaves the job on `auto` with `triage` set and no
+/// gate: the user's `pick-flow` and the agent's repeated pick still work.
+#[tokio::test]
+async fn a_lost_pending_pick_does_not_strand_an_auto_job() {
+    let lost = |a: &mut Job| {
+        a.triage = Some(xherd_core::job::TriagePick {
+            pack: "xherd".into(),
+            flow: "bugfix".into(),
+            reason: "a stack trace".into(),
+            by: xherd_core::job::PickedBy::Agent,
+        })
+    };
+    let t = setup_tweaked(json!({"freshSessions": true}), None, None, "auto", lost).await;
+    stop(&t, 1).await;
+    let a = t.d.pick_flow("SC-1", "bugfix", None).await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("bugfix"));
+    assert_eq!(a.triage.unwrap().by, xherd_core::job::PickedBy::User);
+
+    let t = setup_tweaked(json!({"freshSessions": true}), None, None, "auto", lost).await;
+    act(&t, level("important")).await.unwrap();
+    let r = xap(&t, "t1", "triage.pick", pick("a stack trace", "bugfix"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], true);
+    stop(&t, 1).await;
+    assert_eq!(get(&t).await.flow.as_deref(), Some("bugfix"));
+}
+
+/// R4: instructions.md of an `auto` job lists the flows to pick from.
+#[tokio::test]
+async fn an_auto_job_lists_the_flows_it_may_pick() {
+    let t = setup_flow("auto").await;
+    act(&t, level("important")).await.unwrap();
+    let md = std::fs::read_to_string(t.wt.path().join(".xherd/instructions.md")).unwrap();
+    assert!(md.contains("## Triage"), "{md}");
+    for f in ["bugfix", "feature", "quick"] {
+        assert!(md.contains(&format!("- `{f}`:")), "{f}: {md}");
+    }
+    assert!(!md.contains("- `auto`:"), "{md}");
+}
+
 #[tokio::test]
 async fn a_file_too_large_to_scan_holds_a_commit() {
     let t = setup().await;
