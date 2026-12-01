@@ -166,6 +166,9 @@ pub enum UserAction {
     /// Merge the PR's base into its branch (#139, R14): a new session with
     /// the pack's `conflicts` command.
     ResolveConflicts,
+    /// Fix the failing checks of the PR (R5): a new session with the pack's
+    /// `ci-fix` command. `Daemon::fix_checks` wrote `ci-failures.json` first.
+    FixChecks,
     /// A job that stopped without a remote has one now (R9): a new session
     /// with the ship command. `Daemon::set_origin` added and pushed it first.
     ShipAgain,
@@ -3684,6 +3687,10 @@ impl Actor {
                 self.resolve_conflicts().await?;
                 "user.resolve-conflicts"
             }
+            UserAction::FixChecks => {
+                self.fix_checks().await?;
+                "user.fix-checks"
+            }
             UserAction::ShipAgain => {
                 self.ship_again().await?;
                 "user.ship-again"
@@ -4260,6 +4267,35 @@ impl Actor {
         self.resume_session = None;
         self.job.ask_hold = None;
         self.job.fire(Trigger::ResolveConflicts, self.now());
+        Ok(())
+    }
+
+    /// Fix failing checks (R5): a clean session with the pack's `ci-fix`
+    /// command, which reads `ci-failures.json`. The daemon checked the job
+    /// first; the actor checks it again, and that the flow has the command.
+    async fn fix_checks(&mut self) -> Result<(), ActionError> {
+        if let Some((code, message)) = xherd_core::pr::fix_checks_refusal(&self.job) {
+            return Err(refuse(code, message));
+        }
+        let name = self.job.name.clone();
+        let no_command = || {
+            refuse(
+                "not_allowed",
+                format!("{name}'s flow has no command to fix failing checks"),
+            )
+        };
+        let Some(command) = self.pack_command_with("ciFix", &[]) else {
+            return Err(no_command());
+        };
+        if self.job.status == Status::Idle {
+            self.end_session().await;
+        }
+        self.job.pause_requested_at = None;
+        self.job.next_prompt = Some(command);
+        // A clean session: the fix needs no earlier conversation.
+        self.resume_session = None;
+        self.job.ask_hold = None;
+        self.job.fire(Trigger::FixChecks, self.now());
         Ok(())
     }
 

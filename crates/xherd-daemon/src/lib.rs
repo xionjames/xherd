@@ -291,7 +291,25 @@ pub struct Daemon {
     /// Bumped on every revocation of a session, device or user token; open
     /// websockets re-check their credential when it changes (#230, R9).
     pub revocations: Arc<tokio::sync::watch::Sender<u64>>,
+    /// The host plugins, as the actors have them (a failed check's log is
+    /// fetched here, outside the actor).
+    pub hosts: Vec<Arc<xherd_plugin::host::Host>>,
 }
+
+/// A failed check's log for the UI (R3): the tail, or why there is none.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckLog {
+    /// The readable tail (`pr::log_tail`); host text, untrusted.
+    pub log: Option<String>,
+    /// Lines or bytes were cut from the start.
+    pub truncated: bool,
+    /// Why there is no log.
+    pub reason: Option<String>,
+}
+
+/// Checks whose log goes to the agent in one "Fix failing checks" (R6).
+const FIX_CHECKS_MAX: usize = 5;
 
 /// `GET /runtimes/{name}/models`.
 #[derive(Debug, Default, serde::Serialize)]
@@ -462,7 +480,7 @@ impl Daemon {
             sup: tokio::sync::mpsc::unbounded_channel().0, // replaced by the supervisor
             packs: packs.clone(),
             git: xherd_git::Git::new("git"),
-            hosts,
+            hosts: hosts.clone(),
             secrets: paths.secrets(),
             toolchains: Arc::new(toolchains),
             runtimes: runtimes.clone(),
@@ -518,6 +536,7 @@ impl Daemon {
             revocations: Arc::new(tokio::sync::watch::channel(0).0),
             chat: chat_hubs,
             runtimes,
+            hosts,
         };
         // A host removed while the daemon was down loses its sessions (R4a).
         d.revoke_untrusted_sessions().await?;
@@ -702,6 +721,117 @@ impl Daemon {
             ));
         }
         Ok(job)
+    }
+
+    /// The tail of a failed check's log (R3), asked of the host plugin of the
+    /// worktree's remote. A host that cannot say gives `log: null` and a
+    /// `reason`, not an error.
+    async fn fetch_check_log(
+        &self,
+        wd: &std::path::Path,
+        pr_url: &str,
+        check: &xherd_core::pr::CheckRun,
+    ) -> CheckLog {
+        let none = |reason: &str| CheckLog {
+            log: None,
+            truncated: false,
+            reason: Some(reason.to_string()),
+        };
+        let remote = actor::origin_host(wd).await;
+        let settings = self.settings.get();
+        let Some(host) = actor::pick_host(
+            &self.hosts,
+            &settings.git_hosts,
+            &settings.disabled_plugins,
+            remote.as_deref(),
+        )
+        .map(|h| {
+            actor::with_git_token(
+                h,
+                remote.as_deref(),
+                &settings.git_hosts,
+                &self.paths.secrets(),
+            )
+        }) else {
+            return none("no host plugin is available for this remote");
+        };
+        match host.pr_check_log(wd, pr_url, check).await {
+            Ok(Some(raw)) => {
+                let (log, truncated) = xherd_core::pr::log_tail(&raw);
+                if log.is_empty() {
+                    none("the log is empty")
+                } else {
+                    CheckLog {
+                        log: Some(log),
+                        truncated,
+                        reason: None,
+                    }
+                }
+            }
+            Ok(None) => none("the host has no log for this check"),
+            Err(e) => none(&e.to_string()),
+        }
+    }
+
+    /// `GET …/checks/log?name=` (R3): the log tail of one check of the job's
+    /// pull request.
+    pub async fn check_log(&self, who: &str, name: &str) -> Result<CheckLog, ActionError> {
+        let job = self.action(who, UserAction::Get).await?;
+        let Some(pr_url) = job.pr_url.as_deref() else {
+            return Err(action_error(
+                "no_pr",
+                format!("{} has no pull request", job.name),
+            ));
+        };
+        let wd = workdir_of(&job)?;
+        let Some(check) = job.pr_checks.iter().find(|c| c.name == name) else {
+            return Err(action_error(
+                "unknown_check",
+                format!("{} has no check named {name}", job.name),
+            ));
+        };
+        Ok(self.fetch_check_log(wd, pr_url, check).await)
+    }
+
+    /// Fix failing checks (R5, R6, R8): after the shared precheck, the logs of
+    /// at most five failing checks go to `.xherd/spec/ci-failures.json`
+    /// (`{name, link, log, truncated}`, each log wrapped as untrusted data,
+    /// `log: null` when the fetch failed) and the actor starts a clean session
+    /// with the pack's `ci-fix` command. User only, never autonomy.
+    pub async fn fix_checks(&self, who: &str) -> Result<Job, ActionError> {
+        let job = self.action(who, UserAction::Get).await?;
+        if let Some((code, message)) = xherd_core::pr::fix_checks_refusal(&job) {
+            return Err(action_error(code, message));
+        }
+        let (Some(pr_url), wd) = (job.pr_url.as_deref(), workdir_of(&job)?) else {
+            return Err(action_error(
+                "no_pr",
+                format!("{} has no pull request to update", job.name),
+            ));
+        };
+        let mut failures = Vec::new();
+        for check in xherd_core::pr::failing_checks(&job)
+            .into_iter()
+            .take(FIX_CHECKS_MAX)
+        {
+            let got = self.fetch_check_log(wd, pr_url, check).await;
+            failures.push(serde_json::json!({
+                "name": check.name,
+                "link": check.link,
+                "log": got.log.map(|l| {
+                    xherd_core::untrusted::wrap(&format!("CI log of {}", check.name), &l)
+                }),
+                "truncated": got.truncated,
+            }));
+        }
+        let dir = wd.join(xherd_flow::xap::SPEC_DIR);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| action_error("io", format!("ci-failures.json: {e}")))?;
+        let text = serde_json::to_string_pretty(&serde_json::json!({ "checks": failures }))
+            .map_err(|e| action_error("io", e.to_string()))?;
+        xherd_core::paths::write_atomic(&dir.join("ci-failures.json"), text.as_bytes(), None)
+            .map_err(|e| action_error("io", format!("ci-failures.json: {e}")))?;
+        self.action(who, UserAction::FixChecks).await
     }
 
     /// Add `origin` to a job's repository, push its base and ship again (R9).
