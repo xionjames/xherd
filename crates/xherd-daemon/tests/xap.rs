@@ -4693,6 +4693,17 @@ async fn check_log_gives_the_tail_or_the_reason() {
         t.d.check_log("SC-1", "nope").await.unwrap_err().code,
         "unknown_check"
     );
+    // A passing check has no log to show (R3).
+    assert_eq!(
+        t.d.check_log("SC-1", "docs").await.unwrap_err().code,
+        "not_failing"
+    );
+    // The wire shape: {name, log, truncated} or {name, log: null, reason}.
+    let v = serde_json::to_value(&ok).unwrap();
+    assert_eq!(v["name"], "build");
+    assert!(v.get("reason").is_none(), "{v}");
+    let v = serde_json::to_value(&none).unwrap();
+    assert!(v["log"].is_null() && v.get("truncated").is_none(), "{v}");
 }
 
 #[tokio::test]

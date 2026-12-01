@@ -300,11 +300,15 @@ pub struct Daemon {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckLog {
+    /// The check's name.
+    pub name: String,
     /// The readable tail (`pr::log_tail`); host text, untrusted.
     pub log: Option<String>,
-    /// Lines or bytes were cut from the start.
+    /// Lines or bytes were cut from the start (only with a log).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// Why there is no log.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 
@@ -733,6 +737,7 @@ impl Daemon {
         check: &xherd_core::pr::CheckRun,
     ) -> CheckLog {
         let none = |reason: &str| CheckLog {
+            name: check.name.clone(),
             log: None,
             truncated: false,
             reason: Some(reason.to_string()),
@@ -762,6 +767,7 @@ impl Daemon {
                     none("the log is empty")
                 } else {
                     CheckLog {
+                        name: check.name.clone(),
                         log: Some(log),
                         truncated,
                         reason: None,
@@ -790,6 +796,12 @@ impl Daemon {
                 format!("{} has no check named {name}", job.name),
             ));
         };
+        if check.bucket != "fail" {
+            return Err(action_error(
+                "not_failing",
+                format!("check {name} is not failing"),
+            ));
+        }
         Ok(self.fetch_check_log(wd, pr_url, check).await)
     }
 
