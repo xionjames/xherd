@@ -234,6 +234,75 @@ impl Host {
         Ok(snap)
     }
 
+    /// `pr-check-log {url, check, worktree} → {log}|null` (R-301): the text
+    /// of a failed check's log, untrimmed (the caller cuts it with
+    /// `pr::log_tail`). `None` when the host has no log for it: a check with
+    /// no job link, a plugin without the command, a host with no pull request
+    /// support, an empty log. Built-in `github` asks `gh run view --log-failed`
+    /// for the job in the check's link.
+    pub async fn pr_check_log(
+        &self,
+        dir: &Path,
+        url: &str,
+        check: &CheckRun,
+    ) -> Result<Option<String>, PluginError> {
+        let name = "pr-check-log";
+        let non_empty = |s: String| (!s.trim().is_empty()).then_some(s);
+        if self.is_gitlab() {
+            return Ok(None);
+        }
+        if !self.plugin.builtin() {
+            if !self.plugin.manifest.commands.contains_key(name) {
+                return Ok(None);
+            }
+            let v = run_command(
+                &self.plugin,
+                name,
+                json!({"url": url, "check": check.name, "worktree": dir}),
+                &self.ctx,
+            )
+            .await?;
+            return match &v {
+                Value::Null => Ok(None),
+                Value::Object(o) => match o.get("log") {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(Value::String(l)) => Ok(non_empty(l.clone())),
+                    Some(_) => Err(self.shape(name, "log is not a string")),
+                },
+                _ => Err(self.shape(name, "expected {log} or null")),
+            };
+        }
+        if self.plugin.name() != GITHUB {
+            return Ok(None);
+        }
+        let Some((repo, run, job)) = check.link.as_deref().and_then(actions_job) else {
+            return Ok(None);
+        };
+        let gh = self
+            .ctx
+            .settings
+            .get("gh")
+            .and_then(Value::as_str)
+            .unwrap_or("gh");
+        let out = self
+            .gh(
+                gh,
+                dir,
+                &[
+                    "run",
+                    "view",
+                    &run,
+                    "--job",
+                    &job,
+                    "--log-failed",
+                    "-R",
+                    &repo,
+                ],
+            )
+            .await?;
+        Ok(non_empty(String::from_utf8_lossy(&out).into_owned()))
+    }
+
     /// `pr-comments {url}` (R-304): every comment on the pull request at
     /// `url`: line comments, review texts and the conversation. Built-in
     /// `github` reads three endpoints through `gh api`.
@@ -583,6 +652,26 @@ pub fn parse_pr_url(url: &str) -> Option<(String, String, String, u64)> {
         .map(|n| (host.into(), owner.into(), repo.into(), n))
 }
 
+/// `https://host/owner/repo/actions/runs/<run>/job/<job>` → (`host/owner/repo`,
+/// run, job): what `gh run view` needs for one job's log. Plain names and
+/// numeric ids only: they become arguments.
+fn actions_job(link: &str) -> Option<(String, String, String)> {
+    let rest = link.strip_prefix("https://")?;
+    let path = rest.split(['?', '#']).next()?;
+    let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    let [host, owner, repo, "actions", "runs", run, "job", job] = parts[..] else {
+        return None;
+    };
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+    };
+    let id = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    (plain(host) && plain(owner) && plain(repo) && id(run) && id(job))
+        .then(|| (format!("{host}/{owner}/{repo}"), run.into(), job.into()))
+}
+
 /// The API path that answers comment `to` (`review-comment:11`, `issue:12`,
 /// `review:13`): a reply in the thread of a line comment, else a new comment
 /// in the conversation.
@@ -691,6 +780,152 @@ mod tests {
         assert_eq!(parse_pr_url("https://github.com/a/b/issues/7"), None);
         assert_eq!(parse_pr_url("https://github.com/a/b c/pull/7"), None);
         assert_eq!(parse_pr_url("https://github.com/a/../pull/x"), None);
+    }
+
+    #[test]
+    fn actions_links_name_the_job() {
+        assert_eq!(
+            actions_job("https://github.com/acme/app/actions/runs/123/job/456"),
+            Some(("github.com/acme/app".into(), "123".into(), "456".into()))
+        );
+        assert!(actions_job("https://ghe.corp/a/b/actions/runs/1/job/2?pr=7").is_some());
+        for bad in [
+            "https://github.com/a/b/actions/runs/1",
+            "https://github.com/a/b/actions/runs/x/job/2",
+            "https://github.com/a/b/actions/runs/1/job/-2",
+            "https://github.com/a/b c/actions/runs/1/job/2",
+            "http://github.com/a/b/actions/runs/1/job/2",
+            "https://ci.example/build/9",
+        ] {
+            assert_eq!(actions_job(bad), None, "{bad}");
+        }
+    }
+
+    fn failed(link: Option<&str>) -> CheckRun {
+        CheckRun {
+            name: "test".into(),
+            bucket: "fail".into(),
+            workflow: None,
+            link: link.map(Into::into),
+        }
+    }
+
+    /// The log comes from `gh run view --log-failed` for the job in the link;
+    /// a link that is not an Actions job never reaches `gh`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn github_check_log_is_asked_for_the_job_in_the_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let calls = d.path().join("calls");
+        let bin = d.path().join("gh");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {}\ncase \"$*\" in *\"--job 9 \"*) ;; *) echo 'job\tstep\tboom' ;; esac\n",
+                calls.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let reg = crate::Registry::load(crate::builtins(), d.path());
+        let mut ctx = crate::Context::default();
+        ctx.settings
+            .insert("gh".into(), bin.to_str().unwrap().into());
+        let host = Host {
+            plugin: reg.get("github").unwrap().clone(),
+            ctx,
+        };
+        let url = "https://github.com/acme/app/pull/7";
+        let link = "https://github.com/acme/app/actions/runs/123/job/456";
+        let log = host
+            .pr_check_log(d.path(), url, &failed(Some(link)))
+            .await
+            .unwrap();
+        assert_eq!(log.as_deref(), Some("job\tstep\tboom\n"));
+        let seen = std::fs::read_to_string(&calls).unwrap();
+        assert!(
+            seen.contains("run view 123 --job 456 --log-failed -R github.com/acme/app"),
+            "{seen}"
+        );
+        // Empty output is no log.
+        let empty = "https://github.com/acme/app/actions/runs/1/job/9";
+        let log = host
+            .pr_check_log(d.path(), url, &failed(Some(empty)))
+            .await
+            .unwrap();
+        assert_eq!(log, None);
+        // No link, or a link to another CI: no call.
+        let before = std::fs::read_to_string(&calls).unwrap();
+        for link in [None, Some("https://ci.example/build/9")] {
+            let log = host
+                .pr_check_log(d.path(), url, &failed(link))
+                .await
+                .unwrap();
+            assert_eq!(log, None);
+        }
+        assert_eq!(std::fs::read_to_string(&calls).unwrap(), before);
+    }
+
+    /// A plugin answers `{log}`; one without the command has no log.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_plugin_check_log_needs_the_command() {
+        let d = tempfile::tempdir().unwrap();
+        let host = |commands: &str| Host {
+            plugin: Plugin {
+                manifest: crate::Manifest::parse(&format!(
+                    r#"{{"name": "acme-host", "kind": "host", "version": "0.1.0"{commands}}}"#
+                ))
+                .unwrap(),
+                root: Some(d.path().to_path_buf()),
+            },
+            ctx: crate::Context::default(),
+        };
+        let url = "https://ci.example/pr/7";
+        let none = host("");
+        let log = none
+            .pr_check_log(d.path(), url, &failed(None))
+            .await
+            .unwrap();
+        assert_eq!(log, None);
+        let ask = |out: &str| {
+            let commands = json!({"pr-check-log": ["sh", "-c", "echo \"$0\"", out]});
+            host(&format!(r#", "commands": {commands}"#))
+        };
+        let log = ask(r#"{"log": "boom"}"#)
+            .pr_check_log(d.path(), url, &failed(None))
+            .await
+            .unwrap();
+        assert_eq!(log.as_deref(), Some("boom"));
+        for out in ["null", r#"{"log": null}"#, r#"{"log": "  "}"#] {
+            let log = ask(out)
+                .pr_check_log(d.path(), url, &failed(None))
+                .await
+                .unwrap();
+            assert_eq!(log, None, "{out}");
+        }
+        let bad = ask(r#"{"log": 3}"#)
+            .pr_check_log(d.path(), url, &failed(None))
+            .await;
+        assert!(bad.is_err());
+    }
+
+    #[tokio::test]
+    async fn bitbucket_has_no_check_log_and_no_error() {
+        let d = tempfile::tempdir().unwrap();
+        let reg = crate::Registry::load(crate::builtins(), d.path());
+        let host = Host {
+            plugin: reg.get("bitbucket").unwrap().clone(),
+            ctx: crate::Context::default(),
+        };
+        let link = "https://bitbucket.org/a/b/actions/runs/1/job/2";
+        let url = "https://bitbucket.org/a/b/pull-requests/1";
+        let log = host
+            .pr_check_log(d.path(), url, &failed(Some(link)))
+            .await
+            .unwrap();
+        assert_eq!(log, None);
     }
 
     #[test]
