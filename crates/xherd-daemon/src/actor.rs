@@ -2625,7 +2625,7 @@ impl Actor {
             self.log(
                 None,
                 "triage-picked",
-                Some(json!({"pack": pack_name, "flow": flow, "by": "agent"})),
+                Some(json!({"pack": pack_name, "flow": flow, "by": "agent", "reason": reason})),
             )
             .await;
             self.commit(before).await;
@@ -4478,13 +4478,13 @@ impl Actor {
         self.job.triage = Some(xherd_core::job::TriagePick {
             pack: pack_name.to_string(),
             flow: flow_name.to_string(),
-            reason,
+            reason: reason.clone(),
             by: xherd_core::job::PickedBy::User,
         });
         self.log(
             None,
             "triage-picked",
-            Some(json!({"pack": pack_name, "flow": flow_name, "by": "user"})),
+            Some(json!({"pack": pack_name, "flow": flow_name, "by": "user", "reason": reason})),
         )
         .await;
         self.switch_flow(

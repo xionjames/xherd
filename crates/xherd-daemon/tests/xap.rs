@@ -2284,6 +2284,14 @@ async fn triage_pick_switches_the_flow_at_the_stop() {
         .await
         .unwrap();
     assert_eq!(r["changed"], true);
+    let events = t.d.store.events(&t.a.id, 50).await.unwrap();
+    let ev = events.iter().find(|e| e.kind == "triage-picked").unwrap();
+    let p = ev.payload.as_ref().unwrap();
+    assert_eq!(
+        (p["by"].as_str(), p["flow"].as_str()),
+        (Some("agent"), Some("bugfix"))
+    );
+    assert_eq!(p["reason"], "a stack trace");
     // Not applied before the stop.
     let a = get(&t).await;
     assert_eq!(a.flow.as_deref(), Some("auto"));
@@ -2379,6 +2387,11 @@ async fn pick_flow_answers_a_triage_question() {
         ("bugfix", xherd_core::job::PickedBy::User)
     );
     assert!(a.next_prompt.unwrap().starts_with("/xherd:bugfix"));
+    let events = t.d.store.events(&t.a.id, 50).await.unwrap();
+    let ev = events.iter().find(|e| e.kind == "triage-picked").unwrap();
+    let p = ev.payload.as_ref().unwrap();
+    assert_eq!(p["by"], "user");
+    assert_eq!(p["reason"], "the user chose it");
 
     // The choice is made: a second pick is refused.
     let e = t.d.pick_flow("SC-1", "quick", None).await.unwrap_err();
