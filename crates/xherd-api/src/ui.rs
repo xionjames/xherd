@@ -45,3 +45,21 @@ pub async fn index() -> Response {
 pub async fn asset(Path(rest): Path<String>) -> Response {
     file(&format!("assets/{rest}")).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
+
+/// The files the installed app needs before it can sign in (manifest, worker,
+/// icons); everything else at the root is a 404, never a file of `ui/dist`.
+const ROOT_FILES: [&str; 6] = [
+    "manifest.webmanifest",
+    "sw.js",
+    "icon.svg",
+    "icon-180.png",
+    "icon-192.png",
+    "icon-512.png",
+];
+
+pub async fn root_file(Path(name): Path<String>) -> Response {
+    if !ROOT_FILES.contains(&name.as_str()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    file(&name).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+}

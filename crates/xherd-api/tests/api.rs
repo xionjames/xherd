@@ -4153,3 +4153,50 @@ async fn push_revoking_a_device_removes_its_subscription() {
     }
     assert_eq!(left, 0);
 }
+
+#[tokio::test]
+async fn root_file_serves_the_app_files_without_credentials() {
+    let (_dir, d, _a) = setup().await;
+    let remote = xherd_api::router(d.clone())
+        .layer(MockConnectInfo(SocketAddr::from(([192, 168, 1, 5], 5555))));
+    let types = [
+        ("manifest.webmanifest", "application/manifest+json"),
+        ("sw.js", "text/javascript"),
+        ("icon.svg", "image/svg+xml"),
+        ("icon-180.png", "image/png"),
+        ("icon-192.png", "image/png"),
+        ("icon-512.png", "image/png"),
+    ];
+    for (name, mime) in types {
+        let (s, h, body) = fetch(remote.clone(), &format!("/{name}")).await;
+        assert_eq!(s, StatusCode::OK, "{name}");
+        let ct = h["content-type"].to_str().unwrap();
+        assert!(ct.starts_with(mime), "{name}: {ct}");
+        assert_eq!(h["cache-control"], "no-cache", "{name}");
+        assert!(!body.is_empty(), "{name}");
+    }
+    // A proxied request needs no credential either.
+    let req = get("/sw.js")
+        .header("x-forwarded-for", "100.64.0.7")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        remote.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::OK
+    );
+    // The manifest names icons that are served.
+    let (_, _, body) = fetch(remote.clone(), "/manifest.webmanifest").await;
+    let m: Value = serde_json::from_slice(&body).unwrap();
+    for icon in m["icons"].as_array().unwrap() {
+        let src = icon["src"].as_str().unwrap();
+        assert_eq!(fetch(remote.clone(), src).await.0, StatusCode::OK, "{src}");
+    }
+    // Nothing else at the root is served.
+    for other in ["/index.html", "/secrets.json", "/config.json", "/nope.png"] {
+        assert_eq!(
+            fetch(remote.clone(), other).await.0,
+            StatusCode::NOT_FOUND,
+            "{other}"
+        );
+    }
+}
