@@ -285,6 +285,9 @@ pub struct ApiError {
 const CLEAR_SESSION_COOKIE: &str =
     "xherd_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0";
 
+/// Max-Age of the device cookie: 10 years, so only the daemon's idle rule ends a device.
+const DEVICE_COOKIE_SECS: u64 = 315_360_000;
+
 /// `Set-Cookie` value that removes the device cookie.
 const CLEAR_DEVICE_COOKIE: &str =
     "xherd_device=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0";
@@ -1246,9 +1249,11 @@ async fn redeem_pair(
                 e.into()
             }
         })?;
+    // R9b: idleness is enforced by the daemon (DEVICE_IDLE_DAYS since last use), so the
+    // cookie must outlive it: a fixed 90-day Max-Age would expire a phone used daily.
     let cookie = format!(
         "xherd_device={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={}",
-        DEVICE_IDLE_DAYS * 86_400
+        DEVICE_COOKIE_SECS
     );
     let mut res = Json(json!({"ok": true})).into_response();
     let h = res.headers_mut();

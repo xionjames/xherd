@@ -63,7 +63,7 @@ A paired device has the `steer` scope: the `xherd_device` cookie from `POST /pai
 | Method and path | Does |
 |---|---|
 | `POST /devices/pair` | Full rights only. Body `{host?}` (a trusted host; the first by default). Makes the one live pairing code, replacing the last: `{code, url, host, expiresAt, qrSvg}` (`url` is `https://<host>/#/pair/<code>`, `qrSvg` an SVG of it). Valid for 10 minutes. Refused with `no_trusted_host`, `unknown_host` |
-| `POST /pair` | Body `{code, name}` (`name` 1–40 characters). Needs a proxied request with a matching `Origin` and no credential (403 `not_proxied`, 403 `bad_origin`); cookies on the request are ignored. Consumes the code and answers `{ok: true}`, setting `xherd_device` (`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=7776000`) and clearing `xherd_session`. 401 `bad_code` (wrong, expired or for another host; counts toward the failure limiter), 400 `bad_name` (the code is kept), 429 `too_many_attempts` |
+| `POST /pair` | Body `{code, name}` (`name` 1–40 characters). Needs a proxied request with a matching `Origin` and no credential (403 `not_proxied`, 403 `bad_origin`); cookies on the request are ignored. Consumes the code and answers `{ok: true}`, setting `xherd_device` (`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=315360000`, ten years: the daemon ends a device after 90 idle days) and clearing `xherd_session`. 401 `bad_code` (wrong, expired or for another host; counts toward the failure limiter), 400 `bad_name` (the code is kept), 429 `too_many_attempts` |
 | `GET /devices` | `{devices: [{id, name, host, pairedAt, lastSeen?}]}` |
 | `DELETE /devices/{id}` | Revoke a device and close its websockets. 404 `unknown_device` |
 

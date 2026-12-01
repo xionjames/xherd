@@ -75,7 +75,7 @@ A phone does not need your user token. Pair it with a one-time code and it gets 
 
 The code works once, for 10 minutes, and only for the host it was made for. A new code replaces the previous one. The code lives in memory only: restarting the daemon drops it. A wrong code counts toward the same limit as wrong sign-in tokens (five in a minute, then 429 for a minute).
 
-The phone's browser keeps the pairing in a cookie (`xherd_device`: `HttpOnly`, `Secure`, `SameSite=Strict`, 90 days). A device unused for 90 days is revoked the next time it is used. If a browser holds both a session and a device cookie, the device (fewer rights) wins.
+The phone's browser keeps the pairing in a cookie (`xherd_device`: `HttpOnly`, `Secure`, `SameSite=Strict`, kept for years). A device unused for 90 days is revoked the next time it is used. If a browser holds both a session and a device cookie, the device (fewer rights) wins.
 
 ## Take access away
 

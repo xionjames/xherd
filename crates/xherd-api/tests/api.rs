@@ -3690,7 +3690,7 @@ async fn a_code_pairs_a_device_and_the_cookie_steers() {
         "Secure",
         "SameSite=Strict",
         "Path=/",
-        "Max-Age=7776000",
+        "Max-Age=315360000",
     ] {
         assert!(device.contains(attr), "{attr} in {device}");
     }
