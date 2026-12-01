@@ -83,8 +83,10 @@ pub fn spawn(d: Daemon) -> tokio::task::JoinHandle<()> {
     let mut rx = d.hub.subscribe();
     tokio::spawn(async move {
         loop {
-            let (kind, text) = match rx.recv().await {
-                Ok(Change::Notify { kind, text, .. }) => (kind, text),
+            let (job_id, kind, text) = match rx.recv().await {
+                Ok(Change::Notify {
+                    job_id, kind, text, ..
+                }) => (job_id, kind, text),
                 Ok(_) | Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => return,
             };
@@ -96,6 +98,11 @@ pub fn spawn(d: Daemon) -> tokio::task::JoinHandle<()> {
             {
                 tracing::warn!(err = %e, "desktop notification failed");
             }
+            // Web Push to the paired phones (R12); the hub's notices are
+            // already filtered by `mutedNotifications`.
+            let pd = d.clone();
+            let (pj, pk, pt) = (job_id, kind.clone(), text.clone());
+            tokio::spawn(async move { crate::push::send_all(&pd, &pj, &pk, &pt).await });
             let Some(url) = endpoint(c.ntfy_server.as_deref(), c.ntfy_topic.as_deref()) else {
                 continue;
             };

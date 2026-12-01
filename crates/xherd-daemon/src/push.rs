@@ -325,6 +325,105 @@ impl crate::Daemon {
     }
 }
 
+/// The `sub` claim of the VAPID token: a project URL, never a person's address.
+const VAPID_SUB: &str = "https://github.com/xherd/xherd";
+
+/// Largest payload before encryption (R12); `MAX_PLAINTEXT` is the hard limit.
+const MAX_PAYLOAD: usize = 3 * 1024;
+
+/// R12: the JSON the service worker shows. Only the notice text, which never
+/// carries PR comment text or document contents, so nothing more can leave.
+fn payload(job_id: &str, job_name: &str, kind: &str, text: &str) -> Vec<u8> {
+    let mut body = text.to_string();
+    loop {
+        let json = serde_json::json!({
+            "title": "xherd",
+            "body": body,
+            "tag": format!("{job_id}:{kind}"),
+            "kind": kind,
+            "url": link(job_id, job_name, kind),
+        })
+        .to_string();
+        if json.len() <= MAX_PAYLOAD || body.is_empty() {
+            return json.into_bytes();
+        }
+        let mut cut = body.len() - (json.len() - MAX_PAYLOAD).min(body.len());
+        while !body.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        body.truncate(cut);
+    }
+}
+
+/// One POST to the push service. Returns the HTTP status; no redirects, 10 s.
+fn post(sub: &xherd_store::PushSub, auth: &str, body: &[u8], urgency: &str) -> Result<u16, String> {
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .new_agent();
+    agent
+        .post(&sub.endpoint)
+        .header("TTL", "3600")
+        .header("Urgency", urgency)
+        .header("Content-Encoding", "aes128gcm")
+        .header("Content-Type", "application/octet-stream")
+        .header("Authorization", auth)
+        .send(body)
+        .map(|r| r.status().as_u16())
+        .map_err(|e| e.to_string())
+}
+
+/// R12, R13, R14: send one notice to every live subscription. A 404 or 410
+/// removes the subscription; any other failure is a warning.
+pub async fn send_all(d: &crate::Daemon, job_id: &str, kind: &str, text: &str) {
+    let Ok(subs) = d.push_sweep().await else {
+        return;
+    };
+    if subs.is_empty() {
+        return;
+    }
+    let Ok(key) = d.vapid_key() else {
+        tracing::warn!("push: no VAPID key");
+        return;
+    };
+    let name = match d.store.get_job(job_id).await {
+        Ok(Some(j)) => j.name,
+        _ => job_id.to_string(),
+    };
+    let body = payload(job_id, &name, kind, text);
+    let urgency = if matches!(kind, "gate" | "waiting" | "blocked") {
+        "high"
+    } else {
+        "normal"
+    };
+    let now = d.clock.now() / 1000;
+    for sub in subs {
+        let encrypted = unb64(&sub.p256dh)
+            .zip(unb64(&sub.auth))
+            .ok_or("bad_keys")
+            .and_then(|(p, a)| encrypt(&p, &a, &body));
+        let auth = vapid_auth(&key, &sub.endpoint, now as u64, VAPID_SUB);
+        let (Ok(encrypted), Ok(auth)) = (encrypted, auth) else {
+            tracing::warn!("push: could not prepare a message");
+            continue;
+        };
+        let s = sub.clone();
+        let sent = tokio::task::spawn_blocking(move || post(&s, &auth, &encrypted, urgency)).await;
+        match sent {
+            Ok(Ok(404 | 410)) => {
+                let _ = d.push_unsubscribe(&sub.endpoint).await;
+            }
+            Ok(Ok(200..=299)) => {}
+            Ok(Ok(code)) => tracing::warn!(code, "push service refused a message"),
+            Ok(Err(e)) => tracing::warn!(err = %e, "push post failed"),
+            Err(_) => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,6 +586,17 @@ mod tests {
         assert!(vapid_pair(b"nope").is_err());
         let pair = vapid_pair(&pkcs8).unwrap();
         assert_eq!(vapid_auth(&pair, "nope", 0, "x"), Err("bad_endpoint"));
+    }
+
+    #[test]
+    fn payload_is_bounded_and_keeps_utf8() {
+        let long = "é".repeat(5000);
+        let p = payload("j1", "SC-1", "gate", &long);
+        assert!(p.len() <= MAX_PAYLOAD);
+        let v: serde_json::Value = serde_json::from_slice(&p).unwrap();
+        assert_eq!(v["tag"], "j1:gate");
+        assert_eq!(v["url"], "/#/inbox?item=j:SC-1");
+        assert!(v["body"].as_str().unwrap().starts_with("éé"));
     }
 
     #[test]
