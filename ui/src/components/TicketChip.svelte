@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The ticket as a chip: key pill, the tracker that reads it, an Open link and,
-  // when a tracker reads it, its title and state (POST /tickets/preview).
+  // The ticket as a one-line chip: key pill, its title (when a tracker reads it)
+  // and an Open link (POST /tickets/preview).
   // The title is untrusted: plain text only, never {@html}.
   import { post } from '../lib/api';
   import type { TicketFound, TicketPreview } from '../lib/types';
@@ -32,22 +32,16 @@
 </script>
 
 <div class="tchip">
-  <div class="trow">
-    <span class="pill mono">{key}</span>
-    <span class="hint">{tracker ? `read by ${tracker}` : (data.url ? 'no tracker: kept as a link' : 'no issue tracker reads this: it names the branch only')}</span>
-    {#if link}<a href={link} target="_blank" rel="noopener noreferrer">Open</a>{/if}
-  </div>
-  {#if tracker}
-    <div class="tline" aria-live="polite">
-      {#if read.state === 'reading'}<span class="hint">reading…</span>
-      {:else if read.state === 'failed' || !read.p.title}<span class="hint">title not available</span>
-      {:else}<span class="ttl">{read.p.title}</span>{#if read.p.state}<span class="pill">{read.p.state}</span>{/if}{/if}
-    </div>
-  {/if}
+  <span class="pill mono">{key}</span>
+  {#if !tracker}<span class="hint">{data.url ? 'no tracker: kept as a link' : 'no issue tracker reads this: it names the branch only'}</span>
+  {:else if read.state === 'reading'}<span class="hint" aria-live="polite">reading…</span>
+  {:else if read.state === 'failed' || !read.p.title}<span class="hint" aria-live="polite">title not available</span>
+  {:else}<span class="ttl" title="read by {tracker}">{read.p.title}</span>{/if}
+  {#if link}<a href={link} target="_blank" rel="noopener noreferrer">Open</a>{/if}
 </div>
 
 <style>
-  .tchip { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--fence); border-radius: var(--r-ctl); background: var(--pen); }
-  .trow, .tline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-  .ttl { color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
+  .tchip { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 8px; border: 1px solid var(--fence); border-radius: var(--r-ctl); background: var(--pen); font-size: 12px; align-self: flex-start; max-width: 100%; }
+  .ttl { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .tchip a { flex: none; }
 </style>

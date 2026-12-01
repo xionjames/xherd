@@ -158,16 +158,9 @@
   }
   const branch = $derived(branchName(tk.input === ticketIn ? tk.data?.key : null, f.name));
 
-  // More options: open by itself once one of them is changed; the
-  // open/closed choice is remembered per browser.
-  const MORE = 'xherd.newAgent.more';
-  let more = $state((() => { try { return localStorage.getItem(MORE) === '1'; } catch { return false; } })());
-  function toggleMore() {
-    more = !more;
-    try { localStorage.setItem(MORE, more ? '1' : '0'); } catch { /* private mode */ }
-  }
-  const moreTouched = $derived(!!f.runtime || !!f.mode || !!f.model.trim());
-  $effect(() => { if (moreTouched || override) untrack(() => { more = true; }); });
+  // More options: closed until the footer's toggle is pressed.
+  let more = $state(false);
+  const toggleMore = () => { more = !more; };
   // The options only show when the form owns them (no stage agents, or overridden).
   const moreShown = $derived(more && own);
 
@@ -287,83 +280,19 @@
 <svelte:window onkeydown={onKey} />
 <form class="stack narrow" bind:this={form} onsubmit={create}>
   <Panel>
-    <section class="sec" aria-labelledby="sec-name">
-      <div class="sh"><h3 id="sec-name">Name</h3></div>
-      <label class="f">
-        <input class="mono" aria-label="Name" bind:value={f.name} placeholder={agent ? `${agent.name}-1` : 'refund-retry'} required={!agent} autocomplete="off"
+    <div class="g2">
+      <label class="f">Name
+        <input class="mono" bind:value={f.name} placeholder={agent ? `${agent.name}-1` : 'refund-retry'} required={!agent} autocomplete="off"
           oninput={() => (f.name = f.name.toLowerCase())} />
         {#if f.name && !nameOk}<span class="hint err">Lowercase letters, digits and -, up to 41.</span>
-        {:else if f.name}<span class="hint">Job name · branch <span class="mono">{branch}</span>{nameFilled !== '' && f.name === nameFilled ? ' · from the ticket, edit freely' : ''}</span>
+        {:else if f.name}<span class="hint">Branch <span class="mono">{branch}</span>{nameFilled !== '' && f.name === nameFilled ? ' · from the ticket, edit freely' : ''}</span>
         {:else if agent}<span class="hint">Empty: <span class="mono">{agent.name}</span>-ticket key, else a number.</span>
         {:else}<span class="hint">Job, session and worktree folder.</span>{/if}</label>
-    </section>
-    <section class="sec" aria-labelledby="sec-ticket">
-      <div class="sh"><h3 id="sec-ticket">Ticket &amp; instructions</h3></div>
-      <label class="f">Ticket (optional)
-        <input class="mono" bind:value={f.ticket} onchange={resolveTicket} autocomplete="off"
-          placeholder="https://acme.atlassian.net/browse/PAY-412 or PAY-412" />
-        {#if ticketBad}<span class="hint err">✕ {tk.error}</span>
-        {:else if !(tk.data && tk.input === ticketIn)}<span class="hint">An issue URL or a key. Its key starts the branch name.</span>{/if}</label>
-      {#if tk.data && tk.input === ticketIn && !ticketBad}
-        <TicketChip data={tk.data} ticket={ticketIn} repo={repo.data && !isProject ? repo.data.path : null} />
-      {/if}
-      <label class="f">{f.flow === 'none' ? 'Instructions' : 'Instructions (optional)'}
-        <textarea rows="4" bind:value={f.prompt} required={f.flow === 'none'}
-          placeholder={f.flow === 'none' ? 'Typed into the agent as its first message' : 'Context for the spec step'}></textarea></label>
-    </section>
-    <section class="sec" aria-labelledby="sec-from">
-      <div class="sh"><h3 id="sec-from">Start from</h3>
-        <Seg label="Start from" value={target} onchange={(v) => { target = v; }}
-          options={[{ value: 'repo', label: 'Repository' }, { value: 'project', label: 'New project' }]} /></div>
-    {#if isProject}
-    <label class="f">Project name (optional)
-      <input class="mono" bind:value={projectName} placeholder={f.name || 'the job name'} autocomplete="off"
-        oninput={() => (projectName = projectName.toLowerCase())} />
-      {#if !projectOk}<span class="hint err">Lowercase letters, digits and -, up to 41.</span>
-      {:else}<span class="hint wrap-any">A new git folder, <span class="mono">projects/{projectName.trim() || f.name || 'name'}</span> in the workspace, with one empty commit on <span class="mono">main</span>. No repository is cloned.</span>{/if}</label>
-    {:else}
-    <div class="g2">
-      <label class="f">Repository: URL or local path
-        <input class="mono" bind:value={f.repo} list="known-repos" required={!(tk.input === ticketIn && tk.data?.repo)} onchange={resolve}
-          placeholder="https://github.com/acme/payments-api or /Users/you/xherd/payments-api" />
-        <datalist id="known-repos">{#each known as k (k.path)}<option value={k.path}></option>{/each}</datalist>
-        {#if repo.busy && repo.input === input}
-          <span class="hint">{isUrl(input) ? `Cloning or fetching ${input}…` : 'Checking…'}</span>
-        {:else if repoBad}
-          <span class="hint err">✕ {repo.error}</span>
-        {:else if repo.data && repo.input === input}
-          <span class="hint wrap-any">✓ <span class="mono">{repo.data.path}</span>{repo.data.cloned ? ' (cloned now)' : ''}{filled !== null && f.repo === filled ? ' · ✓ from the ticket' : ''}</span>
-          {#if repo.data.warning}<span class="hint wrap-any">⚠ {repo.data.warning}</span>{/if}
-        {:else}
-          <span class="hint">A URL is cloned into the workspace once and fetched before each new agent.</span>
-        {/if}</label>
-      <label class="f">Base branch (optional)
-        <input class="mono" bind:value={f.base} list="repo-branches"
-          placeholder={repo.data?.base ?? "origin's default branch"} />
-        <datalist id="repo-branches">{#each repo.data?.branches ?? [] as b (b)}<option value={b}></option>{/each}</datalist></label>
-    </div>
-    {#if repo.data?.profile}<span class="hint">Profile <b>{repo.data.profile.name}</b> applies.</span>
-    {:else if repo.data}<span class="hint">No profile for this repository, so the global settings apply.
-      <a href={href('/settings', { tab: 'profiles', new: repo.data.suggestedMatch })}>Create one</a> for a base branch, test command or sensitive paths.</span>{/if}
-    {/if}
-    </section>
-    <section class="sec" aria-labelledby="sec-flow">
-      <div class="sh"><h3 id="sec-flow">Flow</h3>
+      <div class="f">Workflow
         <Seg label="Workflow" value={f.flow === 'none' ? 'none' : `${f.pack}/${f.flow}`}
           onchange={(v) => { const [p, ...r] = v.split('/'); if (v === 'none') f.flow = 'none'; else { f.pack = p; f.flow = r.join('/'); } }}
-          options={[...flows.map((x) => ({ value: `${x.pack}/${x.flow}`, label: x.pack === 'xherd' ? (x.flow === 'auto' ? 'Auto (triage)' : x.flow) : `${x.pack} / ${x.flow}` })), { value: 'none', label: 'No workflow' }]} />
-      </div>
-    {#if f.flow === 'none'}
-    <label class="f">Agent (optional)
-      <select value={agentName} onchange={(e) => pickAgent(e.currentTarget.value)}>
-        <option value="">No agent</option>
-        {#each agents as a (a.id)}<option value={a.name}>{a.name}{a.description ? ` · ${a.description}` : ''}</option>{/each}
-      </select>
-      {#if agent}<span class="hint">Fields marked <span class="frm">from agent</span> come from <a href={href(`/agents/${agent.name}`)}>{agent.name}</a> v{agent.version}; change any of them for this job only.
-        {#if agent.liveJobs >= agent.maxLiveJobs}It has {agent.liveJobs} live job{agent.liveJobs === 1 ? '' : 's'} (limit {agent.maxLiveJobs}): this one waits in the queue.{/if}</span>
-      {:else if agents.length}<span class="hint">A saved setup for a job with no workflow. With a workflow, agents are assigned per stage.</span>
-      {:else}<span class="hint">No saved agents yet. <a href={href('/agents/new')}>Create one</a>.</span>{/if}</label>
-    {/if}
+          options={[...flows.map((x) => ({ value: `${x.pack}/${x.flow}`, label: x.pack === 'xherd' ? (x.flow === 'auto' ? 'Auto (triage)' : x.flow) : `${x.pack} / ${x.flow}` })), { value: 'none', label: 'No workflow' }]} /></div>
+    </div>
     {#if flowView}
       <FlowPreview {rows} />
     {/if}
@@ -391,10 +320,65 @@
         {/if}
       </div>
     {/if}
-    </section>
+    {#if f.flow === 'none'}
+    <label class="f">Agent (optional)
+      <select value={agentName} onchange={(e) => pickAgent(e.currentTarget.value)}>
+        <option value="">No agent</option>
+        {#each agents as a (a.id)}<option value={a.name}>{a.name}{a.description ? ` · ${a.description}` : ''}</option>{/each}
+      </select>
+      {#if agent}<span class="hint">Fields marked <span class="frm">from agent</span> come from <a href={href(`/agents/${agent.name}`)}>{agent.name}</a> v{agent.version}; change any of them for this job only.
+        {#if agent.liveJobs >= agent.maxLiveJobs}It has {agent.liveJobs} live job{agent.liveJobs === 1 ? '' : 's'} (limit {agent.maxLiveJobs}): this one waits in the queue.{/if}</span>
+      {:else if agents.length}<span class="hint">A saved setup for a job with no workflow. With a workflow, agents are assigned per stage.</span>
+      {:else}<span class="hint">No saved agents yet. <a href={href('/agents/new')}>Create one</a>.</span>{/if}</label>
+    {/if}
+    <label class="f">Ticket (optional)
+      <input class="mono" bind:value={f.ticket} onchange={resolveTicket} autocomplete="off"
+        placeholder="https://acme.atlassian.net/browse/PAY-412 or PAY-412" />
+      {#if ticketBad}<span class="hint err">✕ {tk.error}</span>
+      {:else if !(tk.data && tk.input === ticketIn)}<span class="hint">An issue URL or a key. Its key starts the branch name.</span>{/if}</label>
+    {#if tk.data && tk.input === ticketIn && !ticketBad}
+      <TicketChip data={tk.data} ticket={ticketIn} repo={repo.data && !isProject ? repo.data.path : null} />
+    {/if}
+    <div class="f">Start from
+      <Seg label="Start from" value={target} onchange={(v) => { target = v; }}
+        options={[{ value: 'repo', label: 'Repository' }, { value: 'project', label: 'New project' }]} /></div>
+    {#if isProject}
+    <label class="f">Project name (optional)
+      <input class="mono" bind:value={projectName} placeholder={f.name || 'the job name'} autocomplete="off"
+        oninput={() => (projectName = projectName.toLowerCase())} />
+      {#if !projectOk}<span class="hint err">Lowercase letters, digits and -, up to 41.</span>
+      {:else}<span class="hint wrap-any">A new git folder, <span class="mono">projects/{projectName.trim() || f.name || 'name'}</span> in the workspace, with one empty commit on <span class="mono">main</span>. No repository is cloned.</span>{/if}</label>
+    {:else}
+    <div class="g2 repo">
+      <label class="f">Repository: URL or local path
+        <input class="mono" bind:value={f.repo} list="known-repos" required={!(tk.input === ticketIn && tk.data?.repo)} onchange={resolve}
+          placeholder="https://github.com/acme/payments-api or /Users/you/xherd/payments-api" />
+        <datalist id="known-repos">{#each known as k (k.path)}<option value={k.path}></option>{/each}</datalist>
+        {#if repo.busy && repo.input === input}
+          <span class="hint">{isUrl(input) ? `Cloning or fetching ${input}…` : 'Checking…'}</span>
+        {:else if repoBad}
+          <span class="hint err">✕ {repo.error}</span>
+        {:else if repo.data && repo.input === input}
+          <span class="hint wrap-any">✓ <span class="mono">{repo.data.path}</span>{repo.data.cloned ? ' (cloned now)' : ''}{filled !== null && f.repo === filled ? ' · ✓ from the ticket' : ''}</span>
+          {#if repo.data.warning}<span class="hint wrap-any">⚠ {repo.data.warning}</span>{/if}
+        {:else}
+          <span class="hint">A URL is cloned into the workspace once and fetched before each new agent.</span>
+        {/if}</label>
+      <label class="f">Base branch (optional)
+        <input class="mono" bind:value={f.base} list="repo-branches"
+          placeholder={repo.data?.base ?? "origin's default branch"} />
+        <datalist id="repo-branches">{#each repo.data?.branches ?? [] as b (b)}<option value={b}></option>{/each}</datalist></label>
+    </div>
+    {#if repo.data?.profile}<span class="hint">Profile <b>{repo.data.profile.name}</b> applies.</span>
+    {:else if repo.data}<span class="hint">No profile for this repository, so the global settings apply.
+      <a href={href('/settings', { tab: 'profiles', new: repo.data.suggestedMatch })}>Create one</a> for a base branch, test command or sensitive paths.</span>{/if}
+    {/if}
+    <label class="f">{f.flow === 'none' ? 'Instructions' : 'Instructions (optional)'}
+      <textarea rows="4" bind:value={f.prompt} required={f.flow === 'none'}
+        placeholder={f.flow === 'none' ? 'Typed into the agent as its first message' : 'Context for the spec step'}></textarea></label>
     {#if moreShown}
-    <section class="sec" aria-labelledby="sec-more">
-      <div class="sh"><h3 id="sec-more">More options</h3><span class="mono hint">{summary}{prof ? ` (profile ${prof.name})` : ''}</span></div>
+    <div class="more">
+      <span class="mono hint">{summary}{prof ? ` (profile ${prof.name})` : ''}</span>
       <div class="opts">
       <label class="f">Runtime {#if from('runtime')}<span class="frm">from agent</span>{/if}
         <select bind:value={f.runtime} onchange={() => edited('runtime')}>
@@ -415,7 +399,7 @@
         </select>
         <span class="hint">{f.mode || repo.data?.profile?.permissionMode ? MODE_HINT[(f.mode || repo.data?.profile?.permissionMode)!] : 'The mode set in Settings → Gates & autonomy (edits unless you changed it).'} Each agent can change it later.</span></label>
       </div>
-    </section>
+    </div>
     {/if}
     {#snippet foot()}
       <div class="fl">
@@ -437,10 +421,9 @@
 </form>
 
 <style>
-  .sec { display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); min-width: 0; }
-  .sec:last-of-type { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
-  .sh { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; }
-  .sh h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+  .more { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .repo { grid-template-columns: 2fr 1fr; }
+  @media (max-width: 760px) { .repo { grid-template-columns: 1fr; } }
   .inl { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
   .frm { font-size: 11px; font-weight: 600; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); }
   .fl { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin-right: auto; min-width: 0; }
@@ -450,5 +433,5 @@
   .stages { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
   .stages .list li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .stages .sn { min-width: 90px; font-weight: 600; }
-  .opts { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+  .opts { display: flex; flex-direction: column; gap: 14px; }
 </style>
