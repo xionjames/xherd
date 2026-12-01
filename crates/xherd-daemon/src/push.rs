@@ -1,0 +1,420 @@
+//! Web Push (R-672 follow-up, #230): the pure part. Endpoint checks, the
+//! RFC 8291 / RFC 8188 `aes128gcm` encryption, the VAPID (RFC 8292) token and
+//! the click link. No I/O here; sending and the subscription store come later.
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ring::aead::{AES_128_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::agreement::{ECDH_P256, EphemeralPrivateKey, UnparsedPublicKey, agree_ephemeral};
+use ring::hkdf::{HKDF_SHA256, KeyType, Salt};
+use ring::rand::{SecureRandom, SystemRandom};
+use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+
+/// Record size of the one `aes128gcm` record (RFC 8188), in bytes.
+const RECORD_SIZE: u32 = 4096;
+/// AES-GCM tag length.
+const TAG: usize = 16;
+/// Largest plaintext that fits the one record: size - tag - 1 delimiter byte.
+pub const MAX_PLAINTEXT: usize = RECORD_SIZE as usize - TAG - 1;
+/// Lifetime of a VAPID token, seconds (the RFC allows at most 24 h).
+const VAPID_SECONDS: u64 = 12 * 3600;
+
+/// Output length for `hkdf::Prk::expand`.
+struct Len(usize);
+
+impl KeyType for Len {
+    fn len(&self) -> usize {
+        self.0
+    }
+}
+
+pub fn b64(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+pub fn unb64(text: &str) -> Option<Vec<u8>> {
+    URL_SAFE_NO_PAD.decode(text).ok()
+}
+
+/// The scheme and the authority of `url`, or `None` for anything odd (spaces,
+/// control characters, a backslash, userinfo).
+fn split_url(url: &str) -> Option<(&str, &str)> {
+    if url.chars().any(|c| c.is_control() || c == ' ' || c == '\\') {
+        return None;
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    Some((scheme, authority))
+}
+
+/// R-672 follow-up (R11): may the daemon POST to this subscription endpoint?
+/// Only the push services of the browsers' vendors, over https on the default
+/// port. `allow_local` (tests) also allows `http://127.0.0.1:<port>`.
+pub fn endpoint_ok(url: &str, allow_local: bool) -> bool {
+    let Some((scheme, authority)) = split_url(url) else {
+        return false;
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    let host = host.to_ascii_lowercase();
+    if host.is_empty()
+        || host.starts_with('.')
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
+    {
+        return false;
+    }
+    if allow_local && scheme == "http" && host == "127.0.0.1" {
+        return port.is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    }
+    if scheme != "https" || !matches!(port, None | Some("443")) {
+        return false;
+    }
+    host == "fcm.googleapis.com"
+        || [
+            ".push.apple.com",
+            ".push.services.mozilla.com",
+            ".notify.windows.com",
+        ]
+        .iter()
+        .any(|suffix| host.ends_with(suffix))
+}
+
+/// The two keys of an `aes128gcm` message: content key and nonce (RFC 8291 §3.3-3.4).
+fn derive(
+    ecdh: &[u8],
+    ua_public: &[u8],
+    as_public: &[u8],
+    auth: &[u8],
+    salt: &[u8],
+) -> Result<([u8; 16], [u8; 12]), &'static str> {
+    const BAD: &str = "crypto";
+    let prk_key = Salt::new(HKDF_SHA256, auth).extract(ecdh);
+    let mut ikm = [0u8; 32];
+    prk_key
+        .expand(&[b"WebPush: info\0", ua_public, as_public], Len(32))
+        .and_then(|okm| okm.fill(&mut ikm))
+        .map_err(|_| BAD)?;
+    let prk = Salt::new(HKDF_SHA256, salt).extract(&ikm);
+    let mut cek = [0u8; 16];
+    prk.expand(&[b"Content-Encoding: aes128gcm\0"], Len(16))
+        .and_then(|okm| okm.fill(&mut cek))
+        .map_err(|_| BAD)?;
+    let mut nonce = [0u8; 12];
+    prk.expand(&[b"Content-Encoding: nonce\0"], Len(12))
+        .and_then(|okm| okm.fill(&mut nonce))
+        .map_err(|_| BAD)?;
+    Ok((cek, nonce))
+}
+
+/// RFC 8291 from the ECDH secret on: the whole request body (header and one
+/// record). `ua_public` and `as_public` are 65-byte uncompressed points.
+pub fn encrypt_with(
+    ecdh: &[u8],
+    ua_public: &[u8],
+    as_public: &[u8],
+    auth: &[u8],
+    salt: &[u8; 16],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, &'static str> {
+    if plaintext.len() > MAX_PLAINTEXT {
+        return Err("too_long");
+    }
+    let (cek, nonce) = derive(ecdh, ua_public, as_public, auth, salt)?;
+    let mut body = Vec::with_capacity(21 + as_public.len() + plaintext.len() + 1 + TAG);
+    body.extend_from_slice(salt);
+    body.extend_from_slice(&RECORD_SIZE.to_be_bytes());
+    body.push(u8::try_from(as_public.len()).map_err(|_| "crypto")?);
+    body.extend_from_slice(as_public);
+    let mut record = plaintext.to_vec();
+    record.push(2); // last-record delimiter, no padding
+    let key = LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &cek).map_err(|_| "crypto")?);
+    key.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce),
+        Aad::empty(),
+        &mut record,
+    )
+    .map_err(|_| "crypto")?;
+    body.extend_from_slice(&record);
+    Ok(body)
+}
+
+/// Encrypts `plaintext` for a subscription (`p256dh` = 65-byte point, `auth` =
+/// 16 bytes) with a fresh ephemeral key and salt.
+pub fn encrypt(ua_public: &[u8], auth: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, &'static str> {
+    if ua_public.len() != 65 || ua_public[0] != 4 || auth.len() != 16 {
+        return Err("bad_keys");
+    }
+    let rng = SystemRandom::new();
+    let private = EphemeralPrivateKey::generate(&ECDH_P256, &rng).map_err(|_| "crypto")?;
+    let as_public = private.compute_public_key().map_err(|_| "crypto")?;
+    let mut salt = [0u8; 16];
+    rng.fill(&mut salt).map_err(|_| "crypto")?;
+    agree_ephemeral(
+        private,
+        &UnparsedPublicKey::new(&ECDH_P256, ua_public),
+        |ecdh| encrypt_with(ecdh, ua_public, as_public.as_ref(), auth, &salt, plaintext),
+    )
+    .map_err(|_| "bad_keys")
+    .and_then(|r| r)
+}
+
+/// A new VAPID key as PKCS#8 bytes.
+pub fn vapid_generate() -> Result<Vec<u8>, &'static str> {
+    EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+        .map(|doc| doc.as_ref().to_vec())
+        .map_err(|_| "crypto")
+}
+
+pub fn vapid_pair(pkcs8: &[u8]) -> Result<EcdsaKeyPair, &'static str> {
+    EcdsaKeyPair::from_pkcs8(
+        &ECDSA_P256_SHA256_FIXED_SIGNING,
+        pkcs8,
+        &SystemRandom::new(),
+    )
+    .map_err(|_| "bad_key")
+}
+
+/// The application server key the browser subscribes with: the 65-byte
+/// uncompressed public point, base64url.
+pub fn public_key(pair: &EcdsaKeyPair) -> String {
+    b64(pair.public_key().as_ref())
+}
+
+/// `scheme://authority` of an endpoint: the `aud` claim.
+fn origin(endpoint: &str) -> Option<String> {
+    split_url(endpoint).map(|(scheme, authority)| format!("{scheme}://{authority}"))
+}
+
+/// The `Authorization` header value (RFC 8292): `vapid t=<ES256 JWT>, k=<key>`.
+/// `sub` is a project URL, never a person's address.
+pub fn vapid_auth(
+    pair: &EcdsaKeyPair,
+    endpoint: &str,
+    now_secs: u64,
+    sub: &str,
+) -> Result<String, &'static str> {
+    let aud = origin(endpoint).ok_or("bad_endpoint")?;
+    let header = b64(br#"{"typ":"JWT","alg":"ES256"}"#);
+    let claims = b64(
+        serde_json::json!({"aud": aud, "exp": now_secs + VAPID_SECONDS, "sub": sub})
+            .to_string()
+            .as_bytes(),
+    );
+    let input = format!("{header}.{claims}");
+    let signature = pair
+        .sign(&SystemRandom::new(), input.as_bytes())
+        .map_err(|_| "crypto")?;
+    Ok(format!(
+        "vapid t={input}.{}, k={}",
+        b64(signature.as_ref()),
+        public_key(pair)
+    ))
+}
+
+/// Percent-encodes everything but unreserved characters.
+fn encode_component(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// R13: where a click on the notification goes. `job_name` is the job's name
+/// (the id when the job is gone).
+pub fn link(job_id: &str, job_name: &str, kind: &str) -> String {
+    if job_id.starts_with("todo:") {
+        return "/#/todos".to_string();
+    }
+    let name = encode_component(job_name);
+    if kind == "pr" {
+        format!("/#/jobs/{name}?s=pr")
+    } else {
+        format!("/#/inbox?item=j:{name}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::aead::Aad as A;
+    use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey as Verify};
+
+    fn un(text: &str) -> Vec<u8> {
+        unb64(text).unwrap()
+    }
+
+    #[test]
+    fn endpoints_of_the_known_push_services() {
+        for ok in [
+            "https://fcm.googleapis.com/fcm/send/abc",
+            "https://web.push.apple.com/QGx",
+            "https://updates.push.services.mozilla.com/wpush/v2/x",
+            "https://wns2-par02p.notify.windows.com/w/?token=x",
+            "https://FCM.googleapis.com:443/x",
+        ] {
+            assert!(endpoint_ok(ok, false), "{ok}");
+        }
+        for bad in [
+            "http://fcm.googleapis.com/x",
+            "https://fcm.googleapis.com:8443/x",
+            "https://evil.example.com/x",
+            "https://fcm.googleapis.com.evil.com/x",
+            "https://evilpush.apple.com/x",
+            "https://push.apple.com/x",
+            "https://user@fcm.googleapis.com/x",
+            "https://fcm.googleapis.com@evil.com/x",
+            "https://fcm.googleapis.com\\@evil.com/x",
+            "https://127.0.0.1/x",
+            "https://localhost/x",
+            "https://[::1]/x",
+            "ftp://fcm.googleapis.com/x",
+            "fcm.googleapis.com",
+            "",
+        ] {
+            assert!(!endpoint_ok(bad, false), "{bad}");
+        }
+    }
+
+    #[test]
+    fn local_endpoints_only_when_allowed() {
+        assert!(!endpoint_ok("http://127.0.0.1:9000/x", false));
+        assert!(endpoint_ok("http://127.0.0.1:9000/x", true));
+        assert!(!endpoint_ok("http://127.0.0.1/x", true));
+        assert!(!endpoint_ok("http://localhost:9000/x", true));
+        assert!(!endpoint_ok("https://127.0.0.1:9000/x", true));
+        assert!(!endpoint_ok("http://127.0.0.1:9000@evil.com/x", true));
+    }
+
+    /// RFC 8291 appendix A.
+    #[test]
+    fn rfc8291_vector() {
+        let ecdh = un("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs");
+        let ua_public = un(
+            "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        );
+        let as_public = un(
+            "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+        );
+        let auth = un("BTBZMqHH6r4Tts7J_aSIgg");
+        let salt: [u8; 16] = un("DGv6ra1nlYgDCS1FRnbzlw").try_into().unwrap();
+        let (cek, nonce) = derive(&ecdh, &ua_public, &as_public, &auth, &salt).unwrap();
+        assert_eq!(b64(&cek), "oIhVW04MRdy2XN9CiKLxTg");
+        assert_eq!(b64(&nonce), "4h_95klXJ5E_qnoN");
+        let body = encrypt_with(
+            &ecdh,
+            &ua_public,
+            &as_public,
+            &auth,
+            &salt,
+            b"When I grow up, I want to be a watermelon",
+        )
+        .unwrap();
+        assert_eq!(
+            b64(&body),
+            "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+        );
+    }
+
+    #[test]
+    fn encrypt_round_trips_with_a_receiver_key() {
+        let rng = SystemRandom::new();
+        let receiver = EphemeralPrivateKey::generate(&ECDH_P256, &rng).unwrap();
+        let ua_public = receiver.compute_public_key().unwrap().as_ref().to_vec();
+        let auth = [7u8; 16];
+        let text = br#"{"jobId":"j1","kind":"gate","text":"a: needs you","url":"/#/inbox"}"#;
+        let body = encrypt(&ua_public, &auth, text).unwrap();
+        // header: salt 16, rs 4, idlen 1, keyid 65
+        assert_eq!(&body[16..20], &4096u32.to_be_bytes());
+        assert_eq!(body[20], 65);
+        let salt = &body[..16];
+        let as_public = &body[21..86];
+        let mut record = body[86..].to_vec();
+        let (cek, nonce) = agree_ephemeral(
+            receiver,
+            &UnparsedPublicKey::new(&ECDH_P256, as_public),
+            |ecdh| derive(ecdh, &ua_public, as_public, &auth, salt),
+        )
+        .unwrap()
+        .unwrap();
+        let key = LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &cek).unwrap());
+        let plain = key
+            .open_in_place(Nonce::assume_unique_for_key(nonce), A::empty(), &mut record)
+            .unwrap();
+        assert_eq!(plain.last(), Some(&2));
+        assert_eq!(&plain[..plain.len() - 1], text);
+    }
+
+    #[test]
+    fn encrypt_refuses_bad_keys_and_long_text() {
+        let rng = SystemRandom::new();
+        let receiver = EphemeralPrivateKey::generate(&ECDH_P256, &rng).unwrap();
+        let ua_public = receiver.compute_public_key().unwrap().as_ref().to_vec();
+        assert_eq!(encrypt(&ua_public[..64], &[0; 16], b"x"), Err("bad_keys"));
+        assert_eq!(encrypt(&ua_public, &[0; 15], b"x"), Err("bad_keys"));
+        let mut off_curve = ua_public.clone();
+        off_curve[40] ^= 0xff;
+        assert!(encrypt(&off_curve, &[0; 16], b"x").is_err());
+        let long = vec![b'a'; MAX_PLAINTEXT + 1];
+        assert_eq!(encrypt(&ua_public, &[0; 16], &long), Err("too_long"));
+        assert!(encrypt(&ua_public, &[0; 16], &long[..MAX_PLAINTEXT]).is_ok());
+    }
+
+    #[test]
+    fn vapid_token_verifies_with_the_public_key() {
+        let pair = vapid_pair(&vapid_generate().unwrap()).unwrap();
+        let header = vapid_auth(
+            &pair,
+            "https://fcm.googleapis.com/fcm/send/abc?x=1",
+            1_000,
+            "https://example.org/project",
+        )
+        .unwrap();
+        let rest = header.strip_prefix("vapid t=").unwrap();
+        let (token, key) = rest.split_once(", k=").unwrap();
+        assert_eq!(key, public_key(&pair));
+        let (input, signature) = token.rsplit_once('.').unwrap();
+        Verify::new(&ECDSA_P256_SHA256_FIXED, un(key))
+            .verify(input.as_bytes(), &un(signature))
+            .unwrap();
+        let (head, claims) = input.split_once('.').unwrap();
+        let head: serde_json::Value = serde_json::from_slice(&un(head)).unwrap();
+        assert_eq!(head["alg"], "ES256");
+        let claims: serde_json::Value = serde_json::from_slice(&un(claims)).unwrap();
+        assert_eq!(claims["aud"], "https://fcm.googleapis.com");
+        assert_eq!(claims["exp"], 1_000 + 12 * 3600);
+        assert_eq!(claims["sub"], "https://example.org/project");
+    }
+
+    #[test]
+    fn vapid_key_survives_a_round_trip_through_pkcs8() {
+        let pkcs8 = vapid_generate().unwrap();
+        assert_eq!(
+            public_key(&vapid_pair(&pkcs8).unwrap()),
+            public_key(&vapid_pair(&pkcs8).unwrap())
+        );
+        assert!(vapid_pair(b"nope").is_err());
+        let pair = vapid_pair(&pkcs8).unwrap();
+        assert_eq!(vapid_auth(&pair, "nope", 0, "x"), Err("bad_endpoint"));
+    }
+
+    #[test]
+    fn click_links() {
+        assert_eq!(link("todo:3", "x", "todo"), "/#/todos");
+        assert_eq!(link("j1", "fix-it", "pr"), "/#/jobs/fix-it?s=pr");
+        assert_eq!(link("j1", "fix-it", "gate"), "/#/inbox?item=j:fix-it");
+        assert_eq!(link("j1", "a b/c", "waiting"), "/#/inbox?item=j:a%20b%2Fc");
+    }
+}
