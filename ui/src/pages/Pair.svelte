@@ -20,7 +20,7 @@
     try {
       await redeemPair(code, name.trim());
       // The device cookie is set: leave the pair route and load the app again from scratch.
-      location.replace(`${location.pathname}${location.search}#/`);
+      location.replace(`${location.pathname}${location.search}#/inbox`);
       location.reload();
     } catch (err) {
       error = err instanceof ApiError && err.code === 'bad_code'

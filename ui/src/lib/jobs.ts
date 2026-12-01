@@ -3,7 +3,7 @@
 // agent that runs it.
 import type { Job, FlowInfo } from './types';
 import { needsYou, agentHue } from './format';
-import { flowOf, stageLabel, steps, type StepState } from './flow';
+import { flowOf, stageLabel, steps, prGate, type StepState } from './flow';
 import { agentFor } from './agents';
 
 export type JobGroup = 'needs' | 'running' | 'waiting' | 'done';
@@ -69,4 +69,19 @@ export function waitingDetail(jobs: Job[]): string {
   const n = (s: Job['status']) => jobs.filter((j) => j.status === s).length;
   const parts: [number, string][] = [[n('queued'), 'queued'], [n('watching'), 'watching PR'], [n('paused'), 'paused'], [n('parked'), 'parked'], [n('idle'), 'idle'], [n('error'), 'failed']];
   return parts.filter(([c]) => c).map(([c, w]) => `${c} ${w}`).join(' · ');
+}
+
+/** The route an installed app opens on when it starts with none (R5): the Inbox.
+ *  Undefined keeps the current route (a browser tab, or any route already set). */
+export function startRoute(hash: string, standalone: boolean): string | undefined {
+  return standalone && (hash === '' || hash === '#' || hash === '#/') ? '/inbox' : undefined;
+}
+
+/** The tab a job opens on (R6): the one that decides its gate, else the chat or
+ *  terminal (Chat on a device). */
+export function defaultTab(g: Job['gate']): string {
+  if (g?.kind === 'commit') return 'changes';
+  if (prGate(g)) return 'pr';
+  if (g?.kind === 'docs') return 'spec';
+  return 'terminal';
 }
