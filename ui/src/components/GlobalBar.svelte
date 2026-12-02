@@ -36,7 +36,7 @@
        href={href('/setup')}>Setup checks{#if failing}<span class="gcount g">{failing}</span>{/if}</a>{/if}
   </nav>
   <div class="grow"></div>
-  {#if app.device && app.deviceName}<span class="muted mono" title="This browser is a paired device: it can steer jobs only">{app.deviceName}</span>{/if}
+  {#if app.device && app.deviceName}<span class="muted mono" title="This browser is a paired device: a remote control for this machine, without settings or terminals">{app.deviceName}</span>{/if}
   {#if !blocked && !app.device}<JumpBox />{/if}
   {#if !blocked}<Bell />{/if}
   <ThemeButton />

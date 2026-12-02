@@ -1,6 +1,6 @@
 # Remote access
 
-xherd answers on loopback only. To open it from a phone or another computer on your own private network, put a small HTTPS proxy on the machine that runs xherd, tell xherd the name the browser will use (`trustedHosts`), and sign in once per browser with your user token, or pair a phone with a one-time code so it gets steering rights only. This page covers that setup; the rules behind it are in the [security model](security.md#remote-access-through-a-proxy).
+xherd answers on loopback only. To open it from a phone or another computer on your own private network, put a small HTTPS proxy on the machine that runs xherd, tell xherd the name the browser will use (`trustedHosts`), and sign in once per browser with your user token, or pair a phone with a one-time code so it becomes a remote control without access to settings, terminals or secrets. This page covers that setup; the rules behind it are in the [security model](security.md#remote-access-through-a-proxy).
 
 Read [what this does not do](#what-this-does-not-do) before you turn it on.
 
@@ -76,7 +76,7 @@ A phone does not need your user token. Pair it with a one-time code and it becom
 
 It has no Settings, no terminals, no job actions (`xherd action`), no uploads or downloads, and cannot cancel a job, remove its worktree or change its mode, model or autonomy.
 
-One limit guards against a lost phone turning every safety off: a job started from a phone never gets the tool permission `all`, whether asked for or coming from the settings, a profile or a saved agent. The New job form on a phone does not offer it, and the daemon refuses such a request (`device_limit`) before anything is created. A job a phone started is recorded in its history as created by that device, with its name.
+One limit guards against a lost phone turning every safety off: a job started from a phone never gets the tool permission `all`, whether asked for or coming from the settings or a saved agent. The New job form on a phone does not offer it, and the daemon refuses such a request (`device_limit`) before any worktree, branch or project is made; a repository given as a URL may already have been cloned or fetched by then. A job a phone started is recorded in its history as created by that device, with its name.
 
 On the phone:
 
@@ -123,7 +123,7 @@ What leaves the machine: the notice text, encrypted for that browser (Web Push, 
 
 ## What this does not do
 
-- A browser signed in with the user token has the same rights as the local user: approving, running actions, everything. Only a paired device is limited to steering.
+- A browser signed in with the user token has the same rights as the local user: approving, running actions, everything. Only a paired device is limited, to remote control.
 - A paired device is as safe as the phone. Anyone holding it can approve gates, push and start coding agents on your machine (never with tool permission `all`): revoke it when it is lost.
 - There is no pairing without a trusted host (no LAN mode), no `xherd login` for the CLI, and no device with full rights.
 - Opening a folder or the terminal handler from a remote browser still opens it on the daemon's machine, not on yours.
