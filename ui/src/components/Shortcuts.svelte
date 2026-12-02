@@ -72,7 +72,13 @@
   }
 
   function hintKey(e: KeyboardEvent) {
-    // While on, hint mode owns every key: no page handler sees it (Escape included).
+    // A key with Ctrl, ⌘ or Alt (not AltGr) is meant for the page or the browser (⌘K,
+    // Ctrl+R…): it ends hint mode and passes through, so it can never click a label.
+    if (e.metaKey || ((e.ctrlKey || e.altKey) && !e.getModifierState('AltGraph'))) {
+      endHints();
+      return;
+    }
+    // Otherwise hint mode owns every key: no page handler sees it (Escape included).
     e.preventDefault();
     e.stopImmediatePropagation();
     if (!hs || e.repeat || ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock'].includes(e.key)) return;
