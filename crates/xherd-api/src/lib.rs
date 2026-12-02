@@ -331,7 +331,7 @@ impl From<ActionError> for ApiError {
             "unknown_agent" | "no_such_skill" | "action_unknown" => StatusCode::NOT_FOUND,
             "chat_unsupported" => StatusCode::CONFLICT,
             "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" => StatusCode::BAD_REQUEST,
-            "plugin_install_off" => StatusCode::FORBIDDEN,
+            "plugin_install_off" | "steer_only" => StatusCode::FORBIDDEN,
             "unknown_plugin" => StatusCode::NOT_FOUND,
             "bad_plugin_source"
             | "bad_plugin_folder"
@@ -2277,12 +2277,12 @@ struct FileQuery {
 /// `GET /jobs/:id/file?path=spec.md`: a document with its approval hash
 /// and the text last approved (R-107).
 async fn file(
-    _: User,
+    s: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(q): Query<FileQuery>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(d.doc(&id, &q.path).await?))
+    Ok(Json(d.doc(&id, &q.path, s.device).await?))
 }
 
 #[derive(Deserialize)]

@@ -3641,6 +3641,7 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("GET", "/api/v1/jobs/x/diff"),
         ("GET", "/api/v1/jobs/x/diff/source"),
         ("GET", "/api/v1/jobs/x/docs"),
+        ("GET", "/api/v1/jobs/x/file?path=spec.md"),
         ("GET", "/api/v1/jobs/x/findings"),
         ("GET", "/api/v1/jobs/x/memory"),
         ("GET", "/api/v1/jobs/x/pr-review"),
@@ -3682,7 +3683,6 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("POST", "/api/v1/jobs"),
         ("POST", "/api/v1/jobs/pause-all"),
         ("POST", "/api/v1/admin/restart"),
-        ("GET", "/api/v1/jobs/x/file"),
         ("GET", "/api/v1/jobs/x/files"),
         ("GET", "/api/v1/jobs/x/actions"),
         ("POST", "/api/v1/jobs/x/actions/a/run"),
@@ -3704,6 +3704,63 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
             "{m} {p}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_device_reads_markdown_and_docs_gate_files_only() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let wt = r._dir.path().join("wt");
+    let spec = wt.join(".xherd/spec");
+    std::fs::create_dir_all(&spec).unwrap();
+    std::fs::write(spec.join("spec.md"), "# Spec\n").unwrap();
+    std::fs::write(wt.join("README.md"), "# Readme\n").unwrap();
+    std::fs::write(wt.join("Cargo.toml"), "[package]\n").unwrap();
+    std::fs::write(wt.join(".env"), "SECRET=1\n").unwrap();
+    std::fs::write(wt.join("gate.txt"), "a gate file\n").unwrap();
+    std::os::unix::fs::symlink(wt.join(".env"), wt.join("notes.md")).unwrap();
+    let mut b = Job::new("SC-2", 2);
+    b.launch = Some(vec!["rt".into()]);
+    b.workdir = Some(wt.to_string_lossy().into_owned());
+    b.gate = Some(xherd_core::domain::Gate::Docs {
+        stage: "spec".into(),
+        role: xherd_core::domain::Role::Spec,
+        files: vec![xherd_core::domain::HashedFile {
+            path: "./gate.txt".into(),
+            sha256: String::new(),
+        }],
+        next: None,
+        needs_human: None,
+        questions: vec![],
+        asked: vec![],
+    });
+    r.d.create_job(b).await.unwrap();
+    let file = |path: &str| format!("/api/v1/jobs/SC-2/file?path={path}");
+
+    for ok in ["spec.md", "./README.md", "./gate.txt"] {
+        let (s, v) = status_of(&r.app, device_req("GET", &file(ok), &device)).await;
+        assert_eq!(s, StatusCode::OK, "{ok}: {v}");
+    }
+    for refused in ["./Cargo.toml", "./.env", "./notes.md"] {
+        let (s, v) = status_of(&r.app, device_req("GET", &file(refused), &device)).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only")),
+            "{refused}"
+        );
+    }
+    let (s, v) = status_of(&r.app, device_req("GET", &file("./../a.md"), &device)).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_path"))
+    );
+    // The user reads any text file, as before.
+    let session = format!("xherd_session={}", r.session);
+    let (s, v) = status_of(&r.app, with_cookie("GET", &file("./Cargo.toml"), &session)).await;
+    assert_eq!(
+        (s, v["text"].clone()),
+        (StatusCode::OK, json!("[package]\n"))
+    );
 }
 
 #[tokio::test]

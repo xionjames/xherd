@@ -440,9 +440,9 @@ async fn diff_source_at_a_sha_gives_that_commits_text() {
 #[tokio::test]
 async fn documents_keep_their_2_mib_limit_and_data_url() {
     let t = repo().await;
-    let e = t.d.doc("SC-1", "./big.md").await.unwrap_err();
+    let e = t.d.doc("SC-1", "./big.md", false).await.unwrap_err();
     assert_eq!(e.code, "too_large");
-    let v = t.d.doc("SC-1", "./mod.png").await.unwrap();
+    let v = t.d.doc("SC-1", "./mod.png", false).await.unwrap();
     assert!(
         v["dataUrl"]
             .as_str()

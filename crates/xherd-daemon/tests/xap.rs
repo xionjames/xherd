@@ -632,7 +632,7 @@ async fn request_changes_keeps_the_gate() {
     assert!(s[0].contains("spec gate (spec.md): split R3"), "{s:?}");
     // The text the user read is kept, to highlight what the agent changes.
     std::fs::write(t.wt.path().join(".xherd/spec/spec.md"), "# v2\n").unwrap();
-    let doc = t.d.doc("SC-1", "spec.md").await.unwrap();
+    let doc = t.d.doc("SC-1", "spec.md", false).await.unwrap();
     assert_eq!(doc["reviewed"], "# v1\n");
     assert_eq!(doc["text"], "# v2\n");
 
@@ -1410,12 +1410,15 @@ async fn ui_reads_a_document_and_approves_what_it_read() {
         t.d.docs("SC-1").await.unwrap(),
         ["spec.md", "memory.md", "notes.md"]
     );
-    let doc = t.d.doc("SC-1", "spec.md").await.unwrap();
+    let doc = t.d.doc("SC-1", "spec.md", false).await.unwrap();
     assert_eq!(doc["path"], "spec.md");
     assert_eq!(doc["reviewed"], Value::Null);
     let read = doc["sha256"].as_str().unwrap().to_string();
     assert_eq!(
-        t.d.doc("SC-1", "../../etc/passwd").await.unwrap_err().code,
+        t.d.doc("SC-1", "../../etc/passwd", false)
+            .await
+            .unwrap_err()
+            .code,
         "no_such_doc"
     );
 
@@ -1435,7 +1438,7 @@ async fn ui_reads_a_document_and_approves_what_it_read() {
     assert_eq!(e.code, "changed_since_read");
     assert!(get(&t).await.gate.is_some());
 
-    let doc = t.d.doc("SC-1", "spec.md").await.unwrap();
+    let doc = t.d.doc("SC-1", "spec.md", false).await.unwrap();
     let expect = [(
         "spec.md".to_string(),
         doc["sha256"].as_str().unwrap().into(),
@@ -1451,7 +1454,7 @@ async fn ui_reads_a_document_and_approves_what_it_read() {
     )
     .await
     .unwrap();
-    let doc = t.d.doc("SC-1", "spec.md").await.unwrap();
+    let doc = t.d.doc("SC-1", "spec.md", false).await.unwrap();
     assert_eq!(doc["reviewed"], doc["text"]);
 }
 
