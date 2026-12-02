@@ -51,8 +51,14 @@
     f.runtime = r.form.runtime;
     f.model = r.form.model; f.autonomy = r.form.autonomy; f.mode = r.form.mode;
     marks = r.marks;
-    // A paired device never sends `all` (R9): an agent's `all` falls back to the default.
-    if (app.device && f.mode === 'all') { f.mode = ''; marks = unmark(marks, 'mode'); }
+    // A paired device never sends `all` (R9). An empty mode would let the daemon take the
+    // agent's `all` again (request, then agent, then Settings), so send Settings' default
+    // instead; when that is `all` too, leave it empty and the Callout asks for a mode.
+    if (app.device && f.mode === 'all') {
+      const def = String(app.state?.config?.permissionMode ?? 'edits') as PermissionMode;
+      f.mode = def === 'all' ? '' : def;
+      marks = unmark(marks, 'mode');
+    }
     autonomyTouched = false;
   }
   let agentRestored = false;
