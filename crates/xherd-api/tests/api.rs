@@ -3531,25 +3531,77 @@ async fn a_device_cookie_authenticates_but_is_refused_where_the_user_is_needed()
 }
 
 #[tokio::test]
-async fn ticket_preview_is_for_the_user_only() {
+async fn a_device_reads_what_the_new_job_form_needs() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let device = mint_device(&r, BOX).await;
-    let post = |cookie: &str| {
-        proxied("POST", "/api/v1/tickets/preview")
+    let dev = format!("xherd_device={device}");
+    let session = format!("xherd_session={}", r.session);
+    let post = |uri: &str, cookie: &str, body: Value| {
+        proxied("POST", uri)
             .header("cookie", cookie)
             .header("origin", origin())
             .header("content-type", "application/json")
-            .body(Body::from(json!({"ticket": ""}).to_string()))
+            .body(Body::from(body.to_string()))
             .unwrap()
     };
-    let (s, v) = status_of(&r.app, post(&format!("xherd_device={device}"))).await;
-    assert_eq!(
-        (s, v["code"].clone()),
-        (StatusCode::FORBIDDEN, json!("steer_only"))
-    );
-    // The user gets the daemon's answer: an empty ticket has no tracker.
-    let (s, v) = status_of(&r.app, post(&format!("xherd_session={}", r.session))).await;
+    // The lists answer 200 to a device (#260 R7).
+    for p in [
+        "/api/v1/repos",
+        "/api/v1/profiles",
+        "/api/v1/agents",
+        "/api/v1/flows",
+    ] {
+        let (s, v) = status_of(&r.app, device_req("GET", p, &device)).await;
+        assert_eq!(s, StatusCode::OK, "{p}: {v}");
+    }
+    // The rest answer a device as they answer the user.
+    let gets = ["/api/v1/flows/xherd/feature", "/api/v1/runtimes/rt/models"];
+    for p in gets {
+        let d = status_of(&r.app, device_req("GET", p, &device)).await;
+        let u = status_of(&r.app, with_cookie("GET", p, &session)).await;
+        assert_ne!(d.1["code"], json!("steer_only"), "{p}");
+        assert_eq!(
+            (d.0, d.1["code"].clone()),
+            (u.0, u.1["code"].clone()),
+            "{p}"
+        );
+    }
+    let posts = [
+        ("/api/v1/repos/resolve", json!({"repo": "/nowhere"})),
+        ("/api/v1/tickets/resolve", json!({"ticket": ""})),
+        ("/api/v1/tickets/preview", json!({"ticket": ""})),
+    ];
+    for (p, body) in posts {
+        let d = status_of(&r.app, post(p, &dev, body.clone())).await;
+        let u = status_of(&r.app, post(p, &session, body)).await;
+        assert_ne!(d.1["code"], json!("steer_only"), "{p}");
+        assert_eq!(
+            (d.0, d.1["code"].clone()),
+            (u.0, u.1["code"].clone()),
+            "{p}"
+        );
+    }
+    // An empty ticket has no tracker, for the device as for the user.
+    let (s, v) = status_of(
+        &r.app,
+        post("/api/v1/tickets/preview", &dev, json!({"ticket": ""})),
+    )
+    .await;
     assert_eq!((s, v["tracker"].clone()), (StatusCode::OK, Value::Null));
+    // Writes and the worktree browser stay the user's.
+    for (m, p) in [
+        ("POST", "/api/v1/profiles"),
+        ("POST", "/api/v1/agents"),
+        ("GET", "/api/v1/config"),
+        ("GET", "/api/v1/jobs/x/files"),
+    ] {
+        let (s, v) = status_of(&r.app, device_req(m, p, &device)).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only")),
+            "{m} {p}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -3686,7 +3738,8 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("GET", "/api/v1/backups"),
         ("GET", "/api/v1/security"),
         ("GET", "/api/v1/git/hosts"),
-        ("GET", "/api/v1/agents"),
+        ("POST", "/api/v1/agents"),
+        ("POST", "/api/v1/profiles"),
         ("POST", "/api/v1/jobs"),
         ("POST", "/api/v1/jobs/pause-all"),
         ("POST", "/api/v1/admin/restart"),
@@ -3795,10 +3848,15 @@ async fn a_device_sees_a_reduced_state() {
     let mut keys: Vec<_> = v["config"].as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert!(
-        keys.iter().all(
-            |k| ["ui", "maxConcurrentJobs", "freshSessions", "defaultRuntime"]
-                .contains(&k.as_str())
-        ),
+        keys.iter().all(|k| [
+            "ui",
+            "maxConcurrentJobs",
+            "freshSessions",
+            "defaultRuntime",
+            "permissionMode",
+            "runtimeModels"
+        ]
+        .contains(&k.as_str())),
         "{keys:?}"
     );
     assert!(v["config"].get("port").is_none());

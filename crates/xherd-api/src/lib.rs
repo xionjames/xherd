@@ -662,9 +662,16 @@ const DEVICE_ACTIONS: [&str; 13] = [
     "promote",
 ];
 
-/// What the UI needs of the config to show jobs; a device sees nothing more (R5).
-const DEVICE_CONFIG_KEYS: [&str; 4] =
-    ["ui", "maxConcurrentJobs", "freshSessions", "defaultRuntime"];
+/// What the UI needs of the config to show jobs and fill the New job form; a
+/// device sees nothing more (R5, R-672).
+const DEVICE_CONFIG_KEYS: [&str; 6] = [
+    "ui",
+    "maxConcurrentJobs",
+    "freshSessions",
+    "defaultRuntime",
+    "permissionMode",
+    "runtimeModels",
+];
 
 /// The local user: full rights.
 pub struct User;
@@ -949,7 +956,7 @@ async fn new_job(
 }
 
 /// Repositories the New agent screen offers (earlier agents', xherd's clones).
-async fn repos(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn repos(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"repos": d.known_repos().await?})))
 }
 
@@ -962,7 +969,7 @@ struct ResolveReq {
 /// A path or URL → the local repository (a URL is cloned or fetched first),
 /// its branches and default base (R-001, R-605).
 async fn resolve_repo(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Json(r): Json<ResolveReq>,
 ) -> ApiResult<Json<Value>> {
@@ -978,7 +985,7 @@ struct ResolveTicketReq {
 }
 
 async fn resolve_ticket(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Json(r): Json<ResolveTicketReq>,
 ) -> ApiResult<Json<Value>> {
@@ -987,10 +994,10 @@ async fn resolve_ticket(
     ))
 }
 
-/// Title and state of a ticket before the job exists; `User` only, so a paired
-/// device is refused (`steer_only`).
+/// Title and state of a ticket before the job exists; open to a paired device
+/// for its New job form (R-672).
 async fn preview_ticket(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Json(r): Json<ResolveTicketReq>,
 ) -> ApiResult<Json<Value>> {
@@ -1355,7 +1362,7 @@ async fn rotate_user_token(_: User, State(d): State<Daemon>) -> ApiResult<Json<V
     Ok(Json(json!({"ok": true})))
 }
 
-async fn profiles_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn profiles_list(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"profiles": d.profiles().await?})))
 }
 
@@ -2021,7 +2028,7 @@ async fn toolchains(_: User, State(d): State<Daemon>) -> Json<Value> {
 
 /// The versions a tool can install, each marked installed or not.
 async fn runtime_models(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(name): Path<String>,
 ) -> ApiResult<Json<xherd_daemon::RuntimeModels>> {
@@ -3018,7 +3025,7 @@ async fn skill_delete(
 
 // ---- saved agents (R19) -------------------------------------------------------
 
-async fn agents_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn agents_list(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"agents": d.agents().await?})))
 }
 
@@ -3181,7 +3188,7 @@ struct AgentExportQuery {
 
 // ---- stage assignments (R35) ------------------------------------------------
 
-async fn flows_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+async fn flows_list(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
     let mut flows = json!(d.flows().await?);
     for f in flows.as_array_mut().into_iter().flatten() {
         add_description(&d, f);
@@ -3190,7 +3197,7 @@ async fn flows_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
 }
 
 async fn flow_one(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path((pack, flow)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
