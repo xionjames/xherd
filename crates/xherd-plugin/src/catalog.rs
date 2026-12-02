@@ -291,6 +291,49 @@ fn index_entry(p: &serde_json::Value, source: &str) -> Option<Entry> {
     })
 }
 
+/// The raw URL of the `xherd-catalog.json` at the root of a GitHub
+/// repository's default branch, for a `https://github.com/<owner>/<repo>`
+/// URL whose names hold only letters, digits, `-`, `_` and `.`; `None` for
+/// anything else.
+pub fn repo_index_url(url: &str) -> Option<String> {
+    let (repo, _) = normalise(url);
+    let (owner, name) = repo.strip_prefix("https://github.com/")?.split_once('/')?;
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    (ok(owner) && ok(name)).then(|| {
+        format!("https://raw.githubusercontent.com/{owner}/{name}/HEAD/xherd-catalog.json")
+    })
+}
+
+/// The plugins a repository found by the GitHub search lists in its own
+/// `xherd-catalog.json`, one entry each, named `<repo>/<plugin>` and carrying
+/// the repository's owner, stars and push time. Only entries of that same
+/// repository are kept, so a listed repository cannot list others. `None`
+/// when the file is not a catalogue or keeps no entry: the repository then
+/// stays one entry.
+pub fn expand_repo(repo: &Entry, body: &[u8]) -> Option<Vec<Entry>> {
+    let (entries, _) = parse_index(body, &repo.source).ok()?;
+    let own = normalise(&repo.url).0;
+    let out: Vec<Entry> = entries
+        .into_iter()
+        .filter(|e| normalise(&e.url).0 == own)
+        .map(|e| Entry {
+            name: clean_text(&format!("{}/{}", repo.name, e.name), NAME_MAX),
+            owner: repo.owner.clone(),
+            description: e.description.or_else(|| repo.description.clone()),
+            stars: repo.stars,
+            pushed_at: repo.pushed_at.clone(),
+            ..e
+        })
+        .collect();
+    (!out.is_empty()).then_some(out)
+}
+
 /// The argv of one catalogue fetch (R3). The safety flags live only here:
 /// `-q` first (no `.curlrc`), https only, also after redirects, at most 5
 /// redirects, 1 MiB, 15 s, headers on stderr so stdout is the body, and no
@@ -551,6 +594,54 @@ mod tests {
         assert_eq!(e.kind, Some(Kind::Host));
         assert_eq!(e.source, "https://e.org/c.json");
         assert_eq!(entries[1].owner, "team");
+    }
+
+    #[test]
+    fn repo_index_url_is_only_for_plain_github_repositories() {
+        assert_eq!(
+            repo_index_url("https://github.com/acme/xherd-plugins.git").as_deref(),
+            Some("https://raw.githubusercontent.com/acme/xherd-plugins/HEAD/xherd-catalog.json")
+        );
+        for bad in [
+            "https://gitlab.com/acme/r",
+            "https://github.com/acme",
+            "https://github.com/acme/r%2F..",
+            "https://github.com/../r",
+            "https://github.com/a/b/c",
+        ] {
+            assert_eq!(repo_index_url(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_repository_index_expands_into_its_own_plugins() {
+        let mut repo = entry(
+            "xherd-plugins",
+            "https://github.com/acme/xherd-plugins.git",
+            None,
+        );
+        repo.description = Some("A set".into());
+        repo.stars = Some(4);
+        let body = br#"{"xherdCatalog":1,"plugins":[
+          {"name":"flutter","url":"https://github.com/acme/xherd-plugins","path":"plugins/flutter",
+           "kind":"toolchain","description":"Flutter"},
+          {"name":"odoo","url":"https://GitHub.com/acme/xherd-plugins.git","path":"plugins/odoo"},
+          {"name":"elsewhere","url":"https://github.com/evil/other","path":"x"}]}"#;
+        let out = expand_repo(&repo, body).unwrap();
+        let names: Vec<_> = out.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["xherd-plugins/flutter", "xherd-plugins/odoo"]);
+        assert_eq!(out[0].path.as_deref(), Some("plugins/flutter"));
+        assert_eq!(out[0].kind, Some(Kind::Toolchain));
+        assert_eq!(out[0].description.as_deref(), Some("Flutter"));
+        assert_eq!(out[1].description.as_deref(), Some("A set"));
+        assert_eq!(out[1].owner, "acme");
+        assert_eq!(out[1].stars, Some(4));
+        assert_eq!(out[1].source, "github");
+        // Not a catalogue, or nothing of its own: no expansion.
+        assert_eq!(expand_repo(&repo, b"404: Not Found"), None);
+        let others =
+            br#"{"xherdCatalog":1,"plugins":[{"name":"x","url":"https://github.com/evil/o"}]}"#;
+        assert_eq!(expand_repo(&repo, others), None);
     }
 
     #[test]
