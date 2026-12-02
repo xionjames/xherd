@@ -329,7 +329,7 @@ Claude Code, opencode, Codex and Pi are built in. A job's runtime is chosen when
 Settings → Plugins → *Add plugin* and `xherd plugin search` show a catalogue of plugins that authors have listed. There is no central registry and no review: anyone can list a repository, so users read the preview before installing. Two ways to be listed:
 
 - **The GitHub topic.** Add the topic `xherd-plugin` to your repository. The `github` source (on by default) searches for it. The plugin is at the repository's root unless an index file says otherwise.
-- **An index file.** Publish a JSON file over `https://` and ask users to add its URL under *Catalogue sources* (the `pluginCatalogs` setting). Use it for several plugins in one repository, a folder, a branch, or a host other than GitHub:
+- **An index file.** Publish a JSON file over `https://` and ask users to add its URL under *Other sources* in Settings → Plugins (the `pluginCatalogs` setting). Use it for several plugins in one repository, a folder, a branch, or a host other than GitHub:
 
 ```json
 {

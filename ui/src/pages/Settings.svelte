@@ -32,8 +32,10 @@
   const FIELDS = ['maxConcurrentJobs', 'pauseTimeoutSec', 'workspace', 'eventRetentionDays', 'idleAlertMinutes', 'gateParkMinutes', 'freshSessions', 'autonomy', 'permissionMode', 'defaultRuntime', 'maxAutoApprovalsInRow', 'ntfyServer', 'ntfyTopic', 'mutedNotifications', 'desktopNotifications', 'suggestAgents', 'uploadMaxBytes', 'uploadMaxJobBytes', 'uploadMaxFiles', 'pluginCatalogs', 'trustedHosts'];
   // Upload sizes are shown in MiB and stored in bytes (R3a).
   const MIB = ['uploadMaxBytes', 'uploadMaxJobBytes'];
+  // GitHub is always a catalogue source: the form lists only the other ones, and save puts `github` first again.
   const shown = (c: Record<string, unknown>, k: string): string | boolean =>
-    typeof c[k] === 'boolean' ? (c[k] as boolean) : Array.isArray(c[k]) ? (c[k] as string[]).join('\n') : MIB.includes(k) && c[k] != null ? String(Number(c[k]) / 1048576) : String(c[k] ?? '');
+    k === 'pluginCatalogs' ? ((c[k] as string[] | undefined) ?? []).filter((s) => s !== 'github').join('\n')
+    : typeof c[k] === 'boolean' ? (c[k] as boolean) : Array.isArray(c[k]) ? (c[k] as string[]).join('\n') : MIB.includes(k) && c[k] != null ? String(Number(c[k]) / 1048576) : String(c[k] ?? '');
   let form = $state<Form>({});
   const KINDS: [string, string][] = [['gate', 'A gate needs your approval'], ['waiting', 'A chat permission request or question waits'], ['blocked', 'A job is blocked'], ['idle', 'A job went idle'], ['delivery', 'A message was not acknowledged'], ['error', 'An agent failed'], ['recovery', 'An agent was recovered'], ['budget', 'Token budget'], ['limit', 'A limit was reached'], ['pr', 'Pull request news'], ['pr-comments', 'New PR comments'], ['todo', 'A TODO came due'], ['suggestion', 'Save a job\'s setup as an agent'], ['outside-commit', 'A commit was made outside xherd']];
   const muted = $derived(new Set(String(form.mutedNotifications ?? '').split(',').filter(Boolean)));
@@ -64,7 +66,7 @@
   async function save() {
     saving = true;
     const body: Record<string, unknown> = {};
-    for (const k of changed) body[k] = typeof form[k] === 'boolean' ? form[k] : k === 'mutedNotifications' ? String(form[k]).split(',').filter(Boolean) : k === 'pluginCatalogs' || k === 'trustedHosts' ? String(form[k]).split('\n').map((l) => l.trim()).filter(Boolean) : k === 'workspace' || k === 'autonomy' || k === 'permissionMode' || k === 'defaultRuntime' || k === 'ntfyServer' || k === 'ntfyTopic' ? form[k] : MIB.includes(k) ? Math.round(Number(form[k]) * 1048576) : Number(form[k]);
+    for (const k of changed) body[k] = typeof form[k] === 'boolean' ? form[k] : k === 'mutedNotifications' ? String(form[k]).split(',').filter(Boolean) : k === 'pluginCatalogs' ? ['github', ...String(form[k]).split('\n').map((l) => l.trim()).filter((l) => l && l !== 'github')] : k === 'trustedHosts' ? String(form[k]).split('\n').map((l) => l.trim()).filter(Boolean) : k === 'workspace' || k === 'autonomy' || k === 'permissionMode' || k === 'defaultRuntime' || k === 'ntfyServer' || k === 'ntfyTopic' ? form[k] : MIB.includes(k) ? Math.round(Number(form[k]) * 1048576) : Number(form[k]);
     try {
       setup.config = await put<ConfigView>('/config', body);
       fill(setup.config);
@@ -249,10 +251,14 @@
       </Panel>
     </div>
   {:else if tab === 'plugins'}
-    <Panel title="Catalogue sources" hint="Where Add plugin searches. One per line: github (repositories with the xherd-plugin topic) or an https:// link to an index file.">
-      <label class="f">Sources
-        <textarea class="mono" rows="3" bind:value={form.pluginCatalogs} placeholder="github"></textarea>
-        <span class="hint">An empty list turns the catalogue off. Anonymous requests only.</span></label>
+    {@const extra = String(form.pluginCatalogs ?? '').split('\n').filter((l) => l.trim()).length}
+    <Panel>
+      <details class="sources" open={saved.pluginCatalogs !== ''}>
+        <summary class="muted">Add plugin searches GitHub (repositories with the <code>xherd-plugin</code> topic){#if extra} and {extra} other source{extra === 1 ? '' : 's'}{/if}</summary>
+        <label class="f">Other sources
+          <textarea class="mono" rows="3" bind:value={form.pluginCatalogs} placeholder="https://example.com/xherd-plugins.json"></textarea>
+          <span class="hint">One https:// link to an index file per line. Anonymous requests only.</span></label>
+      </details>
     </Panel>
     <PluginList selected={route.query.get('plugin')} onselect={(n) => go('/settings', n ? { tab: 'plugins', plugin: n } : { tab: 'plugins' })} />
   {/if}
@@ -260,3 +266,8 @@
     <SaveBar {dirty} busy={saving} onsave={save} ondiscard={() => setup.config && fill(setup.config)} />
   {/if}
 </div>
+
+<style>
+  .sources summary { cursor: pointer; }
+  .sources[open] summary { margin-bottom: 12px; }
+</style>
