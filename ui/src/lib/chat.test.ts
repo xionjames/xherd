@@ -29,9 +29,12 @@ describe('fold (R8)', () => {
   });
   it('replaces a waiting card with its resolved one', () => {
     const q = { kind: 'permission' as const, id: 'p1', tool: 'Bash', summary: 'ls', options: ['allow' as const, 'deny' as const] };
-    const { items } = fold([ev({ ...q, state: 'waiting' }), ev({ ...q, state: 'answered', answer: 'allow', from: 'inbox' })]);
+    const { items } = fold([
+      ev({ ...q, state: { state: 'waiting' } }),
+      ev({ ...q, state: { state: 'answered', answer: 'allow', from: 'inbox' } }),
+    ]);
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ state: 'answered', from: 'inbox' });
+    expect(items[0]).toMatchObject({ state: { state: 'answered', from: 'inbox' } });
   });
 });
 
@@ -120,10 +123,10 @@ describe('linkPaths (R9)', () => {
 
 describe('cards (R23)', () => {
   const perm = (extra: object = {}) =>
-    ev({ kind: 'permission', id: 'p1', tool: 'Bash', summary: 'ls', options: ['allow', 'allow-always', 'deny'], state: 'waiting', ...extra } as ChatBody);
+    ev({ kind: 'permission', id: 'p1', tool: 'Bash', summary: 'ls', options: ['allow', 'allow-always', 'deny'], state: { state: 'waiting' }, ...extra } as ChatBody);
   const question = (answerable: boolean, extra: object = {}) =>
     ev({
-      kind: 'question', id: 'q1', answerable, state: 'waiting',
+      kind: 'question', id: 'q1', answerable, state: { state: 'waiting' },
       questions: [{ question: 'Which?', header: 'Pick', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }],
       ...extra,
     } as ChatBody);
@@ -142,11 +145,28 @@ describe('cards (R23)', () => {
     expect(cardNote(c)).toBe('Answer in the terminal.');
   });
   it('has no buttons once resolved and says how it ended', () => {
-    const a = cardFromEvent(perm({ state: 'answered', answer: 'allow', from: 'inbox' }))!;
+    const a = cardFromEvent(perm({ state: { state: 'answered', answer: 'allow', from: 'inbox' } }))!;
     expect(cardButtons(a)).toEqual([]);
     expect(cardNote(a)).toBe('allow · in the Inbox');
-    expect(cardNote(cardFromEvent(perm({ state: 'timed-out' }))!)).toContain('No answer in time');
-    expect(cardNote(cardFromEvent(question(true, { state: 'in-terminal' }))!)).toBe('Answered in the terminal');
+    expect(cardNote(cardFromEvent(perm({ state: { state: 'timed-out' } }))!)).toContain('No answer in time');
+    expect(cardNote(cardFromEvent(question(true, { state: { state: 'in-terminal' } }))!)).toBe('Answered in the terminal');
+  });
+  it('reads the JSON the daemon writes (#256: state is nested)', () => {
+    const line = (s: string) => JSON.parse(s) as ChatEvent;
+    const waiting = cardFromEvent(
+      line('{"seq":1,"at":5,"kind":"permission","id":"p1","tool":"Bash","summary":"Bash: ls","options":["allow","deny"],"state":{"state":"waiting"}}'),
+    )!;
+    expect(cardButtons(waiting)).toEqual([{ label: 'Allow', value: 'allow' }, { label: 'Deny', value: 'deny' }]);
+    expect(cardNote(waiting)).toBeNull();
+    const q = cardFromEvent(
+      line('{"seq":2,"at":6,"kind":"question","id":"q1","answerable":true,"questions":[{"question":"Which?","header":"Pick","multiSelect":false,"options":[{"label":"A","description":""}]}],"state":{"state":"waiting"}}'),
+    )!;
+    expect(cardButtons(q)).toEqual([{ label: 'A', value: 0 }]);
+    const done = cardFromEvent(
+      line('{"seq":3,"at":7,"kind":"permission","id":"p1","tool":"Bash","summary":"Bash: ls","options":["allow","deny"],"state":{"state":"answered","answer":"allow","from":"chat"}}'),
+    )!;
+    expect(cardButtons(done)).toEqual([]);
+    expect(cardNote(done)).toBe('allow · in the chat');
   });
   it('builds a waiting card from Job.waiting', () => {
     const c = cardFromWaiting({ id: 'p2', kind: 'permission', since: 1, tool: 'Edit', summary: 'a.rs', options: ['allow', 'deny'], answerable: true });
