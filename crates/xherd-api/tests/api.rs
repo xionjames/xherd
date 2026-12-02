@@ -3956,7 +3956,8 @@ async fn a_device_reads_markdown_and_docs_gate_files_only() {
         let (s, v) = status_of(&r.app, device_req("GET", &file(ok), &device)).await;
         assert_eq!(s, StatusCode::OK, "{ok}: {v}");
     }
-    for refused in ["./Cargo.toml", "./.env", "./notes.md"] {
+    // A missing file is refused like an existing one: no probing.
+    for refused in ["./Cargo.toml", "./.env", "./notes.md", "./missing.toml"] {
         let (s, v) = status_of(&r.app, device_req("GET", &file(refused), &device)).await;
         assert_eq!(
             (s, v["code"].clone()),
@@ -3976,6 +3977,12 @@ async fn a_device_reads_markdown_and_docs_gate_files_only() {
         (s, v["text"].clone()),
         (StatusCode::OK, json!("[package]\n"))
     );
+    let (s, _) = status_of(
+        &r.app,
+        with_cookie("GET", &file("./missing.toml"), &session),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

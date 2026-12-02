@@ -1498,22 +1498,29 @@ impl Daemon {
         let a = self.action(who, UserAction::Get).await?;
         let wd = workdir_of(&a)?;
         let canon = xherd_flow::xap::doc_path(path, wd).map_err(|r| fail("bad_path", r.message))?;
+        let md = |p: &std::path::Path| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+        };
+        let gate_file = matches!(&a.gate, Some(xherd_core::domain::Gate::Docs { files, .. })
+            if files.iter().any(|f| f.path == canon));
+        let refused = || {
+            fail(
+                "steer_only",
+                format!("a paired device may only read Markdown, not {path}"),
+            )
+        };
+        // Refused before reading, so a device cannot tell whether another
+        // file exists or how large it is.
+        if device && !gate_file && !md(std::path::Path::new(&canon)) {
+            return Err(refused());
+        }
         let (abs, bytes) =
             read_worktree_file(wd, xherd_flow::xap::worktree_rel(&canon), path, TEXT_MAX)?;
-        if device {
-            let md = |p: &std::path::Path| {
-                p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                    e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown")
-                })
-            };
-            let gate_file = matches!(&a.gate, Some(xherd_core::domain::Gate::Docs { files, .. })
-                if files.iter().any(|f| f.path == canon));
-            if !gate_file && !(md(std::path::Path::new(&canon)) && md(&abs)) {
-                return Err(fail(
-                    "steer_only",
-                    format!("a paired device may only read Markdown, not {path}"),
-                ));
-            }
+        // A Markdown name may be a symlink to another file.
+        if device && !gate_file && !md(&abs) {
+            return Err(refused());
         }
         let flow = a
             .pack
