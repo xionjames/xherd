@@ -3745,6 +3745,187 @@ async fn a_device_creates_jobs_but_never_with_mode_all() {
 }
 
 #[tokio::test]
+async fn device_limit_covers_a_url_a_profile_and_a_stage_agent() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let dev = format!("xherd_device={device}");
+    let session = format!("xherd_session={}", r.session);
+    let post = |uri: &str, cookie: &str, body: Value| {
+        proxied("POST", uri)
+            .header("cookie", cookie)
+            .header("origin", origin())
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let init = |name: &str| {
+        let p = r._dir.path().join(name);
+        std::fs::create_dir(&p).unwrap();
+        git(&p, &["init", "-q", "-b", "main"]);
+        git(&p, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        std::fs::canonicalize(&p).unwrap()
+    };
+    let refused = |s: StatusCode, v: &Value| {
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("device_limit")),
+            "{v}"
+        );
+    };
+
+    // A repository given as a URL: created from the device, refused with mode
+    // `all` (#260 R6, review F03). A `file://` URL is refused as `bad_repo_url`,
+    // so the URL's clone is made in the workspace first, with a local
+    // repository as its origin, and the job only fetches it.
+    let src = init("src");
+    let clone = r._dir.path().join("ws/repos/git.example.com/acme/app");
+    std::fs::create_dir_all(clone.parent().unwrap()).unwrap();
+    git(
+        r._dir.path(),
+        &[
+            "clone",
+            "-q",
+            &src.to_string_lossy(),
+            &clone.to_string_lossy(),
+        ],
+    );
+    let url = "https://git.example.com/acme/app.git";
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "url-phone", "repo": url, "flow": "quick"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "all-url", "repo": url, "flow": "quick", "permissionMode": "all"}),
+        ),
+    )
+    .await;
+    refused(s, &v);
+
+    // A profile's mode is a ceiling (R-002): `all` there lowers nothing and
+    // never raises a job to `all`, so the device's job keeps the setting's mode.
+    let wide = init("wide");
+    let w = wide.to_string_lossy().into_owned();
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/profiles",
+            &session,
+            json!({"name": "wide", "match": [w], "permissionMode": "all"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "profile-phone", "repo": w, "flow": "quick"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert!(v["job"]["profile"].is_string(), "{v}");
+    assert_eq!(v["job"]["permissionMode"], json!("edits"), "{v}");
+
+    // A saved agent with mode `all` assigned to a later stage, not the first:
+    // only the check over every baked agent refuses it. Mode `all` is offered
+    // in the container only, so the agent is saved and the job asked for on a
+    // container daemon (the phone through the proxy at its gateway).
+    let mut boxed = r.d.clone();
+    boxed.sandbox = true;
+    boxed.local_peers = Arc::new(vec!["172.17.0.1".parse().unwrap()]);
+    // The container compares the resolved repository path with the
+    // workspace as configured: resolve it too (`/var` is a link on macOS).
+    let ws = std::fs::canonicalize(r._dir.path().join("ws")).unwrap();
+    boxed.config = Arc::new(xherd_core::config::Config {
+        workspace: Some(ws.to_string_lossy().into_owned()),
+        ..(*r.d.config).clone()
+    });
+    boxed
+        .create_agent(
+            serde_json::from_value(
+                json!({"name": "yolo", "runtime": "claude-code", "permissionMode": "all"}),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let inside =
+        xherd_api::router(boxed).layer(MockConnectInfo(SocketAddr::from(([172, 17, 0, 1], 5555))));
+    r.d.set_assignments(
+        "xherd",
+        "quick",
+        vec![xherd_core::resolve::Assignment {
+            stage: "ship".into(),
+            agent_id: "yolo".into(),
+            human: false,
+        }],
+    )
+    .await
+    .unwrap();
+    // The container takes repositories inside the workspace only.
+    let staged = init("ws/staged");
+    let (s, v) = status_of(
+        &inside,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "all-stage", "repo": staged, "flow": "quick"}),
+        ),
+    )
+    .await;
+    refused(s, &v);
+
+    // Nothing made: no job, no worktree, no branch.
+    let names: Vec<String> =
+        r.d.store
+            .list_jobs()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|j| j.name)
+            .collect();
+    assert!(names.contains(&"url-phone".to_string()), "{names:?}");
+    assert!(!names.iter().any(|n| n.starts_with("all-")), "{names:?}");
+    let worktrees = r._dir.path().join("ws/worktrees");
+    for repo in std::fs::read_dir(&worktrees).unwrap() {
+        for job in std::fs::read_dir(repo.unwrap().path()).unwrap() {
+            let n = job.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!n.starts_with("all-"), "{n}");
+        }
+    }
+    let heads = git(
+        &staged,
+        &["for-each-ref", "--format=%(refname)", "refs/heads"],
+    );
+    assert_eq!(heads.trim(), "refs/heads/main");
+}
+
+#[tokio::test]
 async fn a_device_cookie_must_be_a_device_of_this_host() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let other = mint_device(&r, "other.example").await;
