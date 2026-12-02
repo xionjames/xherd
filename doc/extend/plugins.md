@@ -326,7 +326,7 @@ Claude Code, opencode, Codex and Pi are built in. A job's runtime is chosen when
 
 ### Get listed
 
-Settings → Plugins → *Add plugin* and `xherd plugin search` show a catalogue of plugins that authors have listed. There is no central registry and no review: anyone can list a repository, so users read the preview before installing. Two ways to be listed:
+Settings → Plugins → *Available* and `xherd plugin search` show a catalogue of plugins that authors have listed. There is no central registry and no review: anyone can list a repository, so users read the preview before installing. Two ways to be listed:
 
 - **The GitHub topic.** Add the topic `xherd-plugin` to your repository. The `github` source (on by default) searches for it. The plugin is at the repository's root unless an index file says otherwise.
 - **An index file.** Publish a JSON file over `https://` and ask users to add its URL under *Other sources* in Settings → Plugins (the `pluginCatalogs` setting). Use it for several plugins in one repository, a folder, a branch, or a host other than GitHub:
@@ -347,4 +347,4 @@ Settings → Plugins → *Add plugin* and `xherd plugin search` show a catalogue
 }
 ```
 
-`name` and `url` are required and `url` must be `https://`. `path` (a folder in the repository, no `..`), `ref` (a branch, tag or commit), `kind` (`runtime`, `tracker`, `host`, `flow`, `notifier`, `toolchain`, `panel` or `view`) and `description` are optional; text is cut to a short length. An entry that is not valid is skipped and counted, and a file whose `xherdCatalog` is not `1` is refused as a whole. The file is fetched anonymously (no credentials sent), at most 1 MiB, and cached for 24 hours. Choosing an entry only fills the install form; the user still previews and installs it.
+`name` and `url` are required and `url` must be `https://`. `path` (a folder in the repository, no `..`), `ref` (a branch, tag or commit), `kind` (`runtime`, `tracker`, `host`, `flow`, `notifier`, `toolchain`, `panel` or `view`) and `description` are optional; text is cut to a short length. An entry that is not valid is skipped and counted, and a file whose `xherdCatalog` is not `1` is refused as a whole. The file is fetched anonymously (no credentials sent), at most 1 MiB, and cached for 24 hours (the daemon refreshes it in the background). *Install…* on an entry only opens the install form on it; the user still previews and installs it.

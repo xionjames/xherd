@@ -254,7 +254,7 @@
     {@const extra = String(form.pluginCatalogs ?? '').split('\n').filter((l) => l.trim()).length}
     <Panel>
       <details class="sources" open={saved.pluginCatalogs !== ''}>
-        <summary class="muted">Add plugin searches GitHub (repositories with the <code>xherd-plugin</code> topic){#if extra} and {extra} other source{extra === 1 ? '' : 's'}{/if}</summary>
+        <summary class="muted">Available lists plugins from GitHub (repositories with the <code>xherd-plugin</code> topic){#if extra} and {extra} other source{extra === 1 ? '' : 's'}{/if}</summary>
         <label class="f">Other sources
           <textarea class="mono" rows="3" bind:value={form.pluginCatalogs} placeholder="https://example.com/xherd-plugins.json"></textarea>
           <span class="hint">One https:// link to an index file per line. Anonymous requests only.</span></label>

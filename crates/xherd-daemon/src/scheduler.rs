@@ -54,6 +54,17 @@ pub fn spawn(d: Daemon, iv: Intervals) -> tokio::task::JoinHandle<()> {
                         tracing::warn!(error = %e, "hook queue replay failed");
                     }
                     d.flush_worklog().await;
+                    // The plugin catalogue stays fresh without the UI asking:
+                    // sources are fetched only when due (a day, 15 min after a
+                    // failure) and kept in plugin-catalog.json.
+                    if d.plugin_install {
+                        let d = d.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) = d.plugin_catalog(None, false).await {
+                                tracing::warn!(error = %e, "plugin catalogue refresh failed");
+                            }
+                        });
+                    }
                 }
                 _ = daily.tick() => {
                     d.prune_events().await;
