@@ -684,7 +684,7 @@ impl FromRequestParts<Daemon> for User {
             Auth::Device { .. } => Err(ApiError::new(
                 StatusCode::FORBIDDEN,
                 "steer_only",
-                "a paired device may only steer jobs",
+                "a paired device may not do this",
             )),
             _ => Ok(User),
         }
@@ -736,7 +736,7 @@ impl FromRequestParts<Daemon> for UserSocket {
             Auth::Device { .. } => Err(ApiError::new(
                 StatusCode::FORBIDDEN,
                 "steer_only",
-                "a paired device may only steer jobs",
+                "a paired device may not do this",
             )),
             Auth::Session { id } => Ok(UserSocket { token: Some(id) }),
             Auth::Local | Auth::Bearer => Ok(UserSocket { token: None }),
