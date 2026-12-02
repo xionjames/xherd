@@ -34,11 +34,11 @@ describe('defaultDeviceName', () => {
 });
 
 describe('deviceAllows', () => {
-  it('offers the Inbox, the Jobs list and a job, the Board and the TODOs', () => {
-    for (const p of ['/', '/inbox', '/board', '/todos', '/jobs/fix-login', '/jobs/fix-login/diff']) expect(deviceAllows(p)).toBe(true);
+  it('offers the Inbox, the Jobs list and a job, New job, the Board and the TODOs', () => {
+    for (const p of ['/', '/inbox', '/new', '/board', '/todos', '/jobs/fix-login', '/jobs/fix-login/diff']) expect(deviceAllows(p)).toBe(true);
   });
   it('refuses everything else', () => {
-    for (const p of ['/settings', '/new', '/agents', '/agents/dev', '/flows', '/skills', '/time', '/setup', '/welcome', '/jobs', '/jobs/']) expect(deviceAllows(p)).toBe(false);
+    for (const p of ['/settings', '/new/x', '/agents', '/agents/dev', '/flows', '/skills', '/time', '/setup', '/welcome', '/jobs', '/jobs/']) expect(deviceAllows(p)).toBe(false);
   });
 });
 

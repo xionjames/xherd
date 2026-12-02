@@ -42,7 +42,7 @@
   <ThemeButton />
   {#if !app.device}<a class="bb" class:on={route.path === '/settings'} href={href('/settings')} aria-label="Settings"
      aria-current={route.path === '/settings' ? 'page' : undefined}><Icon name="settings" /></a>{/if}
-  {#if !blocked && !app.device}
+  {#if !blocked}
     <a class="btn primary newb" href={href('/new')} aria-label="New job"><Icon name="plus" /><span class="nl">New job</span></a>
   {/if}
 </header>

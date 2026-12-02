@@ -57,7 +57,7 @@ export function defaultDeviceName(userAgent: string): string {
   return [os, browser].filter(Boolean).join(' ').slice(0, 40) || 'My device';
 }
 
-/** Whether a device's UI offers a route: the Inbox, the Jobs list and a job's page, the Board and the TODOs. */
+/** Whether a device's UI offers a route: the Inbox, the Jobs list and a job's page, New job, the Board and the TODOs. */
 export function deviceAllows(path: string): boolean {
-  return path === '/' || path === '/inbox' || path === '/board' || path === '/todos' || /^\/jobs\/[^/]+/.test(path);
+  return path === '/' || path === '/inbox' || path === '/new' || path === '/board' || path === '/todos' || /^\/jobs\/[^/]+/.test(path);
 }
