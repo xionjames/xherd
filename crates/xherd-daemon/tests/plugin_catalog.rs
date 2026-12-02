@@ -12,6 +12,7 @@ use xherd_daemon::*;
 const GITHUB: &str =
     "https://api.github.com/search/repositories?q=topic:xherd-plugin&sort=stars&per_page=100";
 const INDEX: &str = "https://example.org/xherd-catalog.json";
+const RAW: &str = "https://raw.githubusercontent.com/";
 const START: i64 = 1_800_000_000_000;
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
@@ -34,11 +35,20 @@ impl T {
         std::fs::write(self.fake.path().join(format!("{k}.body")), body).unwrap();
     }
 
-    /// Every curl call so far, one line of arguments each.
-    fn calls(&self) -> Vec<String> {
+    /// Every curl call so far, one line of arguments each, repository
+    /// index files included.
+    fn all_calls(&self) -> Vec<String> {
         std::fs::read_to_string(self.fake.path().join("log"))
             .map(|s| s.lines().map(String::from).collect())
             .unwrap_or_default()
+    }
+
+    /// The curl calls of the configured sources (no repository index files).
+    fn calls(&self) -> Vec<String> {
+        self.all_calls()
+            .into_iter()
+            .filter(|l| !l.contains(RAW))
+            .collect()
     }
 
     fn cache(&self) -> Value {
@@ -276,8 +286,8 @@ async fn every_call_has_the_safety_flags_and_no_authorization() {
     t.serve(GITHUB, 200, &github_body());
     t.serve(INDEX, 200, &index_body());
     t.d.plugin_catalog(None, false).await.unwrap();
-    let calls = t.calls();
-    assert_eq!(calls.len(), 2);
+    let calls = t.all_calls();
+    assert_eq!(calls.len(), 3, "the two sources and the repository's index");
     for line in calls {
         assert!(line.starts_with("-q "), "-q first: {line}");
         assert!(line.contains("--proto =https"), "{line}");
@@ -309,4 +319,62 @@ async fn install_off_refuses_before_any_curl_call() {
     let e = t.d.plugin_catalog(None, true).await.unwrap_err();
     assert!(format!("{e:?}").contains("plugin_install_off"), "{e:?}");
     assert!(t.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_github_repository_with_its_own_index_is_listed_plugin_by_plugin() {
+    let t = daemon_with(&["github"], |_| {}).await;
+    t.serve(
+        GITHUB,
+        200,
+        &json!({"items": [
+            {"name": "xherd-plugins", "owner": {"login": "acme"}, "description": "A set",
+             "clone_url": "https://github.com/acme/xherd-plugins.git", "stargazers_count": 2},
+            {"name": "lonely", "owner": {"login": "acme"},
+             "clone_url": "https://github.com/acme/lonely.git"},
+            {"name": "notfound", "owner": {"login": "acme"},
+             "clone_url": "https://github.com/acme/notfound.git"}
+        ]})
+        .to_string(),
+    );
+    t.serve(
+        &format!("{RAW}acme/xherd-plugins/HEAD/xherd-catalog.json"),
+        200,
+        &json!({"xherdCatalog": 1, "plugins": [
+            {"name": "flutter", "url": "https://github.com/acme/xherd-plugins",
+             "path": "plugins/flutter", "kind": "toolchain"},
+            {"name": "odoo", "url": "https://github.com/acme/xherd-plugins", "path": "plugins/odoo"},
+            {"name": "other", "url": "https://github.com/evil/other"}
+        ]})
+        .to_string(),
+    );
+    t.serve(
+        &format!("{RAW}acme/notfound/HEAD/xherd-catalog.json"),
+        404,
+        "404: Not Found",
+    );
+    let c = t.d.plugin_catalog(None, false).await.unwrap();
+    let names: Vec<_> = c.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "xherd-plugins/flutter",
+            "xherd-plugins/odoo",
+            "lonely",
+            "notfound"
+        ]
+    );
+    assert_eq!(c.entries[0].path.as_deref(), Some("plugins/flutter"));
+    assert_eq!(c.entries[0].stars, Some(2));
+    assert_eq!(c.entries[1].description.as_deref(), Some("A set"));
+    assert!(c.sources[0].error.is_none(), "a missing index is no error");
+    assert_eq!(
+        t.all_calls().len(),
+        4,
+        "the search and one index per repository"
+    );
+    assert_eq!(
+        t.cache()["sources"]["github"]["entries"][1]["name"],
+        "xherd-plugins/odoo"
+    );
 }

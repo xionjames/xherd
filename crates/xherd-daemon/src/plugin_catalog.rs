@@ -90,10 +90,50 @@ async fn fetch_source(
     source: &Source,
     name: &str,
 ) -> Result<(Vec<Entry>, usize), String> {
-    let (url, github) = match source {
-        Source::Github => (GITHUB_URL, true),
-        Source::Index(u) => (u.as_str(), false),
-    };
+    match source {
+        Source::Github => {
+            let body = get(curl, GITHUB_URL, true).await?;
+            let repos = catalog::parse_github(&body, name)?;
+            Ok((expand_github(curl, repos).await, 0))
+        }
+        Source::Index(u) => catalog::parse_index(&get(curl, u, false).await?, name),
+    }
+}
+
+/// How many repository index files are fetched at once.
+const REPO_FETCHES: usize = 8;
+
+/// Each repository the GitHub search found, replaced by the plugins its own
+/// root `xherd-catalog.json` lists (`<repo>/<plugin>`); a repository without
+/// one, or whose file fails or lists nothing of its own, stays one entry.
+async fn expand_github(curl: &str, repos: Vec<Entry>) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for chunk in repos.chunks(REPO_FETCHES) {
+        let mut set = tokio::task::JoinSet::new();
+        for (i, repo) in chunk.iter().enumerate() {
+            if let Some(url) = catalog::repo_index_url(&repo.url) {
+                let curl = curl.to_string();
+                set.spawn(async move { (i, get(&curl, &url, false).await) });
+            }
+        }
+        let mut found: Vec<Option<Vec<Entry>>> = vec![None; chunk.len()];
+        while let Some(done) = set.join_next().await {
+            if let Ok((i, Ok(body))) = done {
+                found[i] = catalog::expand_repo(&chunk[i], &body);
+            }
+        }
+        for (repo, plugins) in chunk.iter().zip(found) {
+            match plugins {
+                Some(plugins) => out.extend(plugins),
+                None => out.push(repo.clone()),
+            }
+        }
+    }
+    out
+}
+
+/// One `curl` GET: the body of a 200 answer, or why there is none.
+async fn get(curl: &str, url: &str, github: bool) -> Result<Vec<u8>, String> {
     let cmd = Cmd::new(catalog::curl_argv(curl, url, github)).timeout(Duration::from_secs(20));
     let out = run(cmd).await.map_err(|e| e.to_string())?;
     if out.timed_out {
@@ -113,20 +153,11 @@ async fn fetch_source(
         return Err(why);
     }
     let (status, headers, body) = catalog::response(&out.stdout, &out.stderr);
-    if status == 0 {
-        return Err("no HTTP answer".into());
-    }
-    if status != 200 {
-        return Err(if github {
-            catalog::github_error(status, &headers)
-        } else {
-            format!("HTTP {status}")
-        });
-    }
-    if github {
-        catalog::parse_github(&body, name).map(|e| (e, 0))
-    } else {
-        catalog::parse_index(&body, name)
+    match status {
+        0 => Err("no HTTP answer".into()),
+        200 => Ok(body),
+        _ if github => Err(catalog::github_error(status, &headers)),
+        _ => Err(format!("HTTP {status}")),
     }
 }
 
