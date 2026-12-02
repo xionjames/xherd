@@ -1431,7 +1431,7 @@ impl Daemon {
     /// agent's work in progress).
     pub async fn findings(&self, who: &str) -> Result<serde_json::Value, ActionError> {
         let a = self.action(who, UserAction::Get).await?;
-        let text = match self.doc(who, "review.md").await {
+        let text = match self.doc(who, "review.md", false).await {
             Ok(d) => d["text"].as_str().unwrap_or_default().to_string(),
             Err(e) if e.code == "no_such_doc" => String::new(),
             Err(e) => return Err(e),
@@ -1485,13 +1485,43 @@ impl Daemon {
     /// One document as the UI shows it (R-107): its text, the hash an
     /// approval would record (`doc_sha256`), and the text last approved, if
     /// any, for "changed since you reviewed". `path` as in XAP calls.
-    pub async fn doc(&self, who: &str, path: &str) -> Result<serde_json::Value, ActionError> {
+    /// A paired `device` reads only Markdown (the path given and the file it
+    /// resolves to) or a file of the open docs gate; anything else is
+    /// `steer_only` (R-672).
+    pub async fn doc(
+        &self,
+        who: &str,
+        path: &str,
+        device: bool,
+    ) -> Result<serde_json::Value, ActionError> {
         let fail = |code: &'static str, message: String| ActionError { code, message };
         let a = self.action(who, UserAction::Get).await?;
         let wd = workdir_of(&a)?;
         let canon = xherd_flow::xap::doc_path(path, wd).map_err(|r| fail("bad_path", r.message))?;
+        let md = |p: &std::path::Path| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+        };
+        let gate_file = matches!(&a.gate, Some(xherd_core::domain::Gate::Docs { files, .. })
+            if files.iter().any(|f| f.path == canon));
+        let refused = || {
+            fail(
+                "steer_only",
+                format!("a paired device may only read Markdown, not {path}"),
+            )
+        };
+        // Refused before reading, so a device cannot tell whether another
+        // file exists or how large it is.
+        if device && !gate_file && !md(std::path::Path::new(&canon)) {
+            return Err(refused());
+        }
         let (abs, bytes) =
             read_worktree_file(wd, xherd_flow::xap::worktree_rel(&canon), path, TEXT_MAX)?;
+        // A Markdown name may be a symlink to another file.
+        if device && !gate_file && !md(&abs) {
+            return Err(refused());
+        }
         let flow = a
             .pack
             .as_deref()

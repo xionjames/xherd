@@ -1,6 +1,6 @@
 # Remote access
 
-xherd answers on loopback only. To open it from a phone or another computer on your own private network, put a small HTTPS proxy on the machine that runs xherd, tell xherd the name the browser will use (`trustedHosts`), and sign in once per browser with your user token, or pair a phone with a one-time code so it gets steering rights only. This page covers that setup; the rules behind it are in the [security model](security.md#remote-access-through-a-proxy).
+xherd answers on loopback only. To open it from a phone or another computer on your own private network, put a small HTTPS proxy on the machine that runs xherd, tell xherd the name the browser will use (`trustedHosts`), and sign in once per browser with your user token, or pair a phone with a one-time code so it becomes a remote control without access to settings, terminals or secrets. This page covers that setup; the rules behind it are in the [security model](security.md#remote-access-through-a-proxy).
 
 Read [what this does not do](#what-this-does-not-do) before you turn it on.
 
@@ -67,7 +67,22 @@ Paste it. The browser stays signed in for 30 days. Settings → Remote access ha
 
 ## Pair a phone
 
-A phone does not need your user token. Pair it with a one-time code and it gets **steering rights** only: it can see your jobs, read the chat and documents, and approve, request changes, answer, send, ask, finish, pause and resume, handle PR-comment decisions and TODOs. It has no Settings, no New job, no terminals, no files and no job actions beyond those.
+A phone does not need your user token. Pair it with a one-time code and it becomes a **remote control** for the machine that runs xherd: everything it starts runs there, as it would from that machine's browser. It can:
+
+- see your jobs, read the chat, the documents and any Markdown file of a job;
+- approve, request changes, answer, send, ask, finish, pause and resume, and handle PR-comment decisions and TODOs;
+- on a pull request, check it now, read a failing check's log, resolve conflicts, fix checks and push; pick the flow of a triage job and promote a `quick` job;
+- start new jobs (New job), from a known repository, a repository URL that xherd clones, or a new project.
+
+It has no Settings, no terminals, no job actions (`xherd action`), no uploads or downloads, and cannot cancel a job, remove its worktree or change its mode, model or autonomy.
+
+One limit guards against a lost phone turning every safety off: a job started from a phone never gets the tool permission `all`, whether asked for or coming from the settings or a saved agent. The New job form on a phone does not offer it, and the daemon refuses such a request (`device_limit`) before any worktree, branch or project is made; a repository given as a URL may already have been cloned or fetched by then. A job a phone started is recorded in its history as created by that device, with its name.
+
+On the phone:
+
+- The Documents tab shows the job's documents, and Approve sends the hashes of what you read, as on the desktop.
+- A path in the chat to a Markdown file of the job opens in a viewer; other paths are plain text (the desktop keeps its download links).
+- New job asks for a confirmation that lists the repository or new project, flow, runtime, autonomy and tool permissions before it starts the job.
 
 1. Do step 1 and 2 above (a proxy and a trusted host). Pairing works only through a trusted host.
 2. On the machine that runs xherd, open Settings → Remote access → Devices and press **Pair a device**, or run `xherd pair` (`xherd pair --host box.tail1234.ts.net` when several hosts are trusted; the first one is the default). You get a link, a QR code and the code. In Docker: `docker exec -u xherd-daemon xherd xherd pair`.
@@ -108,8 +123,8 @@ What leaves the machine: the notice text, encrypted for that browser (Web Push, 
 
 ## What this does not do
 
-- A browser signed in with the user token has the same rights as the local user: approving, running actions, everything. Only a paired device is limited to steering.
-- A paired device is as safe as the phone. Anyone holding it can approve gates: revoke it when it is lost.
+- A browser signed in with the user token has the same rights as the local user: approving, running actions, everything. Only a paired device is limited, to remote control.
+- A paired device is as safe as the phone. Anyone holding it can approve gates, push and start coding agents on your machine (never with tool permission `all`): revoke it when it is lost.
 - There is no pairing without a trusted host (no LAN mode), no `xherd login` for the CLI, and no device with full rights.
 - Opening a folder or the terminal handler from a remote browser still opens it on the daemon's machine, not on yours.
 - xherd does not serve HTTPS itself and does not bind beyond loopback. Changing `bind` is not a way to reach it remotely.

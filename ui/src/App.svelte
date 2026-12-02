@@ -72,7 +72,7 @@
     {#if !app.state}
       <div class="stack"><p class="empty">{app.error ? `Cannot reach the daemon: ${app.error}` : 'Loading…'}</p></div>
     {:else if app.device && !deviceAllows(route.path)}
-      <div class="stack"><p class="empty">This device can steer jobs only. <a href="#/inbox">Back to the inbox</a>.</p></div>
+      <div class="stack"><p class="empty">A paired device cannot open this page. <a href="#/inbox">Back to the inbox</a>.</p></div>
     {:else if route.path === '/setup'}
       <Setup />
     {:else if route.path === '/settings'}

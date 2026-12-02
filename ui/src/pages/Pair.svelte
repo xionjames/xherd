@@ -37,7 +37,7 @@
   <header class="bar whead"><span class="logo row"><Logo /><b>XHERD</b></span></header>
   <main class="stack narrow">
     <h1>Pair this device</h1>
-    <p class="muted">This device will be able to read your jobs, answer the agents and approve what waits for you. It cannot change settings, open terminals or run commands. You can revoke it from Settings on your computer.</p>
+    <p class="muted">This device becomes a remote control for this computer: it can read your jobs, answer the agents, approve what waits for you and start new jobs, which run here (never with tool permission all). It cannot change settings or open terminals. You can revoke it from Settings on your computer.</p>
     <form class="stack" onsubmit={submit}>
       <label class="f">Device name
         <input type="text" bind:value={name} maxlength="40" autocomplete="off" />

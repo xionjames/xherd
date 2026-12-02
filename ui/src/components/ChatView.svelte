@@ -4,7 +4,9 @@
   import { render } from '../lib/markdown';
   import { downloadUrl } from '../lib/api';
   import { href } from '../lib/router.svelte';
-  import { cardFromEvent, fold, linkPaths, runningTool } from '../lib/chat';
+  import { app } from '../lib/store.svelte';
+  import { cardFromEvent, deviceLink, fold, linkPaths, runningTool } from '../lib/chat';
+  import MdViewer from './MdViewer.svelte';
   import WaitingCard from './WaitingCard.svelte';
   import type { ChatEvent, Job } from '../lib/types';
 
@@ -99,8 +101,19 @@
 
   const html = (text: string) => {
     const h = render(text, undefined, true).html;
-    return workdir ? linkPaths(h, workdir, (p) => downloadUrl(id, p)) : h;
+    if (!workdir) return h;
+    const wd = workdir;
+    // On a device (#260 R3) Markdown opens in the viewer; other files are text.
+    return linkPaths(h, wd, (p) => (app.device ? deviceLink(p, wd) : { href: downloadUrl(id, p), download: true }));
   };
+
+  let viewing = $state<string | null>(null);
+  function clicked(e: MouseEvent) {
+    const a = (e.target as Element | null)?.closest?.('a[data-md]');
+    if (!a) return;
+    e.preventDefault();
+    viewing = a.getAttribute('data-md');
+  }
 </script>
 
 <section class="chat card" aria-label="Chat">
@@ -117,7 +130,8 @@
       </ul>
     </div>
   {/if}
-  <div class="list" bind:this={list} onscroll={scrolled} role="log" aria-live="polite">
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+  <div class="list" bind:this={list} onscroll={scrolled} onclick={clicked} role="log" aria-live="polite">
     {#if !replayed && conn !== 'closed'}
       <p class="hint">Loading the conversation…</p>
     {:else if !folded.items.length}
@@ -171,6 +185,9 @@
   {/if}
   {#if unknown}
     <p class="hint conn">{unknown} line{unknown === 1 ? '' : 's'} of the transcript could not be shown: see the terminal.</p>
+  {/if}
+  {#if viewing}
+    <MdViewer {id} path={viewing} onclose={() => (viewing = null)} />
   {/if}
 </section>
 

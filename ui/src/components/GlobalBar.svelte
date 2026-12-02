@@ -36,13 +36,13 @@
        href={href('/setup')}>Setup checks{#if failing}<span class="gcount g">{failing}</span>{/if}</a>{/if}
   </nav>
   <div class="grow"></div>
-  {#if app.device && app.deviceName}<span class="muted mono" title="This browser is a paired device: it can steer jobs only">{app.deviceName}</span>{/if}
+  {#if app.device && app.deviceName}<span class="muted mono" title="This browser is a paired device: a remote control for this machine, without settings or terminals">{app.deviceName}</span>{/if}
   {#if !blocked && !app.device}<JumpBox />{/if}
   {#if !blocked}<Bell />{/if}
   <ThemeButton />
   {#if !app.device}<a class="bb" class:on={route.path === '/settings'} href={href('/settings')} aria-label="Settings"
      aria-current={route.path === '/settings' ? 'page' : undefined}><Icon name="settings" /></a>{/if}
-  {#if !blocked && !app.device}
+  {#if !blocked}
     <a class="btn primary newb" href={href('/new')} aria-label="New job"><Icon name="plus" /><span class="nl">New job</span></a>
   {/if}
 </header>

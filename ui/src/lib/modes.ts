@@ -11,3 +11,6 @@ export const MODE_HINT: Record<PermissionMode, string> = {
 
 export const modes = (sandbox: boolean): PermissionMode[] =>
   (['ask', 'edits', 'auto', 'all'] as PermissionMode[]).filter((m) => sandbox || m !== 'all');
+
+/** The modes a paired device may start a job with: never `all` (the daemon refuses it with `device_limit`). */
+export const deviceModes = (sandbox: boolean): PermissionMode[] => modes(sandbox).filter((m) => m !== 'all');

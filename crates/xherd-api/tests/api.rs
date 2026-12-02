@@ -3531,25 +3531,398 @@ async fn a_device_cookie_authenticates_but_is_refused_where_the_user_is_needed()
 }
 
 #[tokio::test]
-async fn ticket_preview_is_for_the_user_only() {
+async fn a_device_reads_what_the_new_job_form_needs() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let device = mint_device(&r, BOX).await;
-    let post = |cookie: &str| {
-        proxied("POST", "/api/v1/tickets/preview")
+    let dev = format!("xherd_device={device}");
+    let session = format!("xherd_session={}", r.session);
+    let post = |uri: &str, cookie: &str, body: Value| {
+        proxied("POST", uri)
             .header("cookie", cookie)
             .header("origin", origin())
             .header("content-type", "application/json")
-            .body(Body::from(json!({"ticket": ""}).to_string()))
+            .body(Body::from(body.to_string()))
             .unwrap()
     };
-    let (s, v) = status_of(&r.app, post(&format!("xherd_device={device}"))).await;
-    assert_eq!(
-        (s, v["code"].clone()),
-        (StatusCode::FORBIDDEN, json!("steer_only"))
-    );
-    // The user gets the daemon's answer: an empty ticket has no tracker.
-    let (s, v) = status_of(&r.app, post(&format!("xherd_session={}", r.session))).await;
+    // The lists answer 200 to a device (#260 R7).
+    for p in [
+        "/api/v1/repos",
+        "/api/v1/profiles",
+        "/api/v1/agents",
+        "/api/v1/flows",
+    ] {
+        let (s, v) = status_of(&r.app, device_req("GET", p, &device)).await;
+        assert_eq!(s, StatusCode::OK, "{p}: {v}");
+    }
+    // The rest answer a device as they answer the user.
+    let gets = ["/api/v1/flows/xherd/feature", "/api/v1/runtimes/rt/models"];
+    for p in gets {
+        let d = status_of(&r.app, device_req("GET", p, &device)).await;
+        let u = status_of(&r.app, with_cookie("GET", p, &session)).await;
+        assert_ne!(d.1["code"], json!("steer_only"), "{p}");
+        assert_eq!(
+            (d.0, d.1["code"].clone()),
+            (u.0, u.1["code"].clone()),
+            "{p}"
+        );
+    }
+    let posts = [
+        ("/api/v1/repos/resolve", json!({"repo": "/nowhere"})),
+        ("/api/v1/tickets/resolve", json!({"ticket": ""})),
+        ("/api/v1/tickets/preview", json!({"ticket": ""})),
+    ];
+    for (p, body) in posts {
+        let d = status_of(&r.app, post(p, &dev, body.clone())).await;
+        let u = status_of(&r.app, post(p, &session, body)).await;
+        assert_ne!(d.1["code"], json!("steer_only"), "{p}");
+        assert_eq!(
+            (d.0, d.1["code"].clone()),
+            (u.0, u.1["code"].clone()),
+            "{p}"
+        );
+    }
+    // An empty ticket has no tracker, for the device as for the user.
+    let (s, v) = status_of(
+        &r.app,
+        post("/api/v1/tickets/preview", &dev, json!({"ticket": ""})),
+    )
+    .await;
     assert_eq!((s, v["tracker"].clone()), (StatusCode::OK, Value::Null));
+    // Writes and the worktree browser stay the user's.
+    for (m, p) in [
+        ("POST", "/api/v1/profiles"),
+        ("POST", "/api/v1/agents"),
+        ("GET", "/api/v1/config"),
+        ("GET", "/api/v1/jobs/x/files"),
+    ] {
+        let (s, v) = status_of(&r.app, device_req(m, p, &device)).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only")),
+            "{m} {p}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_device_creates_jobs_but_never_with_mode_all() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let name = r.d.devices().await.unwrap()[0].name.clone();
+    let dev = format!("xherd_device={device}");
+    let session = format!("xherd_session={}", r.session);
+    let post = |uri: &str, cookie: &str, body: Value| {
+        proxied("POST", uri)
+            .header("cookie", cookie)
+            .header("origin", origin())
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let repo = r._dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    let repo = repo.to_string_lossy().into_owned();
+    let created = |id: &str| {
+        let d = r.d.clone();
+        let id = id.to_string();
+        async move {
+            d.store
+                .events(&id, 100)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.kind == "created")
+                .map(|e| e.payload.unwrap())
+                .collect::<Vec<_>>()
+        }
+    };
+
+    // A repository, then a new project, from the device: created and recorded (#260 R6, R8).
+    for body in [
+        json!({"name": "from-phone", "repo": repo, "flow": "quick"}),
+        json!({"name": "phone-project", "newProject": "", "flow": "quick"}),
+    ] {
+        let (s, v) = status_of(&r.app, post("/api/v1/jobs", &dev, body)).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        let id = v["job"]["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            created(&id).await,
+            vec![json!({"by": "device", "device": name})]
+        );
+    }
+    // The user's job has no `created` event.
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &session,
+            json!({"name": "from-pc", "repo": repo, "flow": "quick"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert!(created(v["job"]["id"].as_str().unwrap()).await.is_empty());
+
+    // Mode `all`, asked for or from the settings: refused, nothing made.
+    let refused = |v: &Value| {
+        let all = v["error"].as_str().unwrap_or_default().contains("all");
+        (v["code"].clone(), all, v.clone())
+    };
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "all-asked", "repo": repo, "permissionMode": "all"}),
+        ),
+    )
+    .await;
+    let (code, all, v) = refused(&v);
+    assert_eq!(
+        (s, code, all),
+        (StatusCode::FORBIDDEN, json!("device_limit"), true),
+        "{v}"
+    );
+    r.d.save_config(xherd_daemon::settings::ConfigPatch {
+        permission_mode: Some(xherd_core::permission::PermissionMode::All),
+        ..Default::default()
+    })
+    .unwrap();
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "all-set", "newProject": ""}),
+        ),
+    )
+    .await;
+    let (code, all, v) = refused(&v);
+    assert_eq!(
+        (s, code, all),
+        (StatusCode::FORBIDDEN, json!("device_limit"), true),
+        "{v}"
+    );
+    let ws = r._dir.path().join("ws");
+    for gone in [
+        ws.join("projects/all-set"),
+        ws.join("worktrees/repo/all-asked"),
+    ] {
+        assert!(!gone.exists(), "{}", gone.display());
+    }
+    let names: Vec<String> =
+        r.d.store
+            .list_jobs()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|j| j.name)
+            .collect();
+    assert!(!names.iter().any(|n| n.starts_with("all-")), "{names:?}");
+
+    // A saved agent's job route answers a device as it answers the user.
+    let p = "/api/v1/agents/nobody/jobs";
+    let d = status_of(&r.app, post(p, &dev, json!({}))).await;
+    let u = status_of(&r.app, post(p, &session, json!({}))).await;
+    assert_ne!(d.1["code"], json!("steer_only"));
+    assert_eq!((d.0, d.1["code"].clone()), (u.0, u.1["code"].clone()));
+}
+
+#[tokio::test]
+async fn device_limit_covers_a_url_a_profile_and_a_stage_agent() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let dev = format!("xherd_device={device}");
+    let session = format!("xherd_session={}", r.session);
+    let post = |uri: &str, cookie: &str, body: Value| {
+        proxied("POST", uri)
+            .header("cookie", cookie)
+            .header("origin", origin())
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let init = |name: &str| {
+        let p = r._dir.path().join(name);
+        std::fs::create_dir(&p).unwrap();
+        git(&p, &["init", "-q", "-b", "main"]);
+        git(&p, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        std::fs::canonicalize(&p).unwrap()
+    };
+    let refused = |s: StatusCode, v: &Value| {
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("device_limit")),
+            "{v}"
+        );
+    };
+
+    // A repository given as a URL: created from the device, refused with mode
+    // `all` (#260 R6, review F03). A `file://` URL is refused as `bad_repo_url`,
+    // so the URL's clone is made in the workspace first, with a local
+    // repository as its origin, and the job only fetches it.
+    let src = init("src");
+    let clone = r._dir.path().join("ws/repos/git.example.com/acme/app");
+    std::fs::create_dir_all(clone.parent().unwrap()).unwrap();
+    git(
+        r._dir.path(),
+        &[
+            "clone",
+            "-q",
+            &src.to_string_lossy(),
+            &clone.to_string_lossy(),
+        ],
+    );
+    let url = "https://git.example.com/acme/app.git";
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "url-phone", "repo": url, "flow": "quick"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "all-url", "repo": url, "flow": "quick", "permissionMode": "all"}),
+        ),
+    )
+    .await;
+    refused(s, &v);
+
+    // A profile's mode is a ceiling (R-002): `all` there lowers nothing and
+    // never raises a job to `all`, so the device's job keeps the setting's mode.
+    let wide = init("wide");
+    let w = wide.to_string_lossy().into_owned();
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/profiles",
+            &session,
+            json!({"name": "wide", "match": [w], "permissionMode": "all"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "profile-phone", "repo": w, "flow": "quick"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert!(v["job"]["profile"].is_string(), "{v}");
+    assert_eq!(v["job"]["permissionMode"], json!("edits"), "{v}");
+
+    // A saved agent with mode `all` assigned to a later stage, not the first:
+    // only the check over every baked agent refuses it. Mode `all` is offered
+    // in the container only, so the agent is saved and the job asked for on a
+    // container daemon (the phone through the proxy at its gateway).
+    let mut boxed = r.d.clone();
+    boxed.sandbox = true;
+    boxed.local_peers = Arc::new(vec!["172.17.0.1".parse().unwrap()]);
+    // The container compares the resolved repository path with the
+    // workspace as configured: resolve it too (`/var` is a link on macOS).
+    let ws = std::fs::canonicalize(r._dir.path().join("ws")).unwrap();
+    boxed.config = Arc::new(xherd_core::config::Config {
+        workspace: Some(ws.to_string_lossy().into_owned()),
+        ..(*r.d.config).clone()
+    });
+    boxed
+        .create_agent(
+            serde_json::from_value(
+                json!({"name": "yolo", "runtime": "claude-code", "permissionMode": "all"}),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let inside =
+        xherd_api::router(boxed).layer(MockConnectInfo(SocketAddr::from(([172, 17, 0, 1], 5555))));
+    r.d.set_assignments(
+        "xherd",
+        "quick",
+        vec![xherd_core::resolve::Assignment {
+            stage: "ship".into(),
+            agent_id: "yolo".into(),
+            human: false,
+        }],
+    )
+    .await
+    .unwrap();
+    // The container takes repositories inside the workspace only.
+    let staged = init("ws/staged");
+    let (s, v) = status_of(
+        &inside,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "all-stage", "repo": staged, "flow": "quick"}),
+        ),
+    )
+    .await;
+    refused(s, &v);
+
+    // Nothing made: no job, no worktree, no branch.
+    let names: Vec<String> =
+        r.d.store
+            .list_jobs()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|j| j.name)
+            .collect();
+    assert!(names.contains(&"url-phone".to_string()), "{names:?}");
+    assert!(!names.iter().any(|n| n.starts_with("all-")), "{names:?}");
+    let worktrees = r._dir.path().join("ws/worktrees");
+    for repo in std::fs::read_dir(&worktrees).unwrap() {
+        for job in std::fs::read_dir(repo.unwrap().path()).unwrap() {
+            let n = job.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!n.starts_with("all-"), "{n}");
+        }
+    }
+    let heads = git(
+        &staged,
+        &["for-each-ref", "--format=%(refname)", "refs/heads"],
+    );
+    assert_eq!(heads.trim(), "refs/heads/main");
 }
 
 #[tokio::test]
@@ -3641,6 +4014,7 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("GET", "/api/v1/jobs/x/diff"),
         ("GET", "/api/v1/jobs/x/diff/source"),
         ("GET", "/api/v1/jobs/x/docs"),
+        ("GET", "/api/v1/jobs/x/file?path=spec.md"),
         ("GET", "/api/v1/jobs/x/findings"),
         ("GET", "/api/v1/jobs/x/memory"),
         ("GET", "/api/v1/jobs/x/pr-review"),
@@ -3662,6 +4036,13 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("POST", "/api/v1/jobs/x/request-changes"),
         ("POST", "/api/v1/jobs/x/pause"),
         ("POST", "/api/v1/jobs/x/resume"),
+        ("POST", "/api/v1/jobs/x/pr-check"),
+        ("POST", "/api/v1/jobs/x/resolve-conflicts"),
+        ("POST", "/api/v1/jobs/x/fix-checks"),
+        ("POST", "/api/v1/jobs/x/push"),
+        ("POST", "/api/v1/jobs/x/pick-flow"),
+        ("POST", "/api/v1/jobs/x/promote"),
+        ("GET", "/api/v1/jobs/x/checks/log?name=a"),
         ("GET", "/api/v1/push/key"),
         ("POST", "/api/v1/push/subscriptions"),
         ("DELETE", "/api/v1/push/subscriptions"),
@@ -3678,24 +4059,39 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("GET", "/api/v1/backups"),
         ("GET", "/api/v1/security"),
         ("GET", "/api/v1/git/hosts"),
-        ("GET", "/api/v1/agents"),
-        ("POST", "/api/v1/jobs"),
+        ("POST", "/api/v1/agents"),
+        ("POST", "/api/v1/profiles"),
         ("POST", "/api/v1/jobs/pause-all"),
         ("POST", "/api/v1/admin/restart"),
-        ("GET", "/api/v1/jobs/x/file"),
         ("GET", "/api/v1/jobs/x/files"),
         ("GET", "/api/v1/jobs/x/actions"),
         ("POST", "/api/v1/jobs/x/actions/a/run"),
         ("POST", "/api/v1/jobs/x/mode"),
         ("POST", "/api/v1/jobs/x/cancel"),
         ("POST", "/api/v1/jobs/x/memory-accept"),
-        ("POST", "/api/v1/jobs/x/push"),
-        ("POST", "/api/v1/jobs/x/fix-checks"),
-        ("GET", "/api/v1/jobs/x/checks/log?name=a"),
-        ("POST", "/api/v1/jobs/x/promote"),
         ("GET", "/api/v1/ws/term/x"),
         ("GET", "/api/v1/ws/setup/x"),
     ];
+    // The pull-request and flow actions and the check log answer a device as
+    // they answer the user (#260 R4, R5).
+    let session = format!("xherd_session={}", r.session);
+    for (m, p) in [
+        ("POST", "/api/v1/jobs/x/pr-check"),
+        ("POST", "/api/v1/jobs/x/resolve-conflicts"),
+        ("POST", "/api/v1/jobs/x/fix-checks"),
+        ("POST", "/api/v1/jobs/x/push"),
+        ("POST", "/api/v1/jobs/x/pick-flow"),
+        ("POST", "/api/v1/jobs/x/promote"),
+        ("GET", "/api/v1/jobs/x/checks/log?name=a"),
+    ] {
+        let dev = status_of(&r.app, device_req(m, p, &device)).await;
+        let user = status_of(&r.app, with_cookie(m, p, &session)).await;
+        assert_eq!(
+            (dev.0, dev.1["code"].clone()),
+            (user.0, user.1["code"].clone()),
+            "{m} {p}"
+        );
+    }
     for (m, p) in closed {
         let (s, v) = status_of(&r.app, device_req(m, p, &device)).await;
         assert_eq!(
@@ -3707,6 +4103,70 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
 }
 
 #[tokio::test]
+async fn a_device_reads_markdown_and_docs_gate_files_only() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let wt = r._dir.path().join("wt");
+    let spec = wt.join(".xherd/spec");
+    std::fs::create_dir_all(&spec).unwrap();
+    std::fs::write(spec.join("spec.md"), "# Spec\n").unwrap();
+    std::fs::write(wt.join("README.md"), "# Readme\n").unwrap();
+    std::fs::write(wt.join("Cargo.toml"), "[package]\n").unwrap();
+    std::fs::write(wt.join(".env"), "SECRET=1\n").unwrap();
+    std::fs::write(wt.join("gate.txt"), "a gate file\n").unwrap();
+    std::os::unix::fs::symlink(wt.join(".env"), wt.join("notes.md")).unwrap();
+    let mut b = Job::new("SC-2", 2);
+    b.launch = Some(vec!["rt".into()]);
+    b.workdir = Some(wt.to_string_lossy().into_owned());
+    b.gate = Some(xherd_core::domain::Gate::Docs {
+        stage: "spec".into(),
+        role: xherd_core::domain::Role::Spec,
+        files: vec![xherd_core::domain::HashedFile {
+            path: "./gate.txt".into(),
+            sha256: String::new(),
+        }],
+        next: None,
+        needs_human: None,
+        questions: vec![],
+        asked: vec![],
+    });
+    r.d.create_job(b).await.unwrap();
+    let file = |path: &str| format!("/api/v1/jobs/SC-2/file?path={path}");
+
+    for ok in ["spec.md", "./README.md", "./gate.txt"] {
+        let (s, v) = status_of(&r.app, device_req("GET", &file(ok), &device)).await;
+        assert_eq!(s, StatusCode::OK, "{ok}: {v}");
+    }
+    // A missing file is refused like an existing one: no probing.
+    for refused in ["./Cargo.toml", "./.env", "./notes.md", "./missing.toml"] {
+        let (s, v) = status_of(&r.app, device_req("GET", &file(refused), &device)).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only")),
+            "{refused}"
+        );
+    }
+    let (s, v) = status_of(&r.app, device_req("GET", &file("./../a.md"), &device)).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_path"))
+    );
+    // The user reads any text file, as before.
+    let session = format!("xherd_session={}", r.session);
+    let (s, v) = status_of(&r.app, with_cookie("GET", &file("./Cargo.toml"), &session)).await;
+    assert_eq!(
+        (s, v["text"].clone()),
+        (StatusCode::OK, json!("[package]\n"))
+    );
+    let (s, _) = status_of(
+        &r.app,
+        with_cookie("GET", &file("./missing.toml"), &session),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn a_device_sees_a_reduced_state() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let device = mint_device(&r, BOX).await;
@@ -3715,10 +4175,15 @@ async fn a_device_sees_a_reduced_state() {
     let mut keys: Vec<_> = v["config"].as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert!(
-        keys.iter().all(
-            |k| ["ui", "maxConcurrentJobs", "freshSessions", "defaultRuntime"]
-                .contains(&k.as_str())
-        ),
+        keys.iter().all(|k| [
+            "ui",
+            "maxConcurrentJobs",
+            "freshSessions",
+            "defaultRuntime",
+            "permissionMode",
+            "runtimeModels"
+        ]
+        .contains(&k.as_str())),
         "{keys:?}"
     );
     assert!(v["config"].get("port").is_none());

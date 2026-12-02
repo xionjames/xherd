@@ -77,6 +77,7 @@ fn req(name: &str, project: &str) -> NewJob {
         runtime: None,
         model: None,
         new_project: Some(project.into()),
+        by_device: None,
     }
 }
 

@@ -69,6 +69,10 @@ pub struct NewJob {
     /// name as the project's name. Excludes `repo` and `base`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_project: Option<String>,
+    /// The paired device that asked for the job (R-672), by name. Never read
+    /// from a request: only the API handler sets it.
+    #[serde(skip)]
+    pub by_device: Option<String>,
 }
 
 pub const FLOW_NONE: &str = "none";
@@ -496,6 +500,7 @@ mod tests {
             runtime: None,
             model: None,
             new_project: None,
+            by_device: None,
         }
     }
 

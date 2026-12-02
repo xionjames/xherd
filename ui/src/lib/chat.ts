@@ -82,10 +82,20 @@ export function slashMatches(input: string, commands: string[]): string[] {
 
 const PATH = /(^|[\s"'(\[])(\/[\w@+.\-/]*[\w@+\-/])/g;
 
+/** How `linkPaths` links a path: a download, or (on a device, #260 R3) a link
+ * the chat opens in its Markdown viewer (`md`: the path as `./<rel>`). */
+export interface PathLink {
+  href: string;
+  download: boolean;
+  md?: string;
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+
 /** Links the absolute paths under `workdir` in rendered HTML (R9). Only text
- * outside tags and outside existing links is touched; `href` builds the
- * link's address from the clean path. */
-export function linkPaths(html: string, workdir: string, href: (path: string) => string): string {
+ * outside tags and outside existing links is touched; `link` builds the link
+ * from the clean path, or returns `null` to leave the path as text. */
+export function linkPaths(html: string, workdir: string, link: (path: string) => PathLink | null): string {
   let inLink = 0;
   return html
     .split(/(<[^>]*>)/)
@@ -98,11 +108,23 @@ export function linkPaths(html: string, workdir: string, href: (path: string) =>
       if (inLink) return part;
       return part.replace(PATH, (whole, lead: string, p: string) => {
         const clean = pathUnder(workdir, p);
-        if (!clean) return whole;
-        return `${lead}<a href="${href(clean).replace(/"/g, '&quot;')}" download>${p}</a>`;
+        const l = clean ? link(clean) : null;
+        if (!l) return whole;
+        const extra = (l.download ? ' download' : '') + (l.md ? ` data-md="${esc(l.md)}"` : '');
+        return `${lead}<a href="${esc(l.href)}"${extra}>${p}</a>`;
       });
     })
     .join('');
+}
+
+/** A device's link for a clean path under `workdir` (#260 R3): Markdown files
+ * open in the chat's viewer, read as `./<rel>`; any other file is not linked. */
+export function deviceLink(path: string, workdir: string): PathLink | null {
+  if (!/\.(md|markdown)$/i.test(path)) return null;
+  const segs = workdir.split('/').filter((s) => s && s !== '.');
+  const base = segs.length ? `/${segs.join('/')}/` : '/';
+  if (!path.startsWith(base)) return null;
+  return { href: '#', download: false, md: `./${path.slice(base.length)}` };
 }
 
 /** What `WaitingCard` draws: a permission or a question with how it stands. */

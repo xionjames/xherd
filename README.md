@@ -88,7 +88,7 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 - Git access from the UI (HTTPS tokens, SSH keys, commit identity per repository owner) with a doctor that says what is wrong.
 - Repo profiles: base branch, autonomy, tripwires, test and lint commands, instructions and defaults per repository.
 - Backups of jobs and their work (`xherd backup create|verify|restore`), taken before every `xherd docker update`.
-- Remote access from your phone or another computer behind a private-network proxy (Tailscale, Caddy): sign in with the user token, or pair a device that can steer jobs but not change settings ([Remote access](doc/user/remote.md)).
+- Remote access from your phone or another computer behind a private-network proxy (Tailscale, Caddy): sign in with the user token, or pair a phone as a remote control that can start and steer jobs but not change settings ([Remote access](doc/user/remote.md)).
 - Plugins in any language, found in a catalogue (GitHub topic or index files) and installed from the UI, including workflow plugins that bring a flow pack and its agents (the CLI is the plugin API). One Rust binary with the web UI embedded; most actions are also CLI commands.
 
 ### Planned

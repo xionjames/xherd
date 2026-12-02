@@ -438,6 +438,17 @@ impl Daemon {
                 "autonomy never is not available yet (v1.x, R-1209)",
             ));
         }
+        // A paired device never starts a job with tool permissions `all`,
+        // whether asked for or resolved (R-672), before anything is made.
+        if req.by_device.is_some()
+            && (eff.mode == PermissionMode::All
+                || baked.values().any(|(_, e)| e.mode == PermissionMode::All))
+        {
+            return Err(refuse(
+                "device_limit",
+                "a paired device cannot start a job with tool permissions all",
+            ));
+        }
         let rt_name = eff.runtime.as_str();
         let rt = self.runtime_terminal(rt_name)?;
         self.runtime_ready(rt_name).await?;
@@ -625,6 +636,17 @@ impl Daemon {
                 job_id: a.id.clone(),
                 kind: "agent-fallback".into(),
                 payload: Some(serde_json::json!({"agent": g.id, "runtime": g.runtime})),
+                at: self.clock.now(),
+            };
+            let _ = self.store.insert_event(e).await;
+        }
+        // Only a device-made job records who made it (R-672).
+        if let Some(device) = &req.by_device {
+            let e = xherd_store::Event {
+                id: xherd_core::new_id(),
+                job_id: a.id.clone(),
+                kind: "created".into(),
+                payload: Some(serde_json::json!({"by": "device", "device": device})),
                 at: self.clock.now(),
             };
             let _ = self.store.insert_event(e).await;

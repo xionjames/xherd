@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cardButtons, cardFromEvent, cardFromWaiting, cardNote, fold, jobView, linkPaths, resolutionText, runningTool, saveJobView, slashMatches } from './chat';
+import { cardButtons, cardFromEvent, cardFromWaiting, cardNote, deviceLink, fold, jobView, linkPaths, resolutionText, runningTool, saveJobView, slashMatches } from './chat';
 import type { ChatBody, ChatEvent } from './types';
 
 let seq = 0;
@@ -100,7 +100,7 @@ describe('slashMatches (R12)', () => {
 });
 
 describe('linkPaths (R9)', () => {
-  const href = (p: string) => `/f?path=${p}`;
+  const href = (p: string) => ({ href: `/f?path=${p}`, download: true });
   const wd = '/w/job';
   it('links a path under the worktree', () => {
     expect(linkPaths('<p>see /w/job/src/a.rs now</p>', wd, href)).toBe(
@@ -118,6 +118,22 @@ describe('linkPaths (R9)', () => {
   });
   it('does not take the closing parenthesis or a final dot', () => {
     expect(linkPaths('<p>(/w/job/a.rs).</p>', wd, href)).toContain('>/w/job/a.rs</a>).');
+  });
+});
+
+describe('linkPaths on a device (#260 R3)', () => {
+  const wd = '/w/job/';
+  const link = (p: string) => deviceLink(p, wd);
+  it('links Markdown files to the viewer by their ./ path', () => {
+    expect(linkPaths('<p>see /w/job/doc/a.md</p>', wd, link)).toBe(
+      '<p>see <a href="#" data-md="./doc/a.md">/w/job/doc/a.md</a></p>',
+    );
+    expect(deviceLink('/w/job/README.MARKDOWN', wd)?.md).toBe('./README.MARKDOWN');
+  });
+  it('leaves other files and paths outside the worktree as text', () => {
+    for (const t of ['/w/job/src/a.rs', '/w/job/a.md.rs', '/etc/a.md', '/w/jobs/a.md']) {
+      expect(linkPaths(`<p>${t}</p>`, wd, link)).toBe(`<p>${t}</p>`);
+    }
   });
 });
 

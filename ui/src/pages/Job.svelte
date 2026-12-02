@@ -244,7 +244,7 @@
       {:else if live}
         <button class="btn" onclick={() => act('pause', 'Could not pause')}><Icon name="pause" />Pause</button>
       {/if}
-      {#if canPromote(agent) && !app.device}
+      {#if canPromote(agent)}
         <button class="btn" title="This change is bigger than a quick one: continue it in the feature flow, at the spec step. The branch and commits are kept." onclick={() => act('promote', 'Could not promote it')}>Promote to feature</button>
       {/if}
       {#if agent.workdir && !removed && !app.device}

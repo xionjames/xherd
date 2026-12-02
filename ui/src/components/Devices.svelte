@@ -59,7 +59,7 @@
   $effect(() => { load(); });
 </script>
 
-<Panel title="Paired devices" hint="A phone or tablet that can read your jobs and steer them (send, answer, approve, pause), nothing else." flush>
+<Panel title="Paired devices" hint="A phone or tablet as a remote control: it reads and steers your jobs and starts new ones on this computer (never with tool permission all). No settings, no terminals." flush>
   <div class="cb tight">
     {#if !hosts.length}
       <Callout tone="info">Add a trusted host in Remote access first: a device pairs only through one.</Callout>

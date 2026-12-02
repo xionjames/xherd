@@ -13,7 +13,9 @@
   import Seg from '../components/Seg.svelte';
   import TicketChip from '../components/TicketChip.svelte';
   import FlowPreview, { type PreviewRow } from '../components/FlowPreview.svelte';
-  import { MODE_HINT, modes, type PermissionMode } from '../lib/modes';
+  import Dialog from '../components/Dialog.svelte';
+  import Callout from '../components/Callout.svelte';
+  import { MODE_HINT, deviceModes, modes, type PermissionMode } from '../lib/modes';
   import { runtimes, runtimeLabel } from '../lib/runtimes';
   import ModelInput from '../components/ModelInput.svelte';
   import { canChooseModel, validModel } from '../lib/models';
@@ -49,6 +51,8 @@
     f.runtime = r.form.runtime;
     f.model = r.form.model; f.autonomy = r.form.autonomy; f.mode = r.form.mode;
     marks = r.marks;
+    // A paired device never sends `all` (R9): an agent's `all` falls back to the default.
+    if (app.device && f.mode === 'all') { f.mode = ''; marks = unmark(marks, 'mode'); }
     autonomyTouched = false;
   }
   let agentRestored = false;
@@ -217,15 +221,29 @@
   // What applies when More options stays closed, and where it comes from.
   const cfg = $derived(app.state?.config ?? {});
   const prof = $derived(repo.data?.profile);
-  const summary = $derived.by(() => {
+  const runtimeText = $derived.by(() => {
     const rt = runtimes(app.state?.plugins).find((r) => r.name === runtime);
     const model = f.model.trim() || profileModel || (cfg.runtimeModels as Record<string, string> | undefined)?.[runtime] || '';
-    const mode = f.mode || prof?.permissionMode || String(cfg.permissionMode ?? 'edits');
-    return [rt ? runtimeLabel(rt) : runtime, ...(canModel && model ? [model] : []), mode].join(' · ');
+    return [rt ? runtimeLabel(rt) : runtime, ...(canModel && model ? [model] : [])].join(' · ');
+  });
+  const modeText = $derived(f.mode || prof?.permissionMode || String(cfg.permissionMode ?? 'edits'));
+  const summary = $derived(`${runtimeText} · ${modeText}`);
+  // A paired device (R9) never offers mode `all` and confirms what it starts on the PC.
+  const modeList = $derived(app.device ? deviceModes(!!app.state?.sandbox) : modes(!!app.state?.sandbox));
+  // Settings' default is `all` and the profile (a ceiling) does not lower it: the daemon would refuse.
+  const deviceAll = $derived(app.device && own && !f.mode && String(cfg.permissionMode ?? 'edits') === 'all'
+    && (!prof?.permissionMode || prof.permissionMode === 'all'));
+  let confirming = $state(false);
+  const facts = $derived({
+    source: isProject ? `New project projects/${projectName.trim() || f.name || 'name'}` : `${repo.data?.path ?? input}${f.base.trim() ? ` (base ${f.base.trim()})` : ''}`,
+    flow: f.flow === 'none' ? `No workflow${agent ? `, agent ${agent.name}` : ''}` : f.pack === 'xherd' ? f.flow : `${f.pack} / ${f.flow}`,
+    runtime: own ? runtimeText : "Each stage's agent",
+    autonomy: own ? f.autonomy : "Each stage's agent",
+    mode: own ? modeText : "Each stage's agent",
   });
 
   const sourceOk = $derived(isProject ? projectOk : input !== '' && !repoBad);
-  const ready = $derived(nameFine && !ticketBad && modelOk && sourceOk && (f.flow !== 'none' || f.prompt.trim() !== ''));
+  const ready = $derived(nameFine && !ticketBad && modelOk && sourceOk && !deviceAll && (f.flow !== 'none' || f.prompt.trim() !== ''));
 
   // Escape leaves (not while typing or with a dialog open), Ctrl/⌘+Enter starts the job.
   let form = $state<HTMLFormElement>();
@@ -243,8 +261,14 @@
     }
   }
 
-  async function create(e: SubmitEvent) {
+  function submit(e: SubmitEvent) {
     e.preventDefault();
+    if (app.device) confirming = true;
+    else create();
+  }
+
+  async function create() {
+    confirming = false;
     busy = true;
     const body: Record<string, string> = { flow: f.flow };
     if (isProject) body.newProject = projectName.trim();
@@ -278,7 +302,7 @@
 
 <PageHead width="narrow" title="New job" sub="One job, one worktree, one branch." />
 <svelte:window onkeydown={onKey} />
-<form class="stack narrow" bind:this={form} onsubmit={create}>
+<form class="stack narrow" bind:this={form} onsubmit={submit}>
   <Panel>
     <div class="g2">
       <label class="f">Name
@@ -395,12 +419,13 @@
       <label class="f">Tool permissions {#if from('mode')}<span class="frm">from agent</span>{/if}
         <select bind:value={f.mode} onchange={() => edited('mode')}>
           <option value="">{repo.data?.profile?.permissionMode ? `${repo.data.profile.permissionMode} (profile)` : 'Default (Settings)'}</option>
-          {#each modes(!!app.state?.sandbox) as m (m)}<option value={m}>{m}</option>{/each}
+          {#each modeList as m (m)}<option value={m}>{m}</option>{/each}
         </select>
         <span class="hint">{f.mode || repo.data?.profile?.permissionMode ? MODE_HINT[(f.mode || repo.data?.profile?.permissionMode)!] : 'The mode set in Settings → Gates & autonomy (edits unless you changed it).'} Each agent can change it later.</span></label>
       </div>
     </div>
     {/if}
+    {#if deviceAll}<Callout tone="bad">Tool permissions default to <b>all</b> in Settings, and a paired device never starts a job with all: pick another mode under More options.</Callout>{/if}
     {#snippet foot()}
       <div class="fl">
         {#if staged && !override}
@@ -420,6 +445,22 @@
   </Panel>
 </form>
 
+{#if confirming}
+  <Dialog title="Start this job on the PC?" onclose={() => (confirming = false)}>
+    <dl class="facts">
+      <dt>Repository</dt><dd class="mono wrap-any">{facts.source}</dd>
+      <dt>Flow</dt><dd>{facts.flow}</dd>
+      <dt>Runtime</dt><dd>{facts.runtime}</dd>
+      <dt>Autonomy</dt><dd>{facts.autonomy}</dd>
+      <dt>Tool permissions</dt><dd>{facts.mode}</dd>
+    </dl>
+    {#snippet actions()}
+      <button type="button" class="btn ghost" onclick={() => (confirming = false)}>Cancel</button>
+      <button type="button" class="btn primary" onclick={create}>Start job</button>
+    {/snippet}
+  </Dialog>
+{/if}
+
 <style>
   .more { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
   .repo { grid-template-columns: 2fr 1fr; }
@@ -434,4 +475,6 @@
   .stages .list li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .stages .sn { min-width: 90px; font-weight: 600; }
   .opts { display: flex; flex-direction: column; gap: 14px; }
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+  .facts dd { margin: 0; min-width: 0; }
 </style>

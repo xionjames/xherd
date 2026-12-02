@@ -2,7 +2,21 @@
 // They mirror the daemon's list (`DEVICE_ACTIONS` in xherd-api) and must stay in step with it.
 
 /** The job actions a device may run (the same list as the API). */
-export const DEVICE_JOB_ACTIONS = ['send', 'ask', 'finish', 'approve', 'request-changes', 'pause', 'resume'] as const;
+export const DEVICE_JOB_ACTIONS = [
+  'send',
+  'ask',
+  'finish',
+  'approve',
+  'request-changes',
+  'pause',
+  'resume',
+  'pr-check',
+  'resolve-conflicts',
+  'fix-checks',
+  'push',
+  'pick-flow',
+  'promote',
+] as const;
 
 /** The code of a `/pair/<code>` route path, or undefined for any other path. */
 export function pairCodeOf(path: string): string | undefined {
@@ -43,7 +57,7 @@ export function defaultDeviceName(userAgent: string): string {
   return [os, browser].filter(Boolean).join(' ').slice(0, 40) || 'My device';
 }
 
-/** Whether a device's UI offers a route: the Inbox, the Jobs list and a job's page, the Board and the TODOs. */
+/** Whether a device's UI offers a route: the Inbox, the Jobs list and a job's page, New job, the Board and the TODOs. */
 export function deviceAllows(path: string): boolean {
-  return path === '/' || path === '/inbox' || path === '/board' || path === '/todos' || /^\/jobs\/[^/]+/.test(path);
+  return path === '/' || path === '/inbox' || path === '/new' || path === '/board' || path === '/todos' || /^\/jobs\/[^/]+/.test(path);
 }
