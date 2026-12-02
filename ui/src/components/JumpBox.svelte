@@ -4,6 +4,9 @@
   import { app } from '../lib/store.svelte';
   import { go, route } from '../lib/router.svelte';
   import { tabId } from '../lib/actions';
+  import { isMac, keyLabel } from '../lib/shortcuts';
+
+  const kbd = keyLabel('Mod+K', isMac());
 
   let q = $state('');
   let open = $state(false);
@@ -64,7 +67,7 @@
       onfocus={() => (open = true)} onblur={() => setTimeout(() => (open = false), 120)}
       oninput={() => (sel = 0)} onkeydown={onKey} role="combobox" aria-expanded={open && hits.length > 0}
       aria-controls="jump-list" />
-    <span class="kbd">⌘K</span>
+    <span class="kbd">{kbd}</span>
   </label>
   {#if open && hits.length}
     <ul id="jump-list" class="jlist" role="listbox">
