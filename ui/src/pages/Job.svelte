@@ -287,7 +287,7 @@
   <nav class="vnav" aria-label="Job">
     {#each tabs as t (t.id)}
       {@const b = badge(t.id)}
-      <a class="vtb" class:on={t.id === tab?.id} aria-current={t.id === tab?.id ? 'page' : undefined}
+      <a class="vtb" data-job-tab class:on={t.id === tab?.id} aria-current={t.id === tab?.id ? 'page' : undefined}
         href={href(`/jobs/${agent.name}`, { s: t.id })}>
         <Icon name={t.icon} />{t.label}{#if t.id === 'terminal' && agentRunning(agent.status)}<span class="tdot" title="Agent running"></span><span class="sr">Agent running</span>{/if}{#if b?.n === '✋'}<span class="tc mark {b.tone}" title="Needs you"><Icon name="handSolid" size={16} solid /></span>{:else if b}<span class="tc {b.tone}">{b.n}</span>{/if}
       </a>

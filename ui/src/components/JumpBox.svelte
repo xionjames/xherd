@@ -60,7 +60,7 @@
 <div class="jwrap">
   <label class="jump">
     <Icon name="search" />
-    <input bind:this={input} bind:value={q} placeholder="Jump to a job, ticket or agent…" aria-label="Jump to a job, ticket or agent"
+    <input id="jump-input" bind:this={input} bind:value={q} placeholder="Jump to a job, ticket or agent…" aria-label="Jump to a job, ticket or agent"
       onfocus={() => (open = true)} onblur={() => setTimeout(() => (open = false), 120)}
       oninput={() => (sel = 0)} onkeydown={onKey} role="combobox" aria-expanded={open && hits.length > 0}
       aria-controls="jump-list" />

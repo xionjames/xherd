@@ -19,6 +19,7 @@
   import AgentDef from './pages/AgentDef.svelte';
   import Flows from './pages/Flows.svelte';
   import Callout from './components/Callout.svelte';
+  import Shortcuts from './components/Shortcuts.svelte';
   import { app, start, agentByName } from './lib/store.svelte';
   import { route, go } from './lib/router.svelte';
   import { startRoute } from './lib/jobs';
@@ -104,6 +105,7 @@
     {:else}
       <div class="stack"><p class="empty">Nothing here. <a href="#/">Back to the jobs</a>.</p></div>
     {/if}
+    {#if app.state}<Shortcuts {blocked} />{/if}
     {#if app.state && !app.connected}
       <Callout tone="bad" class="toast">Reconnecting to the daemon…</Callout>
     {/if}
