@@ -542,6 +542,7 @@ fn main() -> ExitCode {
                 runtime,
                 model,
                 new_project,
+                by_device: None,
             },
         ),
         Cmd::Model { job, model } => {

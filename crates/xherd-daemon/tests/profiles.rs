@@ -97,6 +97,7 @@ fn req(t: &T, key: &str) -> NewJob {
         runtime: None,
         model: None,
         new_project: None,
+        by_device: None,
     }
 }
 

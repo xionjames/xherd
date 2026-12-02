@@ -3605,6 +3605,146 @@ async fn a_device_reads_what_the_new_job_form_needs() {
 }
 
 #[tokio::test]
+async fn a_device_creates_jobs_but_never_with_mode_all() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let name = r.d.devices().await.unwrap()[0].name.clone();
+    let dev = format!("xherd_device={device}");
+    let session = format!("xherd_session={}", r.session);
+    let post = |uri: &str, cookie: &str, body: Value| {
+        proxied("POST", uri)
+            .header("cookie", cookie)
+            .header("origin", origin())
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let repo = r._dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    let repo = repo.to_string_lossy().into_owned();
+    let created = |id: &str| {
+        let d = r.d.clone();
+        let id = id.to_string();
+        async move {
+            d.store
+                .events(&id, 100)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.kind == "created")
+                .map(|e| e.payload.unwrap())
+                .collect::<Vec<_>>()
+        }
+    };
+
+    // A repository, then a new project, from the device: created and recorded (#260 R6, R8).
+    for body in [
+        json!({"name": "from-phone", "repo": repo, "flow": "quick"}),
+        json!({"name": "phone-project", "newProject": "", "flow": "quick"}),
+    ] {
+        let (s, v) = status_of(&r.app, post("/api/v1/jobs", &dev, body)).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        let id = v["job"]["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            created(&id).await,
+            vec![json!({"by": "device", "device": name})]
+        );
+    }
+    // The user's job has no `created` event.
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &session,
+            json!({"name": "from-pc", "repo": repo, "flow": "quick"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert!(created(v["job"]["id"].as_str().unwrap()).await.is_empty());
+
+    // Mode `all`, asked for or from the settings: refused, nothing made.
+    let refused = |v: &Value| {
+        let all = v["error"].as_str().unwrap_or_default().contains("all");
+        (v["code"].clone(), all, v.clone())
+    };
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "all-asked", "repo": repo, "permissionMode": "all"}),
+        ),
+    )
+    .await;
+    let (code, all, v) = refused(&v);
+    assert_eq!(
+        (s, code, all),
+        (StatusCode::FORBIDDEN, json!("device_limit"), true),
+        "{v}"
+    );
+    r.d.save_config(xherd_daemon::settings::ConfigPatch {
+        permission_mode: Some(xherd_core::permission::PermissionMode::All),
+        ..Default::default()
+    })
+    .unwrap();
+    let (s, v) = status_of(
+        &r.app,
+        post(
+            "/api/v1/jobs",
+            &dev,
+            json!({"name": "all-set", "newProject": ""}),
+        ),
+    )
+    .await;
+    let (code, all, v) = refused(&v);
+    assert_eq!(
+        (s, code, all),
+        (StatusCode::FORBIDDEN, json!("device_limit"), true),
+        "{v}"
+    );
+    let ws = r._dir.path().join("ws");
+    for gone in [
+        ws.join("projects/all-set"),
+        ws.join("worktrees/repo/all-asked"),
+    ] {
+        assert!(!gone.exists(), "{}", gone.display());
+    }
+    let names: Vec<String> =
+        r.d.store
+            .list_jobs()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|j| j.name)
+            .collect();
+    assert!(!names.iter().any(|n| n.starts_with("all-")), "{names:?}");
+
+    // A saved agent's job route answers a device as it answers the user.
+    let p = "/api/v1/agents/nobody/jobs";
+    let d = status_of(&r.app, post(p, &dev, json!({}))).await;
+    let u = status_of(&r.app, post(p, &session, json!({}))).await;
+    assert_ne!(d.1["code"], json!("steer_only"));
+    assert_eq!((d.0, d.1["code"].clone()), (u.0, u.1["code"].clone()));
+}
+
+#[tokio::test]
 async fn a_device_cookie_must_be_a_device_of_this_host() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let other = mint_device(&r, "other.example").await;
@@ -3740,7 +3880,6 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("GET", "/api/v1/git/hosts"),
         ("POST", "/api/v1/agents"),
         ("POST", "/api/v1/profiles"),
-        ("POST", "/api/v1/jobs"),
         ("POST", "/api/v1/jobs/pause-all"),
         ("POST", "/api/v1/admin/restart"),
         ("GET", "/api/v1/jobs/x/files"),

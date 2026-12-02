@@ -331,7 +331,7 @@ impl From<ActionError> for ApiError {
             "unknown_agent" | "no_such_skill" | "action_unknown" => StatusCode::NOT_FOUND,
             "chat_unsupported" => StatusCode::CONFLICT,
             "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" => StatusCode::BAD_REQUEST,
-            "plugin_install_off" | "steer_only" => StatusCode::FORBIDDEN,
+            "plugin_install_off" | "steer_only" | "device_limit" => StatusCode::FORBIDDEN,
             "unknown_plugin" => StatusCode::NOT_FOUND,
             "bad_plugin_source"
             | "bad_plugin_folder"
@@ -945,12 +945,23 @@ async fn list_jobs(_: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
     Ok(Json(json!({"jobs": agents})))
 }
 
-/// Create an agent (spec §5.1). Body: `NewJob`, unknown fields refused.
+/// The name a paired device was paired under, for a device request (R-672).
+async fn device_name(d: &Daemon, steer: &Steer) -> ApiResult<Option<String>> {
+    let Some(id) = steer.token.as_deref().filter(|_| steer.device) else {
+        return Ok(None);
+    };
+    let name = d.devices().await?.into_iter().find(|x| x.id == id);
+    Ok(Some(name.map_or_else(|| "device".into(), |x| x.name)))
+}
+
+/// Create an agent (spec §5.1). Body: `NewJob`, unknown fields refused. A
+/// paired device may too, never with tool permissions `all` (R-672).
 async fn new_job(
-    _: User,
+    steer: Steer,
     State(d): State<Daemon>,
-    Json(req): Json<xherd_core::new::NewJob>,
+    Json(mut req): Json<xherd_core::new::NewJob>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
+    req.by_device = device_name(&d, &steer).await?;
     let agent = d.new_job(req).await?;
     Ok((StatusCode::CREATED, Json(json!({"job": agent}))))
 }
@@ -3167,16 +3178,18 @@ async fn agent_jobs(
     Ok(Json(json!({"jobs": d.agent_jobs(&id).await?})))
 }
 
-/// A job from a saved agent (R21): the body is `NewJob`; the name may be left out.
+/// A job from a saved agent (R21): the body is `NewJob`; the name may be left
+/// out. Open to a paired device as `POST /jobs` is (R-672).
 async fn agent_new_job(
-    _: User,
+    steer: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
-    Json(req): Json<xherd_core::new::NewJob>,
+    Json(mut req): Json<xherd_core::new::NewJob>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     if !d.is_agent(&id).await {
         return Err(not_an_agent(&d, &id, "jobs").await);
     }
+    req.by_device = device_name(&d, &steer).await?;
     let job = d.new_agent_job(&id, req).await?;
     Ok((StatusCode::CREATED, Json(json!({"job": job}))))
 }
