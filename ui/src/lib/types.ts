@@ -674,8 +674,8 @@ export type ChatBody =
   | { kind: 'plan'; items: PlanItem[] }
   | { kind: 'status'; state: 'working' | 'idle' | 'blocked' }
   | { kind: 'notice'; notice: 'new-session' | 'resume' | 'ask' | 'compaction'; text: string }
-  | ({ kind: 'permission'; id: string; tool: string; summary: string; options: PermOption[] } & Resolution)
-  | ({ kind: 'question'; id: string; questions: ChatQuestion[]; answerable: boolean } & Resolution)
+  | ({ kind: 'permission'; id: string; tool: string; summary: string; options: PermOption[]; state: Resolution })
+  | ({ kind: 'question'; id: string; questions: ChatQuestion[]; answerable: boolean; state: Resolution })
   | { kind: 'unknown'; raw: string };
 
 /** One entry of a job's chat log (`/ws/chat/{id}`). */

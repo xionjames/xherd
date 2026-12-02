@@ -122,11 +122,11 @@ export interface Card {
 
 export function cardFromEvent(e: ChatEvent): Card | null {
   if (e.kind === 'permission') {
-    return { kind: 'permission', id: e.id, title: e.tool, text: e.summary, options: e.options, questions: [], answerable: true, res: e };
+    return { kind: 'permission', id: e.id, title: e.tool, text: e.summary, options: e.options, questions: [], answerable: true, res: e.state };
   }
   if (e.kind === 'question') {
     const q = e.questions[0];
-    return { kind: 'question', id: e.id, title: q?.header || 'Question', text: q?.question ?? '', options: [], questions: e.questions, answerable: e.answerable, res: e };
+    return { kind: 'question', id: e.id, title: q?.header || 'Question', text: q?.question ?? '', options: [], questions: e.questions, answerable: e.answerable, res: e.state };
   }
   return null;
 }
