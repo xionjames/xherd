@@ -14,6 +14,7 @@
   import TicketChip from '../components/TicketChip.svelte';
   import FlowPreview, { type PreviewRow } from '../components/FlowPreview.svelte';
   import Dialog from '../components/Dialog.svelte';
+  import Callout from '../components/Callout.svelte';
   import { MODE_HINT, deviceModes, modes, type PermissionMode } from '../lib/modes';
   import { runtimes, runtimeLabel } from '../lib/runtimes';
   import ModelInput from '../components/ModelInput.svelte';
@@ -50,6 +51,8 @@
     f.runtime = r.form.runtime;
     f.model = r.form.model; f.autonomy = r.form.autonomy; f.mode = r.form.mode;
     marks = r.marks;
+    // A paired device never sends `all` (R9): an agent's `all` falls back to the default.
+    if (app.device && f.mode === 'all') { f.mode = ''; marks = unmark(marks, 'mode'); }
     autonomyTouched = false;
   }
   let agentRestored = false;
@@ -227,6 +230,9 @@
   const summary = $derived(`${runtimeText} · ${modeText}`);
   // A paired device (R9) never offers mode `all` and confirms what it starts on the PC.
   const modeList = $derived(app.device ? deviceModes(!!app.state?.sandbox) : modes(!!app.state?.sandbox));
+  // Settings' default is `all` and the profile (a ceiling) does not lower it: the daemon would refuse.
+  const deviceAll = $derived(app.device && own && !f.mode && String(cfg.permissionMode ?? 'edits') === 'all'
+    && (!prof?.permissionMode || prof.permissionMode === 'all'));
   let confirming = $state(false);
   const facts = $derived({
     source: isProject ? `New project projects/${projectName.trim() || f.name || 'name'}` : `${repo.data?.path ?? input}${f.base.trim() ? ` (base ${f.base.trim()})` : ''}`,
@@ -237,7 +243,7 @@
   });
 
   const sourceOk = $derived(isProject ? projectOk : input !== '' && !repoBad);
-  const ready = $derived(nameFine && !ticketBad && modelOk && sourceOk && (f.flow !== 'none' || f.prompt.trim() !== ''));
+  const ready = $derived(nameFine && !ticketBad && modelOk && sourceOk && !deviceAll && (f.flow !== 'none' || f.prompt.trim() !== ''));
 
   // Escape leaves (not while typing or with a dialog open), Ctrl/⌘+Enter starts the job.
   let form = $state<HTMLFormElement>();
@@ -419,6 +425,7 @@
       </div>
     </div>
     {/if}
+    {#if deviceAll}<Callout tone="bad">Tool permissions default to <b>all</b> in Settings, and a paired device never starts a job with all: pick another mode under More options.</Callout>{/if}
     {#snippet foot()}
       <div class="fl">
         {#if staged && !override}
