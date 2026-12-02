@@ -1,17 +1,19 @@
 <script lang="ts">
   // The plugin view of Welcome step 2 and Settings → Plugins (R1): search, broken
   // plugins, then an Enabled / Available switch and a kind filter, cards grouped by kind. A card switches its
-  // plugin on or off; Options (and Log in) open PluginDetail in a dialog.
+  // plugin on or off; Options (and Log in) open PluginDetail in a dialog. Available also lists the
+  // catalogue's plugins that are not installed (the daemon refreshes it in the background); Install
+  // opens PluginAdd on that entry.
   import { onMount, untrack } from 'svelte';
   import { app, reload } from '../lib/store.svelte';
-  import { get, put, pluginsList } from '../lib/api';
+  import { get, put, pluginsList, pluginCatalog } from '../lib/api';
   import { setup, loadChecks, loadConfig } from '../lib/setup.svelte';
   import { showError } from '../lib/errors.svelte';
   import { KIND_LABEL, KIND_ONE, KIND_ORDER, lastOn, matches } from '../lib/plugins';
   import Seg from './Seg.svelte';
   import PluginDetail from './PluginDetail.svelte';
   import PluginAdd from './PluginAdd.svelte';
-  import type { PluginInfo, PluginsList } from '../lib/types';
+  import type { CatalogEntry, PluginCatalog, PluginInfo, PluginsList } from '../lib/types';
 
   let { selected, onselect, start = 'enabled' }: { selected: string | null; onselect: (name: string | null) => void; start?: 'enabled' | 'available' } = $props();
 
@@ -26,8 +28,16 @@
   const byKind = $derived(shown.filter((p) => kind === 'all' || p.kind === kind));
   const enabledList = $derived(byKind.filter((p) => p.enabled));
   const availableList = $derived(byKind.filter((p) => !p.enabled));
+  // Catalogue entries come from other people's repositories: their text is shown as plain text only.
+  let catalog = $state<PluginCatalog | null>(null);
+  const loadCatalog = () => pluginCatalog('').then((c) => (catalog = c)).catch(() => {});
+  const q = $derived(query.trim().toLowerCase());
+  const catalogList = $derived((catalog?.entries ?? []).filter((e) => !e.installed.length
+    && (kind === 'all' || e.kind === kind)
+    && (!q || [e.name, e.owner, e.description, e.kind].some((s) => s?.toLowerCase().includes(q)))));
+  const catalogFailed = $derived((catalog?.sources ?? []).filter((s) => s.error));
   const viewList = $derived(view === 'enabled' ? enabledList : availableList);
-  const otherCount = $derived((view === 'enabled' ? availableList : enabledList).length);
+  const otherCount = $derived(view === 'enabled' ? availableList.length + catalogList.length : enabledList.length);
   const kindOptions = $derived([
     { value: 'all', label: 'All' },
     ...kinds.filter((k) => plugins.some((p) => p.kind === k)).map((k) => ({ value: k, label: KIND_LABEL[k] ?? k })),
@@ -42,7 +52,15 @@
   // Installing from a git URL: off with XHERD_PLUGIN_INSTALL=off; a change needs a restart.
   let list = $state<PluginsList | null>(null);
   let adding = $state(false);
-  const refreshList = () => pluginsList().then((r) => (list = r)).catch(() => {});
+  let addEntry = $state<CatalogEntry | undefined>(undefined);
+  const refreshList = () => pluginsList().then((r) => {
+    list = r;
+    if (r.installEnabled) loadCatalog();
+  }).catch(() => {});
+  function add(e?: CatalogEntry) {
+    addEntry = e;
+    adding = true;
+  }
   async function afterInstall() {
     await refreshList();
     await reload();
@@ -107,10 +125,10 @@
 <div class="row">
   <Seg label="Plugins" value={view} onchange={(v) => (view = v)} options={[
     { value: 'enabled', label: `Enabled ${plugins.filter((p) => p.enabled).length}` },
-    { value: 'available', label: 'Available', title: 'Installed but switched off' },
+    { value: 'available', label: 'Available', title: 'Switched off, or in the catalogue and not installed' },
   ]} />
   <input class="grow" type="search" placeholder="Search plugins" aria-label="Filter plugins" bind:value={query} />
-  {#if list?.installEnabled !== false}<button class="btn" onclick={() => (adding = true)}>Add plugin</button>{/if}
+  {#if list?.installEnabled !== false}<button class="btn" onclick={() => add()}>Add from Git URL</button>{/if}
 </div>
 {#if list?.restartNeeded}
   <p class="hint"><b>Restart needed</b> for the plugin changes to load. Running agents keep going.</p>
@@ -134,7 +152,7 @@
 {#if kindOptions.length > 2}
   <Seg label="Kind" value={kind} onchange={(v) => (kind = v)} options={kindOptions} />
 {/if}
-{#if view === 'available'}<p class="hint">Installed but switched off.</p>{/if}
+{#if view === 'available'}<p class="hint">Installed but switched off, then the catalogue's plugins you can install.</p>{/if}
 
 {#each kinds.filter((k) => viewList.some((p) => p.kind === k)) as k (k)}
   {#if kind === 'all'}<span class="lbl">{KIND_LABEL[k] ?? k}</span>{/if}
@@ -159,13 +177,34 @@
     {/each}
   </div>
 {:else}
+  {#if view === 'enabled' || !catalogList.length}
   <p class="empty">{query.trim() || kind !== 'all'
     ? `No ${view} plugin matches.${otherCount ? ` ${otherCount} in the other tab.` : ''}`
     : view === 'enabled' ? 'No plugin is enabled.' : 'Every installed plugin is enabled.'}</p>
+  {/if}
 {/each}
 
+{#if view === 'available' && list?.installEnabled}
+  {#if catalogList.length}
+    <span class="lbl">From the catalogue</span>
+    <div class="cards">
+      {#each catalogList as e (e.source + e.url + (e.path ?? ''))}
+        <div class="tool">
+          <div class="tp"><div class="wrap-any"><h3>{e.name}</h3>{#if e.description}<p class="hint">{e.description}</p>{/if}
+            <p class="hint">{e.kind ? (KIND_ONE[e.kind] ?? e.kind) : 'Plugin'} · {e.owner}{e.stars !== undefined ? ` · ${e.stars} stars` : ''}</p></div></div>
+          <div class="tf">
+            <span class="grow muted">Not installed</span>
+            <button class="btn sm" onclick={() => add(e)}>Install…</button>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+  {#each catalogFailed as s (s.source)}<p class="hint wrap-any">Catalogue source {s.source} failed: {s.error}</p>{/each}
+{/if}
+
 {#if adding}
-  <PluginAdd onclose={() => (adding = false)} oninstalled={afterInstall} />
+  <PluginAdd entry={addEntry} onclose={() => (adding = false)} oninstalled={afterInstall} />
 {/if}
 
 {#if open}
