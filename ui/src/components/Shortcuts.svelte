@@ -5,6 +5,8 @@
   import { SHORTCUTS, ignore, step, allowed, tabIndex, isMac, keyLabel } from '../lib/shortcuts';
   import type { Action, Ctx, KeyLike, SeqState, Shortcut } from '../lib/shortcuts';
   import { keys } from '../lib/shortcuts.svelte';
+  import { HINT_SELECTOR, hintLabels, hintStart, hintStep } from '../lib/hints';
+  import type { HintState } from '../lib/hints';
   import { deviceAllows } from '../lib/device';
   import { app } from '../lib/store.svelte';
   import { route, go } from '../lib/router.svelte';
@@ -27,11 +29,80 @@
       const links = [...document.querySelectorAll<HTMLElement>('nav.vnav [data-job-tab]')];
       const i = tabIndex(a.to, links.length, links.findIndex((l) => l.getAttribute('aria-current') === 'page'));
       if (i !== undefined) links[i].click();
-    }
-    // `hints` is wired with hint mode.
+    } else if (a.kind === 'hints') startHints();
   }
 
+  // Hint mode (R9, R10, R11): a label on each visible target; typing one activates it.
+  type Hint = { label: string; x: number; y: number };
+  let hs: HintState | null = $state(null);
+  let hints: Hint[] = $state([]);
+  let targets: HTMLElement[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function visible(el: HTMLElement): boolean {
+    if (el.closest('.term') || (el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') return false;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) return false;
+    return getComputedStyle(el).visibility !== 'hidden';
+  }
+
+  function startHints() {
+    const found = [...document.querySelectorAll<HTMLElement>(HINT_SELECTOR)].filter(visible);
+    const labels = hintLabels(found.length);
+    if (!labels.length) return;
+    targets = found.slice(0, labels.length);
+    hints = targets.map((el, i) => {
+      const r = el.getBoundingClientRect();
+      return { label: labels[i], x: Math.max(0, r.left), y: Math.max(0, r.top) };
+    });
+    setHints(hintStart(labels, Date.now()));
+  }
+
+  function setHints(s: HintState) {
+    hs = s;
+    clearTimeout(timer);
+    timer = setTimeout(endHints, Math.max(0, s.until - Date.now()));
+  }
+
+  function endHints() {
+    clearTimeout(timer);
+    hs = null;
+    hints = [];
+    targets = [];
+  }
+
+  function hintKey(e: KeyboardEvent) {
+    // While on, hint mode owns every key: no page handler sees it (Escape included).
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!hs || e.repeat || ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock'].includes(e.key)) return;
+    const r = hintStep(hs, e.key, Date.now());
+    const el = r.match !== undefined ? targets[r.match] : undefined;
+    if (!r.keep) endHints();
+    else if (r.state.until !== hs.until) setHints(r.state);
+    else hs = r.state;
+    if (el) {
+      if (el.matches('input, select, textarea')) el.focus();
+      else el.click();
+    }
+  }
+
+  // A click, scrolling or a route change ends hint mode (label positions go stale).
+  $effect(() => {
+    if (!hs) return;
+    const end = () => endHints();
+    const opts = { capture: true, passive: true };
+    for (const t of ['pointerdown', 'scroll', 'wheel', 'resize']) addEventListener(t, end, opts);
+    return () => { for (const t of ['pointerdown', 'scroll', 'wheel', 'resize']) removeEventListener(t, end, opts); };
+  });
+  $effect(() => {
+    void route.path;
+    endHints();
+  });
+  $effect(() => () => clearTimeout(timer));
+
   function onkey(e: KeyboardEvent) {
+    if (hs) { hintKey(e); return; }
     // The event's target is an element (or the window): the fields KeyLike reads.
     if (ignore(e as KeyLike, !!document.querySelector('[role="dialog"]'))) { seq = {}; return; }
     const r = step(seq, e.key, Date.now());
@@ -66,6 +137,14 @@
   const parts = (k: string) => (k.includes('+') ? [keyLabel(k, mac)] : k.split(' '));
 </script>
 
+<div class="sr" role="status" aria-live="polite">{hs ? 'Hints on: type a letter' : ''}</div>
+{#if hs}
+  <div class="hints" aria-hidden="true">
+    {#each hints as h (h.label)}
+      {#if h.label.startsWith(hs.typed)}<span class="hint" style:left="{h.x}px" style:top="{h.y}px">{h.label}</span>{/if}
+    {/each}
+  </div>
+{/if}
 {#if keys.overlay}
   <Dialog title="Keyboard shortcuts" onclose={() => (keys.overlay = false)}>
     {#each groups as [group, list] (group)}
