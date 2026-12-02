@@ -2,7 +2,21 @@
 // They mirror the daemon's list (`DEVICE_ACTIONS` in xherd-api) and must stay in step with it.
 
 /** The job actions a device may run (the same list as the API). */
-export const DEVICE_JOB_ACTIONS = ['send', 'ask', 'finish', 'approve', 'request-changes', 'pause', 'resume'] as const;
+export const DEVICE_JOB_ACTIONS = [
+  'send',
+  'ask',
+  'finish',
+  'approve',
+  'request-changes',
+  'pause',
+  'resume',
+  'pr-check',
+  'resolve-conflicts',
+  'fix-checks',
+  'push',
+  'pick-flow',
+  'promote',
+] as const;
 
 /** The code of a `/pair/<code>` route path, or undefined for any other path. */
 export function pairCodeOf(path: string): string | undefined {

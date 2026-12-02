@@ -646,7 +646,7 @@ fn origin_local(headers: &HeaderMap) -> bool {
 }
 
 /// The job actions a paired device may run (R5).
-const DEVICE_ACTIONS: [&str; 7] = [
+const DEVICE_ACTIONS: [&str; 13] = [
     "send",
     "ask",
     "finish",
@@ -654,6 +654,12 @@ const DEVICE_ACTIONS: [&str; 7] = [
     "request-changes",
     "pause",
     "resume",
+    "pr-check",
+    "resolve-conflicts",
+    "fix-checks",
+    "push",
+    "pick-flow",
+    "promote",
 ];
 
 /// What the UI needs of the config to show jobs; a device sees nothing more (R5).
@@ -2154,10 +2160,10 @@ struct CheckLogQuery {
 }
 
 /// `GET /jobs/:id/checks/log?name=`: the tail of a failed check's log, or
-/// why there is none (`log: null` + `reason`). User only: the text is the
-/// host's, untrusted.
+/// why there is none (`log: null` + `reason`). Open to devices (R5); the
+/// text is the host's, untrusted, and the UI shows it as plain text.
 async fn check_log(
-    _: User,
+    _: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
     Query(q): Query<CheckLogQuery>,

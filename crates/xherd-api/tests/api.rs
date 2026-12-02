@@ -3663,6 +3663,13 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("POST", "/api/v1/jobs/x/request-changes"),
         ("POST", "/api/v1/jobs/x/pause"),
         ("POST", "/api/v1/jobs/x/resume"),
+        ("POST", "/api/v1/jobs/x/pr-check"),
+        ("POST", "/api/v1/jobs/x/resolve-conflicts"),
+        ("POST", "/api/v1/jobs/x/fix-checks"),
+        ("POST", "/api/v1/jobs/x/push"),
+        ("POST", "/api/v1/jobs/x/pick-flow"),
+        ("POST", "/api/v1/jobs/x/promote"),
+        ("GET", "/api/v1/jobs/x/checks/log?name=a"),
         ("GET", "/api/v1/push/key"),
         ("POST", "/api/v1/push/subscriptions"),
         ("DELETE", "/api/v1/push/subscriptions"),
@@ -3689,13 +3696,29 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("POST", "/api/v1/jobs/x/mode"),
         ("POST", "/api/v1/jobs/x/cancel"),
         ("POST", "/api/v1/jobs/x/memory-accept"),
-        ("POST", "/api/v1/jobs/x/push"),
-        ("POST", "/api/v1/jobs/x/fix-checks"),
-        ("GET", "/api/v1/jobs/x/checks/log?name=a"),
-        ("POST", "/api/v1/jobs/x/promote"),
         ("GET", "/api/v1/ws/term/x"),
         ("GET", "/api/v1/ws/setup/x"),
     ];
+    // The pull-request and flow actions and the check log answer a device as
+    // they answer the user (#260 R4, R5).
+    let session = format!("xherd_session={}", r.session);
+    for (m, p) in [
+        ("POST", "/api/v1/jobs/x/pr-check"),
+        ("POST", "/api/v1/jobs/x/resolve-conflicts"),
+        ("POST", "/api/v1/jobs/x/fix-checks"),
+        ("POST", "/api/v1/jobs/x/push"),
+        ("POST", "/api/v1/jobs/x/pick-flow"),
+        ("POST", "/api/v1/jobs/x/promote"),
+        ("GET", "/api/v1/jobs/x/checks/log?name=a"),
+    ] {
+        let dev = status_of(&r.app, device_req(m, p, &device)).await;
+        let user = status_of(&r.app, with_cookie(m, p, &session)).await;
+        assert_eq!(
+            (dev.0, dev.1["code"].clone()),
+            (user.0, user.1["code"].clone()),
+            "{m} {p}"
+        );
+    }
     for (m, p) in closed {
         let (s, v) = status_of(&r.app, device_req(m, p, &device)).await;
         assert_eq!(

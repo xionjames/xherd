@@ -44,6 +44,20 @@ describe('deviceAllows', () => {
 
 describe('DEVICE_JOB_ACTIONS', () => {
   it('is the daemon list', () => {
-    expect([...DEVICE_JOB_ACTIONS]).toEqual(['send', 'ask', 'finish', 'approve', 'request-changes', 'pause', 'resume']);
+    expect([...DEVICE_JOB_ACTIONS]).toEqual([
+      'send',
+      'ask',
+      'finish',
+      'approve',
+      'request-changes',
+      'pause',
+      'resume',
+      'pr-check',
+      'resolve-conflicts',
+      'fix-checks',
+      'push',
+      'pick-flow',
+      'promote',
+    ]);
   });
 });
