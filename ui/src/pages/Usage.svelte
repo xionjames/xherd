@@ -42,7 +42,7 @@
     <dl class="figs">
       <div><dt>Last {data.days.length} days</dt><dd class="num">{tokens(data.total)}</dd></div>
       <div><dt>Daily average</dt><dd class="num">{tokens(average(data.days))}</dd></div>
-      <div><dt>Today</dt><dd class="num">{tokens(data.today)}{#if budget}<span class="hint"> of {tokens(budget)} ({pct(data.today / budget)})</span>{/if}</dd></div>
+      <div><dt>Today</dt><dd class="num">{tokens(data.today)}{#if budget}<span class="hint">of {tokens(budget)} ({pct(data.today / budget)})</span>{/if}</dd></div>
       {#if budget}<div><dt>Over budget</dt><dd class="num">{over} {over === 1 ? 'day' : 'days'}</dd></div>{/if}
     </dl>
 
@@ -115,7 +115,7 @@
   .figs div { background: var(--pen); border: 1px solid var(--fence); border-radius: var(--r-card); padding: 12px var(--pad); }
   .figs dt { font-size: 12px; color: var(--ink-3); }
   .figs dd { margin: 4px 0 0; font-size: 22px; font-weight: 600; color: var(--ink); }
-  .figs dd .hint { font-size: 12px; }
+  .figs dd .hint { font-size: 12px; margin-left: 4px; white-space: nowrap; }
   .chart { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; }
   .ymax { align-self: start; }
   .plot { position: relative; height: 180px; border-bottom: 1px solid var(--fence); }
