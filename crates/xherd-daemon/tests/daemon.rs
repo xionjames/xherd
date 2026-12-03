@@ -830,6 +830,52 @@ async fn token_budget_warns_then_pauses_at_a_stop() {
     assert!(events.iter().any(|e| e.kind == "budget-exhausted"));
 }
 
+/// Each job's daily usage is recorded under `job:<name>`, next to `all`.
+#[tokio::test]
+async fn usage_is_recorded_per_job_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path());
+    paths.ensure().unwrap();
+    let projects = dir.path().join("projects");
+    std::fs::create_dir_all(projects.join("p")).unwrap();
+    let transcript = projects.join("p/s1.jsonl");
+    let mut o = Options::new(
+        Arc::new(FakeDriver::default()),
+        Arc::new(ManualClock::new(1_000_000)),
+    );
+    let rt = o
+        .builtin_plugins
+        .iter_mut()
+        .find(|m| m.name == "claude-code")
+        .unwrap();
+    rt.data["terminal"]["resume"]["transcripts"] = projects.to_string_lossy().into();
+    let d = Daemon::start(paths, o).await.unwrap();
+    let a = d.create_job(agent("SC-1", 1)).await.unwrap();
+    wait_status(&d, "SC-1", Status::Running).await;
+    let today = xherd_core::usage::day(d.clock.now());
+    let line =
+        |n: u64| format!("{{\"message\":{{\"id\":\"m\",\"usage\":{{\"output_tokens\":{n}}}}}}}\n");
+    for (seq, (id, n)) in [("u1", 300), ("u2", 500)].into_iter().enumerate() {
+        std::fs::write(&transcript, line(n)).unwrap();
+        d.report(rep(
+            &a,
+            id,
+            ReportEvent::Stop,
+            seq as u64 + 1,
+            json!({"session_id": "s1", "message": "ok"}),
+        ))
+        .await;
+        for _ in 0..200 {
+            if d.store.usage("job:SC-1", &today).await.unwrap() == n {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    assert_eq!(d.store.usage("job:SC-1", &today).await.unwrap(), 500);
+    assert_eq!(d.store.usage("all", &today).await.unwrap(), 500);
+}
+
 /// Git-access tokens and plugin secrets share `secrets.json`: saves made at
 /// the same time keep both changes.
 #[tokio::test]
