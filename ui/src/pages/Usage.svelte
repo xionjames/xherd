@@ -49,12 +49,12 @@
 
     <Panel title="Per day" hint={budget ? `The dashed line is the daily budget, ${tokens(budget)}: jobs pause at a stop once a day reaches it.` : 'No daily budget is set (dailyTokenBudget in config.json).'}>
       <div class="chart">
-        <div class="yaxis hint num">
-          {#if !budget || budget / top < 0.85}<span class="ymax">{tokens(top)}</span>{/if}
-          {#if budget}<span class="blabel" style:top="{(1 - budget / top) * 100}%">{tokens(budget)}</span>{/if}
+        <div class="yaxis hint num" aria-hidden="true">
+          {#if !budget || budget / top < 0.8}<span class="ymax">{tokens(top)}</span>{/if}
+          {#if budget}<span class="blabel" title="Daily budget" style:top="{(1 - budget / top) * 100}%">{tokens(budget)}</span>{/if}
         </div>
         <div class="plot">
-          <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" role="img" aria-label="Tokens per day, {data.days[0].day} to {data.days[data.days.length - 1].day}">
+          <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" role="img" aria-label="Tokens per day, {data.days[0].day} to {data.days[data.days.length - 1].day}. Axis top {tokens(top)}.{budget ? ` Dashed line: daily budget ${tokens(budget)}.` : ''}">
             {#each drawn as b (b.day)}
               <rect x={b.x} y={b.y} width={b.width} height={b.height} class:over={budget > 0 && b.tokens >= budget}>
                 <title>{b.day}: {b.tokens.toLocaleString()} tokens{budget > 0 && b.tokens >= budget ? ' (over budget)' : ''}</title>
