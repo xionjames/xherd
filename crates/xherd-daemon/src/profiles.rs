@@ -132,6 +132,23 @@ impl Daemon {
         Ok(json!({"added": added, "replaced": replaced}))
     }
 
+    /// `GET /jobs/{id}/profile-draft`: the profile that matches the job's
+    /// repository now (`matched`, its name), or else a new one drafted from
+    /// the job (`profile`) for the user to read and save. Nothing is saved.
+    pub async fn profile_draft(&self, job: &xherd_core::Job) -> Value {
+        let Some(repo) = job.repo.as_deref().map(Path::new) else {
+            return json!({"matched": null, "profile": null});
+        };
+        if let Some(p) = self.profile_for_repo(repo).await {
+            return json!({"matched": p.name, "profile": null});
+        }
+        let pattern = match repo_origin(repo).await {
+            Some(o) => profile::normalize_url(&o),
+            None => repo.to_string_lossy().into_owned(),
+        };
+        json!({"matched": null, "profile": profile::draft(job, &pattern)})
+    }
+
     /// The profile an agent was created on, if it still exists.
     pub async fn profile_of(&self, a: &xherd_core::Job) -> Option<Profile> {
         let id = a.profile.as_deref()?;

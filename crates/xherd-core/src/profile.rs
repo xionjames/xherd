@@ -302,6 +302,40 @@ pub fn check(p: &mut Profile, others: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// A new profile drafted from what a job learned, for the user to read and
+/// save (nothing is saved here): it matches `pattern` (the repository's
+/// remote, else its folder), starts from the job's base branch, and keeps
+/// the job's actions the user allowed. The test and lint commands are the
+/// `test` and `lint` actions that ran well.
+pub fn draft(job: &crate::Job, pattern: &str) -> Profile {
+    let name = pattern
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(pattern)
+        .to_string();
+    let ok = |id: &str| {
+        job.actions
+            .iter()
+            .find(|a| a.def.id == id && a.succeeded)
+            .map(|a| a.def.run.clone())
+    };
+    Profile {
+        name,
+        matches: vec![pattern.to_string()],
+        base_branch: job.base.clone(),
+        test_command: ok("test"),
+        lint_command: ok("lint"),
+        actions: job
+            .actions
+            .iter()
+            .filter(|a| a.approved.is_some() || a.succeeded)
+            .map(|a| a.def.clone())
+            .collect(),
+        ..Profile::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,5 +491,34 @@ mod tests {
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(v["match"][0], "github.com/a/b");
         assert!(serde_json::from_str::<Profile>(r#"{"name":"A","bogus":1}"#).is_err());
+    }
+
+    #[test]
+    fn a_draft_keeps_the_jobs_allowed_actions_and_what_ran_well() {
+        use crate::action::{ActionDef, JobAction, detected};
+        let mut j = crate::Job::new("a", 0);
+        j.base = Some("main".into());
+        let def = |id: &str, run: &str| ActionDef {
+            id: id.into(),
+            label: id.into(),
+            run: run.into(),
+            ..ActionDef::default()
+        };
+        let mut test = detected(def("test", "cargo test"));
+        test.approved = Some("h".into());
+        test.succeeded = true;
+        let mut lint = detected(def("lint", "cargo clippy"));
+        lint.approved = Some("h".into());
+        let never = detected(def("dev", "pnpm dev"));
+        j.actions = vec![test, lint, never as JobAction];
+        let p = draft(&j, "github.com/acme/app");
+        assert_eq!(p.name, "app");
+        assert_eq!(p.matches, ["github.com/acme/app"]);
+        assert_eq!(p.base_branch.as_deref(), Some("main"));
+        assert_eq!(p.test_command.as_deref(), Some("cargo test"));
+        assert_eq!(p.lint_command, None);
+        let ids: Vec<_> = p.actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["test", "lint"]);
+        assert_eq!(draft(&j, "/work/app/").name, "app");
     }
 }

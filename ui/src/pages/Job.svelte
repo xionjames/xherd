@@ -10,6 +10,7 @@
   import Dialog from '../components/Dialog.svelte';
   import Callout from '../components/Callout.svelte';
   import TicketPrompt from '../components/TicketPrompt.svelte';
+  import ProfilePrompt from '../components/ProfilePrompt.svelte';
   import SuggestAgent from '../components/SuggestAgent.svelte';
   import type { Job } from '../lib/types';
   import { app, upsertJob } from '../lib/store.svelte';
@@ -166,6 +167,7 @@
 {#if needsYou(agent)}<YourCallBand {agent} {flow} tabId={tab?.id} />{/if}
 {#if !app.device}
   <TicketPrompt {agent} />
+  <ProfilePrompt {agent} />
   <SuggestAgent {agent} bind:open={saveOpen} />
 {/if}
 {#if curAgent?.skills?.some((s) => !s.installed)}
