@@ -830,7 +830,8 @@ async fn token_budget_warns_then_pauses_at_a_stop() {
     assert!(events.iter().any(|e| e.kind == "budget-exhausted"));
 }
 
-/// Each job's daily usage is recorded under `job:<name>`, next to `all`.
+/// Each job's daily usage is recorded under `job:<name>`, next to `all` and
+/// its saved agent's `agent:<id>`.
 #[tokio::test]
 async fn usage_is_recorded_per_job_by_name() {
     let dir = tempfile::tempdir().unwrap();
@@ -850,7 +851,14 @@ async fn usage_is_recorded_per_job_by_name() {
         .unwrap();
     rt.data["terminal"]["resume"]["transcripts"] = projects.to_string_lossy().into();
     let d = Daemon::start(paths, o).await.unwrap();
-    let a = d.create_job(agent("SC-1", 1)).await.unwrap();
+    let mut job = agent("SC-1", 1);
+    let dev: xherd_core::agent_def::JobAgent = serde_json::from_value(
+        json!({"id": "ag-dev", "name": "dev", "version": 1, "runtime": "claude-code"}),
+    )
+    .unwrap();
+    job.agents.insert(dev.id.clone(), dev);
+    job.current_agent = Some("ag-dev".into());
+    let a = d.create_job(job).await.unwrap();
     wait_status(&d, "SC-1", Status::Running).await;
     let today = xherd_core::usage::day(d.clock.now());
     let line =
@@ -874,6 +882,7 @@ async fn usage_is_recorded_per_job_by_name() {
     }
     assert_eq!(d.store.usage("job:SC-1", &today).await.unwrap(), 500);
     assert_eq!(d.store.usage("all", &today).await.unwrap(), 500);
+    assert_eq!(d.store.usage("agent:ag-dev", &today).await.unwrap(), 500);
 }
 
 /// The usage report: N zero-filled days ending today, totals, budget, the top
