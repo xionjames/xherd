@@ -19,15 +19,14 @@ https://github.com/user-attachments/assets/5aa5d032-f6d0-4cef-89fd-4d08455678f5
 
 *A short tour with mocked data: a team of agents, the Jobs page with a pill per stage, the Team and its flows, the Inbox, a job as a chat or a live terminal, a screenshot dropped on the terminal, a design with a diagram, comments on diff lines, approving a commit, resolving merge conflicts, fixing failing checks, a paired phone answering a job, and keyboard shortcuts. More screens and the CLI: [the tour](doc/user/tour.md).*
 
-You hand xherd your tickets. It gives each one to a coding agent in its own sandbox, and shows you all of them on one screen.
+You give xherd work: a sentence describing a change, or a ticket from your tracker. Each piece of work becomes a **job** in its own sandbox, and your agents take it through a flow, stopping where you need to decide. All the jobs are on one screen.
 
-- **One ticket, one sandbox.** Each task gets its own git worktree and tmux session, so jobs never step on each other or on your checkout.
+- **One job, one sandbox.** Each job gets its own git worktree, branch and tmux session, so jobs never step on each other or on your checkout.
 - **One screen for the herd.** The browser shows what every job is doing and which ones are waiting for you.
 - **You approve the important steps.** Jobs follow a spec-driven flow (spec, design, tasks, commits, pull request) and stop at gates. You read what they propose, then approve or ask for changes.
-- **Bring your own job and process.** Claude Code, opencode, Codex or Pi; the runtime, the flow and the integrations are plugins.
+- **A team of agents.** Save agents (runtime, model, instructions, autonomy) and give each the stages it is good at: one writes the spec, another builds, another reviews. Several agents can work on the same job, one stage after another.
+- **Bring your own runtime and process.** Claude Code, opencode, Codex or Pi; runtimes, flows and integrations are plugins.
 - **Docker or native.** Docker keeps jobs and toolchains in a container and shares only your workspace; native runs on your own machine with your own tools. [Choose how to run it](doc/user/getting-started.md#choose-how-to-run-it).
-
-![Jobs: counters that filter, every job with a pill per stage of its workflow and the initials of the agent that runs it, and who in the team is busy](doc/assets/herd.jpg)
 
 > **Status: early, but it runs.** Jobs work end to end (worktree, runtime in tmux, approval gates, commits, draft PR, PR follow-up), with a web UI, a Docker image, Linux packages and macOS binaries ([releases](https://github.com/xionjames/xherd/releases)). It is a single-user tool for now, and the planned items below are not built yet. See the [roadmap](ROADMAP.md) and open an issue with feedback.
 
@@ -53,9 +52,9 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 
 ### Jobs
 
-- Many jobs in parallel, each in its own git worktree, branch and tmux session, with a concurrency cap.
-- Claude Code, opencode, Codex or Pi, chosen per job, with a model per job and a tool-permission mode (ask, edits, auto, all).
-- Named jobs with an optional ticket (an issue URL or key) that prefixes the branch; repositories by path or cloned by URL.
+- A cap on how many jobs run at once.
+- A runtime and model per job, and a tool-permission mode (ask, edits, auto, all).
+- Every job has a name; a ticket (an issue URL or key) is optional and prefixes the branch. Repositories by path or cloned by URL.
 - A live terminal per job in the browser, or a chat view that follows a Claude Code session with permission and question cards. **Ask** gives a stopped job a quick session with your question, held until you finish it.
 - Drop or paste files and screenshots on a job's terminal to hand them to the coding agent; a file path in the terminal downloads that file.
 - Job actions: the test, lint and dev commands xherd finds in the repository or the job registers, approved by you and run from the job page in their own session.
@@ -64,8 +63,8 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 
 ### Review and approval
 
-- A spec-driven flow built in (spec, design, tasks, implement, review, ship), defined as a flow pack whose prompts you can edit.
-- Every step stops at a gate. Documents render Markdown with Mermaid diagrams; comment on any block or diff line and send it all back as one change request.
+- The built-in flows (spec, design, tasks, implement, review, ship) are a flow pack whose prompts you can edit.
+- Gate documents render Markdown with Mermaid diagrams; comment on any block or diff line and send it all back as one change request.
 - Approvals are hashed, so you approve exactly what you read. xherd makes the approved commit itself.
 - Each step starts a fresh session that carries over a short `memory.md`; the coding agent can propose updates to the repo's shared `AGENTS.md`.
 
@@ -80,7 +79,7 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 
 ### Agents, flows and skills
 
-- A **flow** is the list of stages a job goes through (the built-in pack has `feature`, `bugfix`, `quick`, a short flow for small changes that you can promote to `feature`, and `auto`, where a triage step picks the flow). Give each stage to a saved **agent**: for example one agent writes the spec and the design, another builds, another reviews and ships. A job runs the agent of its current stage, in a fresh session.
+- A **flow** is the list of stages a job goes through (the built-in pack has `feature`, `bugfix`, `quick`, a short flow for small changes that you can promote to `feature`, and `auto`, where a triage step picks the flow). Each stage can be given to a saved **agent**; a job runs the agent of its current stage, in a fresh session.
 - Save an agent once (runtime, model, autonomy, instructions, guardrails, skills, a memory) as a named, versioned persona, and start jobs from it in the UI, the CLI or the API.
 - A job keeps a snapshot of its agents, so editing one never changes a running job; an agent's memory grows through proposals you accept. If an agent's runtime is switched off, its fallback runtime takes over.
 - Skills are a library of reusable instructions that agents list; each job gets its own copy.
@@ -101,11 +100,11 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 - Notifications in the bell, the browser, the desktop (native installs) and on your phone through Web Push or ntfy.
 - Keyboard shortcuts (`?` lists them) and a hint mode to click anything from the keyboard.
 - Issue trackers (Jira, GitHub issues, GitLab issues): ticket keys become links, the ticket shows beside the job, and you can post a summary once the PR is open.
-- Time tracking per ticket, and TODOs: reminders, or conditions a read-only job run checks for you.
+- Time tracking per job and ticket, and TODOs: reminders, or conditions a read-only job run checks for you.
 
 ### Setup and operation
 
-- In Docker: jobs, toolchains (Java, Node, Go, Rust, Python) live in one container, which downloads the agent CLIs it needs at first start; only your workspace is shared. Open the worktree in your IDE or your own terminal.
+- In Docker, toolchains (Java, Node, Go, Rust, Python) install inside the container, which also downloads the runtime CLIs it needs at first start. Open a worktree in your IDE or your own terminal.
 - Git access from the UI (HTTPS tokens, SSH keys, commit identity per repository owner) with a doctor that says what is wrong.
 - Repo profiles: base branch, autonomy, tripwires, test and lint commands, instructions and defaults per repository.
 - Backups of jobs and their work (`xherd backup create|verify|restore`), taken before every `xherd docker update`.
