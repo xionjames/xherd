@@ -186,6 +186,7 @@ Creating or editing an agent that lists a skill the library does not have is ref
 | `GET /todos`, `POST /todos`, `PUT /todos/{id}`, `DELETE /todos/{id}` | TODOs |
 | `POST /todos/{id}/complete`, `POST /todos/{id}/reschedule {due}`, `POST /todos/{id}/check` | Complete, reschedule, run a condition check now |
 | `GET /worklog?days=N[&group=agent]` | Job and user time per day and ticket, with delivery metrics; `group=agent` lists the days by saved agent (name) instead of ticket |
+| `GET /usage?days=N` | Token usage over the last N days ending today (UTC, default 30, 1–366): `days[{day,tokens}]` oldest first, `total`, `today`, `dailyBudget`, and the top ten `jobs[{name,tokens,share,lifetime}]` (`lifetime` null once the job is deleted) and `agents[{id,name,label,tokens,share}]`. User only (a paired device gets 403 `steer_only`) |
 | `GET /backups`, `POST /backups` | List and create backups |
 
 ### Git access, plugins, toolchains, Open in

@@ -1051,6 +1051,36 @@ impl Store {
         .await
     }
 
+    /// Usage rows `(scope, day, tokens)` whose scope starts with `prefix`, from
+    /// `since_day` on, ordered by day then scope. A key range, not `LIKE`, so
+    /// `_` and `%` in job names are literal. `prefix` must be non-empty ASCII.
+    pub async fn usage_since(
+        &self,
+        prefix: &str,
+        since_day: &str,
+    ) -> Result<Vec<(String, String, u64)>> {
+        let mut end = prefix.as_bytes().to_vec();
+        if let Some(last) = end.last_mut() {
+            *last += 1;
+        }
+        let (p, e, d) = (
+            prefix.to_string(),
+            String::from_utf8_lossy(&end).into_owned(),
+            since_day.to_string(),
+        );
+        self.read(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT scope, day, tokens FROM budgets
+                 WHERE scope >= ?1 AND scope < ?2 AND day >= ?3 ORDER BY day, scope",
+            )?;
+            let rows = stmt.query_map(params![p, e, d], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64))
+            })?;
+            Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        })
+        .await
+    }
+
     // ---- installs ----------------------------------------------------------
 
     /// Hash of what `xherd install` last wrote at `path` (design §6.7).
@@ -1668,6 +1698,36 @@ mod tests {
         assert!(s.delete_plugin_record("zed").await.unwrap());
         assert!(!s.delete_plugin_record("zed").await.unwrap());
         assert_eq!(s.plugin_records().await.unwrap(), vec![other]);
+    }
+
+    #[tokio::test]
+    async fn usage_since_reads_one_prefix_from_a_day_on() {
+        let (_d, s) = open();
+        for (scope, day, t) in [
+            ("all", "2026-01-01", 1),
+            ("all", "2026-01-02", 2),
+            ("job:a_b", "2026-01-01", 3),
+            ("job:a_b", "2026-01-02", 4),
+            ("job:axb", "2026-01-03", 5),
+            ("agent:x", "2026-01-02", 6),
+            ("joc", "2026-01-02", 7),
+        ] {
+            s.add_usage(scope, day, t).await.unwrap();
+        }
+        let rows = s.usage_since("job:", "2026-01-02").await.unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("job:a_b".to_string(), "2026-01-02".to_string(), 4),
+                ("job:axb".to_string(), "2026-01-03".to_string(), 5),
+            ]
+        );
+        // `_` is literal: a prefix with it does not match `job:axb`.
+        let rows = s.usage_since("job:a_", "2026-01-01").await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.0 == "job:a_b"));
+        let rows = s.usage_since("all", "2026-01-01").await.unwrap();
+        assert_eq!(rows.iter().map(|r| r.2).sum::<u64>(), 3);
     }
 
     #[tokio::test]

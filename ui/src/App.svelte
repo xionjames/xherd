@@ -14,6 +14,7 @@
   import SkillsPage from './pages/SkillsPage.svelte';
   import Board from './pages/Board.svelte';
   import Time from './pages/Time.svelte';
+  import Usage from './pages/Usage.svelte';
   import Todos from './pages/Todos.svelte';
   import Agents from './pages/Agents.svelte';
   import AgentDef from './pages/AgentDef.svelte';
@@ -82,6 +83,8 @@
       <Todos />
     {:else if route.path === '/time'}
       <Time />
+    {:else if route.path === '/usage'}
+      <Usage />
     {:else if route.path === '/board'}
       <Board />
     {:else if route.path === '/inbox'}

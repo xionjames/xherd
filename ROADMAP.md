@@ -23,6 +23,7 @@ by theme; update it together with them.
 - [x] Open questions read from the gate documents' `## Open questions` section and answered as inline comments on their list items, sent with the other comments (R-105a)
 - [x] Board (tasks of all jobs by status) and Review with "Mark seen"; the notification bell is in
 - [x] Time (work log: job and user time per day and ticket, delivery metrics) and TODOs (reminders, once or repeating)
+- [x] Token usage page (`#/usage`, `GET /usage`): tokens per day for 7, 30 or 90 days against the daily budget, top jobs and saved agents; per-job history starts with this version
 - [x] Board of work units (stages, then tasks, by Pending / In progress / Done), swimlanes (job, repository, workflow) and TODO cards; the Herd's By stage layout (jobs in their flow's stage columns, a lane per workflow); TODO condition checks (runtime plugin `data.terminal.check`, a read-only headless run ending in `XHERD_RESULT`)
 - [ ] Board cards declared by packs and profiles (R-1101)
 - [x] TODO condition checks for runtimes other than Claude Code: opencode and Codex declare `data.terminal.check`

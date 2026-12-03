@@ -3531,6 +3531,25 @@ async fn a_device_cookie_authenticates_but_is_refused_where_the_user_is_needed()
 }
 
 #[tokio::test]
+async fn usage_answers_the_user_and_refuses_a_device() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let session = format!("xherd_session={}", r.session);
+    let (s, v) = status_of(&r.app, with_cookie("GET", "/api/v1/usage?days=7", &session)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["days"].as_array().unwrap().len(), 7);
+    let (s, v) = status_of(&r.app, with_cookie("GET", "/api/v1/usage", &session)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["days"].as_array().unwrap().len(), 30);
+
+    let device = mint_device(&r, BOX).await;
+    let (s, v) = status_of(&r.app, device_req("GET", "/api/v1/usage", &device)).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("steer_only"))
+    );
+}
+
+#[tokio::test]
 async fn a_device_reads_what_the_new_job_form_needs() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let device = mint_device(&r, BOX).await;

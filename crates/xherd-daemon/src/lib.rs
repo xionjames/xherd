@@ -47,6 +47,7 @@ pub mod tickets;
 pub mod todos;
 pub mod toolchains;
 pub mod uploads;
+pub mod usage;
 pub mod worklog;
 
 pub use actor::{ActionError, ActorSettings, PermRequest, ReportResult, TickKind, UserAction};

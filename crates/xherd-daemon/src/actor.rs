@@ -2264,6 +2264,16 @@ impl Actor {
         {
             tracing::warn!(agent = %self.job.name, %e, "usage not stored");
         }
+        // Recorded per job, by name, for the usage page.
+        if delta > 0
+            && let Err(e) = self
+                .env
+                .store
+                .add_usage(&format!("job:{}", self.job.name), &today, delta)
+                .await
+        {
+            tracing::warn!(agent = %self.job.name, %e, "job usage not stored");
+        }
         // Recorded per saved agent (R24), shown but not enforced.
         if delta > 0
             && let Some(a) = self.job.agent()

@@ -194,6 +194,23 @@ const catalogSources = [
   { source: 'https://down.example.com/index.json', fetchedAt: null, error: 'could not be fetched (HTTP 503)' },
 ];
 const routes = { '/state': state, '/config': { config: state.config, running: state.config, restartNeeded: false }, '/todos': { todos }, '/reviews': { reviews }, '/agents': { agents: AG }, '/skills': { skills }, '/healthz': { ok: true }, '/worklog': { days: [], tickets: [] } };
+// Token usage: deterministic days (a weekly shape, some over the 2M budget), jobs with and
+// without a lifetime (null = deleted), labelled agents.
+function usageReport(n) {
+  n = Math.min(Math.max(Math.trunc(n) || 30, 1), 366);
+  const shape = [0.35, 1.25, 1.6, 1.1, 2.2, 0.9, 0.15];
+  const days = Array.from({ length: n }, (_, i) => {
+    const d = new Date(now - (n - 1 - i) * 86400000);
+    return { day: d.toISOString().slice(0, 10), tokens: Math.round(shape[d.getUTCDay()] * (900000 + ((i * 7919) % 500000))) };
+  });
+  const total = days.reduce((s, d) => s + d.tokens, 0);
+  const split = (rows) => rows.map(([w, o]) => ({ ...o, tokens: Math.round(total * w), share: w }));
+  return {
+    days, total, today: days[n - 1].tokens, dailyBudget: 2000000,
+    jobs: split([[0.24, { name: 'coupon-codes', lifetime: Math.round(total * 0.31) }], [0.19, { name: 'inventory-sync', lifetime: Math.round(total * 0.22) }], [0.14, { name: 'invoice-pdf', lifetime: null }], [0.11, { name: 'checkout-timeout', lifetime: Math.round(total * 0.11) }], [0.08, { name: 'search-filters', lifetime: Math.round(total * 0.09) }], [0.05, { name: 'old-reports', lifetime: null }]]),
+    agents: split([[0.41, { id: 'ag2', name: 'builder', label: 'builder' }], [0.22, { id: 'ag1', name: 'planner', label: 'planner' }], [0.15, { id: 'ag3', name: 'reviewer', label: 'reviewer' }], [0.09, { id: 'ag5', name: 'triager', label: 'triager' }], [0.04, { id: 'ag4', name: 'shipper', label: 'shipper' }]]),
+  };
+}
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' };
 const json = (r, o) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(o)); };
 
@@ -205,6 +222,7 @@ const srv = http.createServer((q, r) => {
     if (k === '/install/review') return json(r, { files: packResolved ? [] : packFiles });
     if (k === '/install/resolve') { packResolved = true; return json(r, packChecks()); }
     if (routes[k]) return json(r, routes[k]);
+    if (k === '/usage') return json(r, usageReport(Number(url.searchParams.get('days') ?? 30)));
     // A browser with the device cookie (set by hand or by a capture script) is a paired phone.
     if (k === '/session') return json(r, /xherd_device=/.test(q.headers.cookie ?? '') ? { session: false, device: true, name: 'Pixel 9' } : { session: false, device: false });
     if (k === '/plugins') return json(r, pluginsList());

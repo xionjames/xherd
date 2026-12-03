@@ -693,5 +693,20 @@ export interface Waiting {
   answerable: boolean;
 }
 
+/** One day of `GET /usage`: tokens of every job that day (UTC). */
+export interface UsageDay { day: string; tokens: number }
+
+/** `GET /usage?days=N` (R3): N days ending today, oldest first, zero-filled. */
+export interface UsageReport {
+  days: UsageDay[];
+  total: number;
+  today: number;
+  /** `dailyTokenBudget`; 0 means no budget. */
+  dailyBudget: number;
+  /** Top ten by tokens; `lifetime` is `null` once the job is deleted. */
+  jobs: { name: string; tokens: number; share: number; lifetime: number | null }[];
+  agents: { id: string; name: string; label: string; tokens: number; share: number }[];
+}
+
 /** `ui.jobView` in the config, and a job's own choice in the browser. */
 export type JobView = 'chat' | 'terminal';

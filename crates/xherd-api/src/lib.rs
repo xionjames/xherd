@@ -183,6 +183,7 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/todos/{id}/check", post(todo_check))
         .route("/api/v1/todos/{id}/reschedule", post(todo_reschedule))
         .route("/api/v1/worklog", get(worklog))
+        .route("/api/v1/usage", get(usage))
         .route("/api/v1/jobs/{id}/user-time", post(user_time))
         .route("/api/v1/reviews", get(reviews))
         .route("/api/v1/reviews/seen", post(reviews_seen))
@@ -1492,6 +1493,21 @@ async fn worklog(
 ) -> ApiResult<Json<Value>> {
     let by_agent = q.group.as_deref() == Some("agent");
     Ok(Json(d.worklog(q.days.unwrap_or(14), by_agent).await?))
+}
+
+#[derive(Deserialize)]
+struct UsageQuery {
+    days: Option<u32>,
+}
+
+/// `GET /api/v1/usage?days=N`: tokens per day, today against the daily
+/// budget, and the top jobs and saved agents of the period. The user only.
+async fn usage(
+    _: User,
+    State(d): State<Daemon>,
+    axum::extract::Query(q): axum::extract::Query<UsageQuery>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(d.usage_report(q.days.unwrap_or(30)).await?))
 }
 
 #[derive(Deserialize)]

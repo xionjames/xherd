@@ -405,7 +405,7 @@ As a **pack** (level 2): a `parse` command reads its per-spec task index JSON in
 | Plugins and packs | `GET /plugins`, `POST /plugins/preview`, `POST /plugins/install`, `POST /plugins/:name/{update,enable,disable,reload}` (update: no digest previews, a digest applies), `PUT /plugins/:name/settings`, `DELETE /plugins/:name`, `POST /admin/restart`, same under `/flows` |
 | Git and toolchains | `GET/PUT /git/hosts`, `POST /git/doctor`, `POST /git/known-hosts`, `POST /git/login` (browser login session, `/ws/setup/git-login`), `POST /git/credential` (`xherd credential`), `GET /toolchains`, `POST /toolchains/install` |
 | Devices and access | `POST /pair`, `GET/DELETE /devices…`, `GET/PUT /lan`, `POST /token/rotate`, `GET /ca.pem` |
-| Admin | `POST /admin/drain`, `POST /admin/resume-drained`, `GET/POST /backups`, `GET /security/check`, `GET /worklog` |
+| Admin | `POST /admin/drain`, `POST /admin/resume-drained`, `GET/POST /backups`, `GET /security/check`, `GET /worklog`, `GET /usage` |
 | WebSockets | `GET /ws` (state stream), `GET /ws/term/:id` (terminal), `GET /ws/acp/:id` (transcript, post-v1) |
 | Static | `/`, `/assets/*`; `/code/*` proxy to openvscode-server |
 
@@ -806,6 +806,7 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [x] Codex runtime (branch `runtime-codex`; skills, hooks, TOML trust; unit tests and hook/skill/resume behaviour checked against Codex 0.167 without model turns, not yet run end to end)
   - [x] Pi runtime (prompt templates, `pi-extension` hook file with the permission modes in the extension, pinned standalone release; checked against Pi 1.5.2 docs and source without model turns, not yet run end to end)
   - [x] To review (R-111, with Mark seen) and Work log (job and user time per day and ticket; per-ticket cycle time, review–fix rounds, rework; spec §16.4)
+  - [x] Token usage page (branch `better-token-stats`): `budgets` rows per job (`job:<name>`), `Daemon::usage_report`, `GET /usage` (user only), `#/usage` with the per-day chart against `dailyTokenBudget` and the top jobs and saved agents; checked in the demo (desktop and phone, light and dark)
   - [x] Kanban: the Board with stages and tasks as work units (Pending / In progress / Done), TODOs and swimlanes (job, repository, workflow); the Herd's By stage layout with jobs in their flow's stage columns, one lane per workflow when several are shown (cards declared by packs and profiles, R-1101, come with profiles)
   - [x] `bugfix` flow (#142, branch `142-bugfix-flow-plugin`): analysis (`spec.md` + `tasks.md`, one gate) → reproduce (failing test, its commit) → fix → review → ship → PR rounds; stage `label`, several commit stages, `tasks.md` gated by any stage; *Tasks in this commit* with evidence in the Changes panel
   - [x] Agents on workflow stages (#141 second part; D26, T21–T26): agent record without repo/base/workflow (migration 4), `flow_assignments` (migration 5) with `resolve::stage_agent`, job snapshot of several agents, switch at session start, `fallbackRuntime`, Flows page, New job and stepper per stage, the stage's agent on Board cards, backups of assignments. Not checked in a browser or with real runtimes
