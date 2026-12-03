@@ -763,7 +763,7 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
     - [x] "Viewed" marks per file in the Changes panel (`diff_viewed`, `/jobs/:id/viewed`) and a Setup check `runner` that pings the runner
     - [x] Secret tripwire on commit proposals (R-117)
     - [x] Pre-push guard per worktree (R-1204, `xherd guard pre-push`)
-    - [x] Daemon/agent user split (R-1203): runner, shared folders, two users in the container; checked on Colima, to check on Linux
+    - [x] Daemon/agent user split (R-1203): runner, shared folders, two users in the container; checked on Colima, Linux and Docker Desktop
     - [x] Code tripwires: sensitive paths and diff size as global settings `sensitivePaths` / `maxDiffLines` (R-115), scope fence (R-116, a hold; a sync of an edited approved `tasks.md` re-opens its gate)
     - [x] Untrusted-text blocks (R-1201): `xherd_core::untrusted::wrap`, used for PR comments (`pr-comments.json`); fetched ticket text will use it too
     - [x] Max session length (R-1206): `maxSessionMinutes`, pauses after a handoff note (R-026)
@@ -790,12 +790,14 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [x] Gate notices (#133) and no notices for automatic approvals (#135)
   - [x] Job actions (#193, branch `193-dynamic-job-actions`; §5.1, R-609…R-613): `xherd action add|rm|ls|log`, one tmux session per action with approval by command hash, ports kept while an action runs, output logs, repo-profile actions and the Save card, job menu groups, action page, Herd and ⌘K marks, CLI `actions|run|stop|attach --action`, config `jobActions`/`maxActionsPerJob`. Not checked with a real runtime
   - [x] Actions found without asking (branch `action-discovery`): commands detected in the repository's files at creation, a required action check in each flow's first step, and the job page's *Draft a profile* suggestion (§5.1). Not checked with a real runtime
+  - [x] File drop and paste (#192, §5.2, R-708): uploads to `.xherd/uploads/` through the runner, path links in the terminal download files
+  - [x] Keyboard shortcuts (#265): global key handler, shortcuts overlay, hint mode (`lib/shortcuts.ts`, `lib/hints.ts`, `components/Shortcuts.svelte`)
   - [ ] Phones
-    - [x] Part 1 (#230, R-672): remote access behind a local HTTPS proxy: `trustedHosts`, proxied-request authentication (user token to a session cookie), failure limiter, session routes, sign-in screen, Settings field, `xherd user-token`, `doc/user/remote.md`. Not checked through a real `tailscale serve` or Caddy
-    - [x] Part 2 (#230, R-672): device pairing (`xherd pair`, Settings → Devices, one-time codes, QR), steering rights for devices (`Steer`, `steer_only`), device list and revoke, websocket closing on revocation, user-token rotation, pairing screen and device UI, `doc/user/remote.md`. Not checked through a real `tailscale serve` or Caddy with a phone
-    - [x] Part 3 (#230, R-672): installable app (`ui/public/` manifest, icons, `sw.js`; `ROOT_FILES` served without credentials), phone Inbox list (`phoneInbox`), start on the Inbox in a standalone window, a 360 px pass with safe-area padding. Checked in a 360 × 640 viewport, not on a phone
-    - [x] Part 4 (#230, R-672): Web Push (`push.rs`, `push_subscriptions`, `GET /push/key`, `POST`/`DELETE /push/subscriptions` as steer routes, the `waiting` notice kind, the Bell's *Push to this device*, in-page notices skipped while push is on). Not tried against a real push service or on a phone
-    - [x] Part 5 (#260, R-672): a device as a remote control: `/file` for Markdown and open docs-gate files, PR actions, check logs, `pick-flow`, `promote`, new jobs from the phone with a confirmation, `device_limit` for tool permission `all`, `created {by: device}` event, Markdown viewer for chat path links. Checked in a 360 px demo, not on a phone
+    - [x] Part 1 (#230, R-672): remote access behind a local HTTPS proxy: `trustedHosts`, proxied-request authentication (user token to a session cookie), failure limiter, session routes, sign-in screen, Settings field, `xherd user-token`, `doc/user/remote.md`
+    - [x] Part 2 (#230, R-672): device pairing (`xherd pair`, Settings → Devices, one-time codes, QR), steering rights for devices (`Steer`, `steer_only`), device list and revoke, websocket closing on revocation, user-token rotation, pairing screen and device UI, `doc/user/remote.md`
+    - [x] Part 3 (#230, R-672): installable app (`ui/public/` manifest, icons, `sw.js`; `ROOT_FILES` served without credentials), phone Inbox list (`phoneInbox`), start on the Inbox in a standalone window, a 360 px pass with safe-area padding. Checked in a 360 × 640 viewport and on a phone
+    - [x] Part 4 (#230, R-672): Web Push (`push.rs`, `push_subscriptions`, `GET /push/key`, `POST`/`DELETE /push/subscriptions` as steer routes, the `waiting` notice kind, the Bell's *Push to this device*, in-page notices skipped while push is on). Not tried against a real push service
+    - [x] Part 5 (#260, R-672): a device as a remote control: `/file` for Markdown and open docs-gate files, PR actions, check logs, `pick-flow`, `promote`, new jobs from the phone with a confirmation, `device_limit` for tool permission `all`, `created {by: device}` event, Markdown viewer for chat path links. Checked in a 360 px demo and on a phone
 - [ ] **v1.x**
   - [ ] Stage hooks (R-401…R-404): `pre.<role>`, `post.<role>`, `gate.<role>`, `pr.opened`, `pr.merged`, `job.created` declared by profiles and pack `stageHooks`; kinds command, job, builtin
   - [x] Repo profiles, first slice (branch `m5-profiles`): `profiles` table, CRUD/import/export API, Settings → Repo profiles; matched by remote URL then path; base branch, autonomy, `sensitivePaths`, `maxDiffLines`, per-job token budget, test command tripwire (R-115) and repo instructions, each falling back to the global setting
@@ -819,7 +821,7 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [ ] `never` autonomy
 - [ ] **Later**
   - [ ] ACP driver
-  - [x] Chat view (terminal driver, #202, §4.3): transcript follower, event log, `/ws/chat`, permission hook round trip, question cards, Appearance settings. Not run against a real Claude Code yet; question keys unverified
+  - [x] Chat view (terminal driver, #202, §4.3): transcript follower, event log, `/ws/chat`, permission hook round trip, question cards, Appearance settings. Checked against a real Claude Code
   - [ ] Server/Kubernetes
   - [ ] Electron app
   - [ ] Panel plugins

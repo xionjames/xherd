@@ -109,5 +109,4 @@ When building from the repository instead of a published image, rebuild with `XH
 ## Known limits
 
 - Docker-in-Docker is not supported; jobs share the container's network. Each live job gets a block of 10 ports, passed to it as `XHERD_PORT_BASE`.
-- Browser-traffic detection through the gateway was checked on Colima, **not yet on Docker Desktop or Linux**.
 - macOS bind mounts can be slow for very large repositories.
