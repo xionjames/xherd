@@ -22,6 +22,7 @@
   import { FORM_DEFAULTS, fillFromAgent, pickable, resolveStages, stageOverrides, unmark, type FormField } from '../lib/agents';
   import { nextRepo } from '../lib/repoFromTicket';
   import { nextName, waits } from '../lib/newJob';
+  import { isMac, keyLabel } from '../lib/shortcuts';
 
   // The (pack, flow) pairs a job can start on: `flow` for the built-in pack, `pack / flow` for a plugin's.
   const flows = $derived((app.state?.flows ?? []).filter((x) => x.selectable !== false));
@@ -253,7 +254,7 @@
 
   // Escape leaves (not while typing or with a dialog open), Ctrl/⌘+Enter starts the job.
   let form = $state<HTMLFormElement>();
-  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+  const submitKey = keyLabel('Mod+Enter', isMac());
   function onKey(e: KeyboardEvent) {
     if (e.defaultPrevented) return;
     if (e.key === 'Escape') {
@@ -446,7 +447,7 @@
         {#if staged}<label class="inl"><input type="checkbox" bind:checked={override} /> Override for all stages</label>{/if}
       </div>
       <button type="button" class="btn ghost" onclick={() => history.back()}>Cancel</button>
-      <button class="btn primary" disabled={!ready || busy}>{busy && repo.busy && !isProject ? 'Getting the repository…' : 'Start job'}<span class="kh" aria-hidden="true">{mac ? '⌘↵' : 'Ctrl ↵'}</span></button>
+      <button class="btn primary" disabled={!ready || busy}>{busy && repo.busy && !isProject ? 'Getting the repository…' : 'Start job'}<span class="kh" aria-hidden="true">{submitKey}</span></button>
     {/snippet}
   </Panel>
 </form>

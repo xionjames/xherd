@@ -147,6 +147,7 @@ Test rules: set `workspace` in `config.json` or tests write to the real `~/xherd
 - Job-written Markdown goes through `lib/markdown.ts` (marked + DOMPurify), never raw; mermaid diagrams are drawn by `lib/mermaid.ts` with strict settings. HTML previews use an iframe with an empty `sandbox`: never loosen it.
 - Panels key effects on `const id = $derived(job.id)`, never `job.id` (the job object is replaced on every websocket update).
 - Palette "Cobalt & Ember": `--accent` is actions and selection, `--gate` means "needs a human" and nothing else. Status is never colour alone. Text/background pairs pass WCAG AA in both themes: recheck when changing a value. No colours or fonts outside `app.css` tokens.
+- `app.css` classes are global and a later rule wins: grep `ui/src/app.css` (and components) for a class name before adding one (`.hint` is the form help text).
 - One component of each kind (`PageHead`, `Panel`, `SaveBar`, `Tabs`, `Seg`, `Callout`, `Dialog`, `FilePath`); one `primary` button per view; never `alert`/`confirm`. Data pages use the full width, form pages are capped (`.stack.mid`, `.stack.narrow`). Under 760px the layout folds (bottom sheets, 40px touch buttons, 16px inputs).
 - The UI blocks every screen but Setup checks and Settings while a required check fails, and sends a first-run user to `#/welcome`.
 - Routes: Inbox `#/inbox`, Jobs `#/` (jobs `#/jobs/<name>`), Board, Team (Agents, Flows, Skills), TODOs, Time, Settings. `types.ts` mirrors the wire JSON.
