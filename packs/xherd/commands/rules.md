@@ -40,13 +40,20 @@ where a gate would be, telling the user what to review.
   notice go to `xherd issue add --title "Flaky retry in the client" --severity minor`.
 - One task, one commit, only after the user approved the proposal. Commit
   exactly the proposed files.
-- When you learn how to run, test or demo the project (a dev server, the test
-  suite, a demo script), check `xherd action ls`, then register what is
-  missing: `xherd action add dev-server --label "Dev server" --run 'pnpm dev --port $XHERD_PORT_BASE' --kind service`.
-  Use `$XHERD_PORT_BASE` (this job's first free port) instead of a fixed port,
-  in single quotes so it is read when the action runs, not when you register it.
-  You only register: the user approves and runs actions from xherd, and you
-  cannot run them yourself.
+- Actions: the first step of a job (spec, analysis or a quick change) makes
+  sure the user can run the project from xherd. Run `xherd action ls`; it may
+  list commands from the repository profile, or ones xherd found in the
+  repository's files (`source: detected`). The job needs an action for the
+  tests (id `test`) and, when the project has them, the linter (`lint`) and the
+  dev server (`dev`). Fix a wrong command by registering its id again
+  (`xherd action add test --label "Tests" --run "cargo test --workspace" --kind task`),
+  remove one that does not apply (`xherd action rm build`), and register what
+  is missing: `xherd action add dev --label "Dev server" --run 'pnpm dev --port $XHERD_PORT_BASE' --kind service`.
+  A dev server listens on `$XHERD_PORT_BASE` (this job's first free port),
+  never a fixed port, in single quotes so it is read when the action runs.
+  Do this before the step's gate, and again when a later step finds a better
+  command. You only register: the user approves and runs actions from xherd,
+  and you cannot run them yourself.
 - Every step runs in a new session with no memory of the last one. Start by
   reading `.xherd/spec/memory.md` and the approved documents. Its code map says
   where to look: open those files and the ones the task names, and explore

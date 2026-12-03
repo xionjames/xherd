@@ -61,6 +61,7 @@
   let noSensitive = $state(false);
   function edit(p: Profile | null) {
     form = p ? toForm(p) : blank();
+    drafted = '';
     // ModelInput's bindable value has a '' fallback: binding undefined throws props_invalid_value.
     for (const r of modelRuntimes) form.models[r.name] ??= '';
     noSensitive = !!p && Array.isArray(p.sensitivePaths) && p.sensitivePaths.length === 0;
@@ -153,6 +154,22 @@
       if (form) { form.match = m; form.name = m.split('/').filter(Boolean).pop() ?? ''; }
     });
   });
+  // Arriving from a job's "Draft a profile" with ?draft=<job id>: open the
+  // form with what xherd drafted from that job. Nothing is saved until Save.
+  let drafted = $state('');
+  $effect(() => {
+    const jid = route.query.get('draft');
+    if (!jid) return;
+    let stale = false;
+    get<{ matched: string | null; profile: Profile | null }>(`/jobs/${jid}/profile-draft`)
+      .then((v) => {
+        if (stale) return;
+        if (v.profile) { edit({ ...v.profile, id: '' }); drafted = jid; }
+        else if (v.matched) imported = `The profile ${v.matched} already applies to this repository.`;
+      })
+      .catch((e) => { if (!stale) showError('Could not draft the profile', e); });
+    return () => { stale = true; };
+  });
   $effect(() => { load(); });
 </script>
 
@@ -193,6 +210,7 @@
 
   {#if form}
     <Panel title={form.id ? `Edit ${form.name || 'profile'}` : 'New profile'}>
+      {#if !form.id && drafted}<div class="cb"><Callout tone="info">Drafted from what the job learned: its base branch, the actions you allowed, and the test and lint commands that passed. Check every field; saving approves these actions for every new job in this repository.</Callout></div>{/if}
       <div class="grp">
         <header><h3>Profile</h3><span class="hint">Which repositories it applies to.</span></header>
         <label class="f">Name <input bind:value={form.name} maxlength="60" /></label>

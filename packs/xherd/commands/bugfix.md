@@ -22,7 +22,9 @@ Read the xherd rules in `{{path:rules}}` first and follow them.
    repository** in this step (not even a temporary test or debug line): only
    the documents in `.xherd/spec/` are written now. Find the root cause; when
    you cannot be sure, give your best hypothesis, how sure you are, and what
-   would confirm it.
+   would confirm it. Check the job's actions, as the rules say under Work:
+   `xherd action ls`, then register what is missing and fix or remove a
+   wrong one.
 4. Write `.xherd/spec/spec.md` in the bug form of the spec format
    (`flow: bugfix`, `stage: analysis`): symptom, steps to reproduce, root
    cause, fix approach, the reproduction test (which file, what it asserts,

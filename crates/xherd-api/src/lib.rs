@@ -93,6 +93,7 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/jobs/{id}/open-targets", get(open_targets))
         // Job actions (R28). Static paths before the catch-all below.
         .route("/api/v1/jobs/{id}/actions", get(actions_get))
+        .route("/api/v1/jobs/{id}/profile-draft", get(profile_draft))
         .route(
             "/api/v1/jobs/{id}/actions/save-to-profile",
             post(actions_save),
@@ -2535,6 +2536,17 @@ struct RunBody {
 #[serde(deny_unknown_fields)]
 struct SaveActionsBody {
     ids: Vec<String>,
+}
+
+/// `GET /jobs/:id/profile-draft`: the repo profile that matches the job's
+/// repository (`matched`), or a new one drafted from the job (`profile`).
+async fn profile_draft(
+    _: User,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let job = d.action(&id, UserAction::Get).await?;
+    Ok(Json(d.profile_draft(&job).await))
 }
 
 /// `GET /jobs/:id/actions` (R28): the job's actions, its port block's first

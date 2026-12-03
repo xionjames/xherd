@@ -2,6 +2,7 @@
 //! paths and config, and the external command runner.
 
 pub mod action;
+pub mod action_detect;
 pub mod agent_def;
 pub mod autonomy;
 pub mod chat;

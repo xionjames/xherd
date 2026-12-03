@@ -23,14 +23,16 @@ pub enum ActionKind {
     Task,
 }
 
-/// Where an action came from: registered by the job, or copied from the
-/// repository profile (R19).
+/// Where an action came from: registered by the job, copied from the
+/// repository profile (R19), or found by xherd in the repository's files
+/// (`action_detect`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ActionSource {
     #[default]
     Job,
     Profile,
+    Detected,
 }
 
 /// What an action is (also what a profile stores, R18). `cwd` is relative to
@@ -420,6 +422,18 @@ pub fn from_profile(def: &ActionDef) -> JobAction {
     }
 }
 
+/// An action xherd found in the repository's files: not approved, so its
+/// first run asks like a job's own.
+pub fn detected(def: ActionDef) -> JobAction {
+    JobAction {
+        def,
+        source: ActionSource::Detected,
+        approved: None,
+        last: None,
+        succeeded: false,
+    }
+}
+
 fn state_text(a: &JobAction) -> String {
     match &a.last {
         None => "never run".into(),
@@ -449,6 +463,7 @@ pub fn ls_text(job: &Job) -> String {
             let source = match a.source {
                 ActionSource::Job => "job",
                 ActionSource::Profile => "profile",
+                ActionSource::Detected => "detected",
             };
             let cwd = if d.cwd.is_empty() { "." } else { &d.cwd };
             format!(

@@ -28,7 +28,8 @@
     return () => { stale = true; };
   });
 
-  const list = $derived(ended ? saveCard(view?.actions, view?.saveOffer ?? [], agent.actionsCardDismissed) : []);
+  // Without a profile there is nothing to save to: the profile prompt offers one.
+  const list = $derived(ended && view?.hasProfile ? saveCard(view.actions, view.saveOffer, agent.actionsCardDismissed) : []);
   const chosen = $derived(list.filter((a) => !unchecked.includes(a.def.id)).map((a) => a.def.id));
 
   function toggle(aid: string, on: boolean) {
