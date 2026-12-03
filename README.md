@@ -39,6 +39,8 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 - Claude Code, opencode, Codex or Pi, chosen per job, with a model per job and a tool-permission mode (ask, edits, auto, all).
 - Named jobs with an optional ticket (an issue URL or key) that prefixes the branch; repositories by path or cloned by URL.
 - A live terminal per job in the browser, or a chat view that follows a Claude Code session with permission and question cards. **Ask** gives a stopped job a quick session with your question, held until you finish it.
+- Drop or paste files and screenshots on a job's terminal to hand them to the coding agent; a file path in the terminal downloads that file.
+- Job actions: the test, lint and dev commands xherd finds in the repository or the job registers, approved by you and run from the job page in their own session.
 - Pause with a handoff note, resume where the conversation left off, and "Pause all" as a kill switch.
 - Jobs survive restarts: parked at their gate or resumed, not lost.
 
@@ -78,7 +80,8 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 ### Your view of the work
 
 - **Jobs**: four counters that filter, every job with a pill per stage and the agent that runs it, by list, by stage, or a view plugin of your own. A **Board** of every stage and task. An **Inbox** with everything that stops a job and what xherd approved for you. A **Team** page for agents, flows and skills.
-- Notifications in the bell, the browser, the desktop (native installs) and on your phone through ntfy.
+- Notifications in the bell, the browser, the desktop (native installs) and on your phone through Web Push or ntfy.
+- Keyboard shortcuts (`?` lists them) and a hint mode to click anything from the keyboard.
 - Issue trackers (Jira, GitHub issues, GitLab issues): ticket keys become links, the ticket shows beside the job, and you can post a summary once the PR is open.
 - Time tracking per ticket, and TODOs: reminders, or conditions a read-only job run checks for you.
 
@@ -94,9 +97,10 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 ### Planned
 
 - A runtime, model and effort per step.
-- Mobile access, rest of it: push notifications beyond the browser's.
-- Dynamic job actions: buttons and commands that plugins, flow packs and profiles add to a job (run the app, open a preview, run a script).
-- In Docker: file sharing with the job's terminal and port forwarding to a job's dev server.
+- Job actions declared by plugins and flow packs, and a Ports panel.
+- In Docker: port forwarding to a job's dev server.
+- A chat view for opencode and Codex.
+- Server and Kubernetes deployment, with a Helm chart.
 - Board cards and views declared by flow packs and profiles.
 - Your own spec-driven method under xherd, through your own flow pack or a few `xherd` calls ([draft guide](doc/extend/integrate-your-sdd.md)).
 
@@ -117,7 +121,7 @@ xherd borrows ideas from other projects. Thanks to their authors.
 
 - **[ai-parrot](https://github.com/phenobarbital/ai-parrot)**: its spec-driven tooling. One methodology rendered for several runtimes, an installer manifest with per-file hashes, an issue ledger and approvals tied to document hashes.
 - **[herdr](https://github.com/herdrdev/herdr)**: a terminal workspace for coding agents. The CLI as the plugin API, an install preview, a GitHub-topic catalogue and job status pushed with a sequence number.
-- **[Rex](https://www.superlogical.com/rex/docs/installation)**: files and ports through a remote terminal. Dropping a local file into the terminal puts it on the machine that runs the job, and a `localhost` link in the terminal is forwarded to your browser (planned, [#192](https://github.com/xionjames/xherd/issues/192)).
+- **[Rex](https://www.superlogical.com/rex/docs/installation)**: files and ports through a remote terminal. Dropping a local file into the terminal puts it on the machine that runs the job ([#192](https://github.com/xionjames/xherd/issues/192)), and a `localhost` link in the terminal is forwarded to your browser (planned).
 
 The full list of ideas adopted, deferred or dropped is in [design.md §14](doc/internal/design.md).
 

@@ -790,6 +790,8 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [x] Gate notices (#133) and no notices for automatic approvals (#135)
   - [x] Job actions (#193, branch `193-dynamic-job-actions`; §5.1, R-609…R-613): `xherd action add|rm|ls|log`, one tmux session per action with approval by command hash, ports kept while an action runs, output logs, repo-profile actions and the Save card, job menu groups, action page, Herd and ⌘K marks, CLI `actions|run|stop|attach --action`, config `jobActions`/`maxActionsPerJob`. Not checked with a real runtime
   - [x] Actions found without asking (branch `action-discovery`): commands detected in the repository's files at creation, a required action check in each flow's first step, and the job page's *Draft a profile* suggestion (§5.1). Not checked with a real runtime
+  - [x] File drop and paste (#192, §5.2, R-708): uploads to `.xherd/uploads/` through the runner, path links in the terminal download files
+  - [x] Keyboard shortcuts (#265): global key handler, shortcuts overlay, hint mode (`lib/shortcuts.ts`, `lib/hints.ts`, `components/Shortcuts.svelte`)
   - [ ] Phones
     - [x] Part 1 (#230, R-672): remote access behind a local HTTPS proxy: `trustedHosts`, proxied-request authentication (user token to a session cookie), failure limiter, session routes, sign-in screen, Settings field, `xherd user-token`, `doc/user/remote.md`
     - [x] Part 2 (#230, R-672): device pairing (`xherd pair`, Settings → Devices, one-time codes, QR), steering rights for devices (`Steer`, `steer_only`), device list and revoke, websocket closing on revocation, user-token rotation, pairing screen and device UI, `doc/user/remote.md`
