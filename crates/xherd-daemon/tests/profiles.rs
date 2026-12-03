@@ -334,6 +334,28 @@ async fn saving_needs_a_profile_that_still_exists() {
     assert_eq!(e.code, "no_profile");
 }
 
+/// The profile suggestion: a draft from the job while no profile matches
+/// its repository (the folder, as the test repo has no remote), then the
+/// name of the one that does.
+#[tokio::test]
+async fn a_profile_is_drafted_until_one_matches() {
+    let t = setup().await;
+    let job = t.d.new_job(req(&t, "D-1")).await.unwrap();
+    let v = t.d.profile_draft(&job).await;
+    assert_eq!(v["matched"], serde_json::Value::Null);
+    let draft = &v["profile"];
+    let repo = job.repo.clone().unwrap();
+    assert_eq!(draft["match"], serde_json::json!([repo]));
+    assert_eq!(draft["baseBranch"], serde_json::json!(job.base));
+
+    let mut p: xherd_core::profile::Profile = serde_json::from_value(draft.clone()).unwrap();
+    p.name = "Local".into();
+    t.d.create_profile(p).await.unwrap();
+    let v = t.d.profile_draft(&job).await;
+    assert_eq!(v["matched"], "Local");
+    assert_eq!(v["profile"], serde_json::Value::Null);
+}
+
 #[tokio::test]
 async fn approve_checks_the_hash_remove_and_dismiss_record_events() {
     let t = setup().await;

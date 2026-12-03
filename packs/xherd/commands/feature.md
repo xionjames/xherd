@@ -17,6 +17,8 @@ Read the xherd rules in `{{path:rules}}` first and follow them.
    promoted from the quick flow, or moved here by triage), read it and keep it, adding only what the
    tracker has newer; otherwise write it (create the folder if needed).
 3. Explore the code that the change touches. Do not change any code yet.
+   Check the job's actions, as the rules say under Work: `xherd action ls`,
+   then register what is missing and fix or remove a wrong one.
 4. Write `.xherd/spec/spec.md` in the spec format: problem, numbered
    requirements, acceptance, out of scope, the design decision, open
    questions, assumptions. Set `design: skip` only when the rules for skipping

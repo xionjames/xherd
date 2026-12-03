@@ -284,7 +284,7 @@ export interface ActionRun { startedAt: number; endedAt?: number; state: ActionS
 /** `approved` is set when the user allowed the current command; a changed `run` or `cwd` clears it. */
 export interface JobAction {
   def: ActionDef;
-  source: 'job' | 'profile';
+  source: 'job' | 'profile' | 'detected';
   approved?: string;
   last?: ActionRun;
   succeeded: boolean;

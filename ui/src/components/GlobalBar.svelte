@@ -8,6 +8,7 @@
   import { failingRequired } from '../lib/setup.svelte';
   import { app } from '../lib/store.svelte';
   import { watchAttention, attentionCount } from '../lib/attention.svelte';
+  import { keys } from '../lib/shortcuts.svelte';
   let { blocked = false }: { blocked?: boolean } = $props();
   const failing = $derived(failingRequired().length);
   const attn = $derived(attentionCount());
@@ -41,6 +42,7 @@
   {#if app.device && app.deviceName}<span class="muted mono" title="This browser is a paired device: a remote control for this machine, without settings or terminals">{app.deviceName}</span>{/if}
   {#if !blocked && !app.device}<JumpBox />{/if}
   {#if !blocked}<Bell />{/if}
+  <button class="bb hide-sm" aria-label="Keyboard shortcuts (?)" title="Keyboard shortcuts (?)" onclick={() => (keys.overlay = true)}><Icon name="keyboard" /></button>
   <ThemeButton />
   {#if !app.device}<a class="bb" class:on={route.path === '/settings'} href={href('/settings')} aria-label="Settings"
      aria-current={route.path === '/settings' ? 'page' : undefined}><Icon name="settings" /></a>{/if}

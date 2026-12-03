@@ -575,6 +575,63 @@ async fn a_new_job_copies_the_profiles_actions() {
     assert_eq!(b.actions[0].def.run, "pnpm start");
 }
 
+/// A new job holds the commands xherd found in the repository's files, not
+/// approved, after the profile's actions, which keep their ids; they are
+/// listed in `instructions.md` for the agent to check.
+#[tokio::test]
+async fn a_new_job_holds_the_actions_found_in_the_repository() {
+    let t = setup().await;
+    std::fs::write(
+        t.repo.path().join("package.json"),
+        r#"{"scripts":{"test":"vitest","dev":"vite"}}"#,
+    )
+    .unwrap();
+    assert!(
+        git(t.repo.path(), &["add", "package.json"])
+            .status
+            .success()
+    );
+    assert!(
+        git(t.repo.path(), &["commit", "-q", "-m", "package"])
+            .status
+            .success()
+    );
+    let p: xherd_core::profile::Profile = serde_json::from_value(serde_json::json!({
+        "name": "app",
+        "match": [t.repo.path().canonicalize().unwrap().to_string_lossy()],
+        "actions": [{"id": "dev", "label": "Dev server", "run": "pnpm dev", "kind": "service"}]
+    }))
+    .unwrap();
+    t.d.create_profile(p).await.unwrap();
+    let a = t.d.new_job(req(&t, "SC-43")).await.unwrap();
+    use xherd_core::action::ActionSource;
+    let got: Vec<_> = a
+        .actions
+        .iter()
+        .map(|x| {
+            (
+                x.def.id.as_str(),
+                x.def.run.as_str(),
+                x.source,
+                x.approved.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("dev", "pnpm dev", ActionSource::Profile, true),
+            ("test", "npm run test", ActionSource::Detected, false),
+        ]
+    );
+    let md = std::fs::read_to_string(
+        std::path::Path::new(a.workdir.as_deref().unwrap()).join(".xherd/instructions.md"),
+    )
+    .unwrap();
+    assert!(md.contains("## Detected actions"), "{md}");
+    assert!(md.contains("- `test`: Tests: `npm run test`"), "{md}");
+}
+
 /// The model (issue #112): request, then the profile's entry for the
 /// runtime, then Settings' `runtimeModels`; it goes on the launch line and
 /// can be changed (or cleared) later, keeping the permission mode.

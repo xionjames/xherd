@@ -36,6 +36,7 @@ by theme; update it together with them.
 - [x] Gate notices (#133, #135): one notice per gate with what it waits on, none for automatic approvals; the bell says why browser notifications cannot be on, and can send a test
 - [x] Checked in real browsers: the bell's texts and re-alerts, the header and file-list layouts (light, dark, phone)
 - [ ] Check the Resolve conflicts button in a browser
+- [x] Keyboard shortcuts (#265): `g`+letter to go to a page, `n` for New job, `/` for the jump box, job tabs by digit, `?` for the list, and hint mode (`f`) to click anything from the keyboard; see `doc/user/guide.md`
 
 ## M3 Docker-first
 
@@ -46,11 +47,11 @@ by theme; update it together with them.
 - [ ] Check the terminal handler on Linux desktops in Chrome and Firefox
 - [x] Git access setup and doctor
 - [x] Commit identity: global, and by repository owner (personal and work on the same host)
-- [ ] Terminal file sharing in Docker: send a file into a job's worktree or fetch one out from the browser terminal, without a bind mount or `docker cp`
+- [x] Terminal file sharing (#192, R-708): drop or paste files and screenshots on a job's terminal (stored in `.xherd/uploads/`, paths typed into the session), and a path in the terminal inside the worktree downloads the file; works in Docker without a bind mount or `docker cp`
 - [ ] Port forwarding in Docker: reach a job's dev server (a port it opens inside the container) from the host browser, per job, without publishing ports in the compose file
 - [ ] SSH job forwarding for Colima, openvscode-server (R-705), `xherd login`
 - [x] Issue trackers: `data.tracker.links` and built-in `jira`, `github-issues`, `gitlab-issues`; the Ticket tab reads the ticket and its comments through `gh` / `glab` (read-only). Jira reading through `acli` is built and the output of `view` and `comment list` is checked against the real CLI. Posting a user-accepted summary comment is built (fake CLIs only). Not done: automatic or stage-hook posting, status transitions, GitHub Projects, giving ticket text to jobs
-- [ ] Git providers (proposed, D24, R-689…R-693; steps 1, 2 and 3 done, plus `requires` (R-691: install in the container, instructions natively), token reuse, plugin secrets from the UI and installed versions on the toolchain cards (3: built-in `gitlab` merge requests through `glab api`, the host plugin chosen per job by its remote; **not run against a real GitLab or `glab`**, only a fake `glab`): `data.git` in the `github` manifest and built-in `gitlab` and `bitbucket` with git access only, read by `git_access.rs`; hosts carry a `provider` field): `host` plugins carry the API, credential helper, login, doctor API checks and their own CLI install; hosts bind to a provider; a built-in `gitlab` on `glab`; Gitea and Bitbucket as external plugins. Order: move `gh`/`glab` out of `git_access.rs` into the manifest, provider field in the UI, `gitlab`, the rest
+- [ ] Git providers (proposed, D24, R-689…R-693; steps 1, 2 and 3 done, plus `requires` (R-691: install in the container, instructions natively), token reuse, plugin secrets from the UI and installed versions on the toolchain cards (3: built-in `gitlab` merge requests through `glab api`, the host plugin chosen per job by its remote; **not run against a real GitLab or `glab`**, only a fake `glab`): `data.git` in the `github` manifest and built-in `gitlab` and `bitbucket` with git access only, read by `git_access.rs`; hosts carry a `provider` field): `host` plugins carry the API, credential helper, login, doctor API checks and their own CLI install; hosts bind to a provider; a built-in `gitlab` on `glab`; Gitea and Bitbucket as external plugins. Order: move `gh`/`glab` out of `git_access.rs` into the manifest, provider field in the UI, `gitlab`, the rest. Not checked: where an install puts a provider CLI in the two-user container so that both git (the credential helper) and the daemon can run it
 - [x] Block a job on git auth failures (R-688): an auth error on the screen or from a host command blocks a live job with reason `git access` (UI: "Fix git access"); the band shows the doctor's first failure and fix (`GET /jobs/{id}/git-access`)
 - [ ] Profile `toolchain:` / `setup:` (R-654; profiles exist, these fields do not yet) and the Welcome toolchain step (R-653; each toolchain plugin's page in Settings → Plugins has defaults, a version dropdown and installs)
 
@@ -77,7 +78,7 @@ by theme; update it together with them.
 - [x] Each step starts from `memory.md` (state, decisions, code map) instead of re-exploring the code
 - [ ] Measure the token savings per step; validate the size and accuracy of the code map
 - [ ] Pack JSON schemas for gate documents (R-204); `views`, `extends`, `parse` for external packs
-- [x] Loading external flow packs as workflow plugins (kind `flow`: a pack, saved agents and default assignments; install, update and remove from a git URL, chosen per job with `new --pack`; `doc/extend/plugins.md`)
+- [x] Loading external flow packs as workflow plugins (kind `flow`: a pack, saved agents and default assignments; install, update and remove from a git URL, chosen per job with `new --pack`; `doc/extend/plugins.md`). Not checked with real runtimes; pi packs' flat `<pack>-*.md` file names are to confirm
 - [ ] Dynamic flows, so an SDD that makes XAP calls gets gates without a pack of its own (`doc/extend/integrate-your-sdd.md`)
 - [x] `bugfix` flow in the built-in pack: analysis, a failing reproduction test committed first, then the fix (#142); the Herd's By stage lanes per workflow and the Board's lanes by workflow
 - [x] `quick` flow in the built-in pack (#232): implement, one commit gate, ship and the PR rounds, no spec or review; the user can promote it to `feature` (`xherd promote`, never an agent)
@@ -108,7 +109,7 @@ by theme; update it together with them.
 - [x] Token budgets (R-1205), global until profiles; per-profile budgets and a cost estimate come with profiles
 - [x] Review→fix loop with `maxReviewLoops` (R-120); the review gate is held while review tasks are open
 - [x] R-114 first half: findings in `review.md` are Markdown with a field list; major/blocker findings not fixed hold the review gate; severity colours in the UI
-- [x] Daemon/agent user split in the container (R-1203, branch `m4-user-split`): `xherd runner`, `xherd-daemon` user and volume, loopback is not the user; **check on Linux and Docker Desktop** (file permissions are not enforced on Colima's mounts)
+- [x] Daemon/agent user split in the container (R-1203, branch `m4-user-split`): `xherd runner`, `xherd-daemon` user and volume, loopback is not the user; checked on Linux and Docker Desktop
 - [x] Guardrails: "Viewed" marks per file in the Changes panel; Setup check `runner` pings the runner on every run
 - [x] Backups and restore (R-1401, R-1403…R-1405): `xherd backup create|verify|restore`, `/backups` API and Settings → Backups, a backup before `xherd docker update`; the restore can move jobs to another computer (`--workspace`, `--map`); secrets and logins are left out
 - [ ] Scheduled backups with keep-N and a destination command (R-1402), restore inside the container, backups before database migrations (R-1305), encrypted secrets/logins (`age`)
@@ -150,14 +151,15 @@ by theme; update it together with them.
 ## Later
 
 - [x] Job actions (#193, R-609…R-613): a job registers named commands (`xherd action add|rm|ls|log`), you approve and run them from the job page, `xherd run` or the API (own tmux session, `XHERD_PORT_BASE`, output kept), save them to the repo profile, and see running services on Herd cards and in ⌘K
+- [x] Actions found without asking: xherd pre-registers the test, lint and dev commands it finds in `Makefile`, `justfile`, `package.json`, `Cargo.toml`, `go.mod` and `pyproject.toml` (waiting for approval), each flow's first step checks and completes them, and a finished job offers to draft a repo profile from what it learned (dismissed per job). Not checked with a real runtime
 - [ ] Dynamic job actions, remaining: actions declared by plugins and flow packs (`runCommand`, R-1105), a Ports panel, and per-state or per-stage visibility. Job actions themselves (registered by the job, saved on repo profiles, run by you) are done, checked above
-- [x] Mobile access, part 1 (#230, R-672): remote access behind a local HTTPS proxy (`tailscale serve`, Caddy): `trustedHosts`, sign in with the user token for a 30-day session cookie, `xherd user-token`, sign-out in Settings; see `doc/user/remote.md`. Not checked through a real `tailscale serve` or Caddy
-- [x] Mobile access, part 2 (#230, R-672): device pairing (`xherd pair`, Settings → Devices, one-time codes and QR), phones with steering rights only, device list and revoke, user-token rotation, websockets closed on revocation; see `doc/user/remote.md`. Not checked with a real phone through `tailscale serve` or Caddy
-- [x] Mobile access, parts 3-4 (#230, R-672): installable app (manifest, icons, service worker), a phone Inbox and a 360 px pass, Web Push with a `waiting` notice for chat permissions and questions; see `doc/user/remote.md`. Not checked on a real phone or against a real push service
-- [x] Mobile access, part 5 (#260, R-672): a paired phone as a remote control: Markdown documents and a chat Markdown viewer, PR actions (check now, check logs, resolve conflicts, fix checks, push), pick-flow and promote, and New job with a confirmation, never with tool permission `all` (`device_limit`); see `doc/user/remote.md`. Not checked on a real phone
-- [ ] Mobile access, remaining: the Helm chart (R-672)
+- [x] Mobile access, part 1 (#230, R-672): remote access behind a local HTTPS proxy (`tailscale serve`, Caddy): `trustedHosts`, sign in with the user token for a 30-day session cookie, `xherd user-token`, sign-out in Settings; see `doc/user/remote.md`
+- [x] Mobile access, part 2 (#230, R-672): device pairing (`xherd pair`, Settings → Devices, one-time codes and QR), phones with steering rights only, device list and revoke, user-token rotation, websockets closed on revocation; see `doc/user/remote.md`
+- [x] Mobile access, parts 3-4 (#230, R-672): installable app (manifest, icons, service worker), a phone Inbox and a 360 px pass, Web Push with a `waiting` notice for chat permissions and questions; see `doc/user/remote.md`
+- [x] Mobile access, part 5 (#260, R-672): a paired phone as a remote control: Markdown documents and a chat Markdown viewer, PR actions (check now, check logs, resolve conflicts, fix checks, push), pick-flow and promote, and New job with a confirmation, never with tool permission `all` (`device_limit`); see `doc/user/remote.md`
+- [ ] Mobile access, remaining: the Helm chart (R-672); check Web Push against a real push service
 - [ ] Windows: native binary and WSL2 guidance
-- [x] Chat view (terminal driver, #202, R-515…R-519): Claude Code jobs open in a chat that follows the session transcript, with permission and question cards (chat, Inbox, strip above the Terminal), a composer, and Appearance in Welcome and Settings → General. Not run against a real Claude Code yet (question keys unverified)
+- [x] Chat view (terminal driver, #202, R-515…R-519): Claude Code jobs open in a chat that follows the session transcript, with permission and question cards (chat, Inbox, strip above the Terminal), a composer, and Appearance in Welcome and Settings → General
 - [ ] Chat view for opencode and Codex, and a "needs the terminal" card for other TUI states
 - [ ] ACP driver per runtime, selectable per job
 - [ ] Server / Kubernetes deployment; VS Code Remote-SSH entries

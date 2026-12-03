@@ -2,6 +2,8 @@
 // A mock xherd API for screenshots and videos: serves ui/dist and fake data (generic agents,
 // five flows, sixteen jobs in three repositories). No daemon, no tmux, nothing real.
 //   pnpm -C ui build && node scripts/demo/server.mjs [port]      (default 4811)
+// The chat of search-filters streams once per start (restart for a new take); a cookie `xherd_device=1`
+// makes the browser a paired phone; cart-rounding has a failing check with a log.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url'; import zlib from 'node:zlib';
 import * as C from './content.mjs';
@@ -62,7 +64,7 @@ const JOBS = [
   job({ name: 'coupon-codes', ticket: 'WS-142', repo: 'web-store', flow: 'feature', stage: 'design', status: 'waiting-input', ago: 6, extra: { gate: docsGate('design', 'design', '.xherd/spec/design.md', { questions: ['Should a coupon stack with the free-shipping threshold?'] }), lastMessage: 'Design ready for review' } }),
   job({ name: 'order-export-csv', ticket: 'WS-151', repo: 'web-store', flow: 'feature', stage: 'implement', status: 'waiting-input', ago: 14, tasks: [T('T01', 'CSV writer', 'done', { evidence: 'npm test -- export: 6 passed' }), T('T02', 'Export endpoint', 'done'), T('T03', 'Download button', 'todo', { depends: ['T02'] })], commits: [{ id: 'C01', subject: 'Add the CSV writer', files: ['src/export/csv.ts'], status: 'done', tasks: ['T01'], sha: '8c1d2e4' }], extra: { gate: { kind: 'commit', id: 'C02', subject: 'Add CSV export endpoint', message: 'Add CSV export endpoint\n\nGET /orders.csv returns the signed-in customer\'s orders.', files: ['src/export/csv.ts', 'src/routes/orders.ts'], status: 'proposed', tasks: ['T02'] } } }),
   job({ name: 'search-filters', ticket: 'WS-155', repo: 'web-store', flow: 'feature', stage: 'implement', status: 'running', ago: 55, last: 0, tasks: [T('T01', 'Filter model and URL params', 'done', { evidence: 'npm test: 9 passed' }), T('T02', 'Facet counts from the API', 'done'), T('T03', 'Filter chips on the search page', 'doing', { depends: ['T01'] }), T('T04', 'Clear all button', 'todo', { depends: ['T03'] }), T('T05', 'Keyboard support', 'todo', { depends: ['T03'] })], commits: [{ id: 'C01', subject: 'Add the filter model', files: ['src/search/filters.ts'], status: 'done', tasks: ['T01'], sha: '5e7a1b9', pushed: false }] }),
-  job({ name: 'cart-rounding', ticket: 'WS-138', repo: 'web-store', flow: 'bugfix', stage: 'pr', status: 'watching', ago: 40, commits: [{ id: 'C01', subject: 'Round the cart total once', files: ['src/cart/total.ts'], status: 'done', tasks: ['T01'], sha: '2b4c6d8', pushed: false }], extra: { prUrl: 'https://github.com/acme/web-store/pull/412', prState: 'open', prCi: 'passing', prMergeable: 'yes', prBase: 'main', prChecks: [{ name: 'build', bucket: 'pass', workflow: 'CI' }, { name: 'unit-tests', bucket: 'pass', workflow: 'CI' }, { name: 'lint', bucket: 'pass', workflow: 'CI' }], prReviewers: [{ name: 'maria', state: 'approved' }, { name: 'devon', state: 'pending' }] } }),
+  job({ name: 'cart-rounding', ticket: 'WS-138', repo: 'web-store', flow: 'bugfix', stage: 'pr', status: 'watching', ago: 40, commits: [{ id: 'C01', subject: 'Round the cart total once', files: ['src/cart/total.ts'], status: 'done', tasks: ['T01'], sha: '2b4c6d8', pushed: false }], extra: { prUrl: 'https://github.com/acme/web-store/pull/412', prState: 'open', prCi: 'failing', prMergeable: 'yes', prBase: 'main', prChecks: [{ name: 'build', bucket: 'pass', workflow: 'CI' }, { name: 'unit-tests', bucket: 'fail', workflow: 'CI' }, { name: 'lint', bucket: 'pass', workflow: 'CI' }], prReviewers: [{ name: 'maria', state: 'approved' }, { name: 'devon', state: 'pending' }] } }),
   job({ name: 'inventory-sync', ticket: 'WS-171', repo: 'web-store', flow: 'feature', stage: 'pr', status: 'watching', ago: 75, commits: [{ id: 'C01', subject: 'Sync stock levels nightly', files: ['src/inventory/sync.ts'], status: 'done', tasks: ['T01'], sha: '9f3e1a2', pushed: true }], extra: { prUrl: 'https://github.com/acme/web-store/pull/419', prState: 'open', prCi: 'passing', prConflict: true, prMergeable: 'no', prBase: 'main', prChecks: [{ name: 'build', bucket: 'pass', workflow: 'CI' }, { name: 'unit-tests', bucket: 'pass', workflow: 'CI' }], prReviewers: [{ name: 'maria', state: 'commented' }] } }),
   job({ name: 'api-docs-refresh', ticket: 'WS-160', repo: 'web-store', flow: 'docs', stage: 'write', status: 'running', ago: 25, last: 1 }),
   job({ name: 'dark-mode', ticket: 'WS-120', repo: 'web-store', flow: 'feature', stage: 'pr', status: 'done', ago: 300, extra: { prUrl: 'https://github.com/acme/web-store/pull/398', prState: 'merged' } }),
@@ -98,10 +100,13 @@ const ACTIONS = {
 };
 for (const [n, a] of Object.entries(ACTIONS)) jobById[n].actions = a;
 jobById['search-filters'].portBase = 4400;
+// A permission the agent waits on, shown in the chat, the Inbox and above the terminal (#202).
+const PERM = { id: 'p1', kind: 'permission', since: ago(1), tool: 'Bash', summary: 'npm test -- search', options: ['allow', 'allow-always', 'deny'], answerable: true };
+jobById['search-filters'].waiting = [PERM];
 const actionsView = (n) => { const a = ACTIONS[n] ?? []; return { actions: a, portBase: n === 'search-filters' ? 4400 : undefined, saveOffer: a.filter((x) => x.succeeded && x.source === 'job').map((x) => x.def.id), hasProfile: true }; };
 
 const plugins = [
-  { name: 'claude-code', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true },
+  { name: 'claude-code', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true, chat: true, slashCommands: ['/xherd:next', '/xherd:status', '/xherd:ask'] },
   { name: 'opencode', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: false },
   { name: 'codex', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true },
   { name: 'github', kind: 'host', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true },
@@ -218,6 +223,8 @@ const srv = http.createServer((q, r) => {
     if (k === '/install/resolve') { packResolved = true; return json(r, packChecks()); }
     if (routes[k]) return json(r, routes[k]);
     if (k === '/usage') return json(r, usageReport(Number(url.searchParams.get('days') ?? 30)));
+    // A browser with the device cookie (set by hand or by a capture script) is a paired phone.
+    if (k === '/session') return json(r, /xherd_device=/.test(q.headers.cookie ?? '') ? { session: false, device: true, name: 'Pixel 9' } : { session: false, device: false });
     if (k === '/plugins') return json(r, pluginsList());
     if (k === '/plugins/catalog') {
       const text = (url.searchParams.get('q') ?? '').toLowerCase();
@@ -254,6 +261,18 @@ const srv = http.createServer((q, r) => {
     if ((m = k.match(/^\/jobs\/([^/]+)\/push$/)) && q.method === 'POST') return json(r, { job: { ...(jobById[m[1]] ?? {}), events } });
     if ((m = k.match(/^\/jobs\/([^/]+)\/actions\/([^/]+)\/log$/))) return json(r, { log: C.actionLog, last: (ACTIONS[m[1]] ?? []).find((x) => x.def.id === m[2])?.last ?? null });
     if ((m = k.match(/^\/jobs\/([^/]+)\/actions\//)) && q.method !== 'GET') return json(r, { job: { ...(jobById[m[1]] ?? {}), events } });
+    if ((m = k.match(/^\/jobs\/([^/]+)\/checks\/log$/))) return json(r, { name: url.searchParams.get('name') ?? '', log: C.checkLog, truncated: false });
+    if ((m = k.match(/^\/jobs\/([^/]+)\/fix-checks$/)) && q.method === 'POST') { const j = jobById[m[1]]; if (j) j.status = 'running'; return json(r, { job: { ...(j ?? {}), events } }); }
+    if ((m = k.match(/^\/jobs\/([^/]+)\/permissions\/([^/]+)$/)) && q.method === 'POST') { answerPermission(m[1]); return json(r, {}); }
+    if ((m = k.match(/^\/jobs\/([^/]+)\/files$/)) && q.method === 'POST') {
+      // Uploads: answer where each file would be stored; the bytes are dropped.
+      const parts = []; q.on('data', (c) => parts.push(c));
+      q.on('end', () => {
+        const names = [...Buffer.concat(parts).toString('latin1').matchAll(/filename="([^"]*)"/g)].map((x) => x[1].replace(/[^A-Za-z0-9._-]/g, '-').replace(/^\.+/, '') || 'file');
+        json(r, { paths: names.map((n) => `${jobById[m[1]]?.workdir ?? '/work'}/.xherd/uploads/${n}`) });
+      });
+      return;
+    }
     if ((m = k.match(/^\/jobs\/([^/]+)$/))) return json(r, { ...(jobById[m[1]] ?? {}), events });
     if (/^\/jobs\/[^/]+\/(viewed|open-targets|findings|memory|agent-memory|ticket|ticket-status)$/.test(k)) return json(r, { viewed: {}, targets: [], findings: [], current: '', proposed: null, text: '' });
     return json(r, {});
@@ -263,11 +282,48 @@ const srv = http.createServer((q, r) => {
   r.setHeader('content-type', mime[path.extname(f)] ?? 'application/octet-stream'); r.end(fs.readFileSync(f));
 });
 // websockets: /ws stays quiet; /ws/term/<job> paints a short fake session.
-function frame(buf) { const n = buf.length; const h = n < 126 ? Buffer.from([0x82, n]) : Buffer.from([0x82, 126, n >> 8, n & 255]); return Buffer.concat([h, buf]); }
+function frame(buf, op = 0x82) { const n = buf.length; const h = n < 126 ? Buffer.from([op, n]) : Buffer.from([op, 126, n >> 8, n & 255]); return Buffer.concat([h, buf]); }
 srv.on('upgrade', (q, s) => {
   const k = crypto.createHash('sha1').update(q.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   s.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + k + '\r\n\r\n');
   s.on('error', () => {});
-  if (q.url.includes('/ws/term/')) { let b = Buffer.from(C.terminal); while (b.length) { s.write(frame(b.subarray(0, 4000))); b = b.subarray(4000); } }
+  if (q.url.includes('/ws/term/')) {
+    let b = Buffer.from(C.terminal); while (b.length) { s.write(frame(b.subarray(0, 4000))); b = b.subarray(4000); }
+    // Echo what is typed (or pasted, such as uploaded paths) so the fake session shows it.
+    s.on('data', (d) => { for (const p of unmask(d)) if (p[0] !== 0x7b) s.write(frame(p)); });
+  }
+  if (q.url.includes('/ws/chat/')) chatSocket(q.url.match(/\/ws\/chat\/([^/?]+)/)?.[1], s);
 });
+// Client frames are masked; this reads the simple ones the UI sends (one frame per message, no fragments).
+function unmask(buf) {
+  const out = []; let i = 0;
+  while (i + 2 <= buf.length) {
+    let n = buf[i + 1] & 127, o = i + 2;
+    if (n === 126) { n = buf.readUInt16BE(o); o += 2; } else if (n === 127) { n = Number(buf.readBigUInt64BE(o)); o += 8; }
+    const mask = buf.subarray(o, o + 4); o += 4;
+    const p = Buffer.from(buf.subarray(o, o + n)); for (let k = 0; k < p.length; k++) p[k] ^= mask[k & 3];
+    if ((buf[i] & 15) <= 2) out.push(p);
+    i = o + n;
+  }
+  return out;
+}
+// The chat of search-filters: the replay, then the live events one by one, ending at a permission card.
+// Answering it (POST /permissions/p1) streams the rest to the open chats.
+const chats = new Set(); let seq = 0; const log = [];
+const push = (e) => { const ev = { seq: ++seq, at: Date.now(), session: 's1', ...e }; log.push(ev); for (const s of chats) s.write(frame(Buffer.from(JSON.stringify({ type: 'event', event: ev })), 0x81)); };
+C.chat.replay.forEach(push);
+let streamed = false;
+function chatSocket(id, s) {
+  const send = (o) => s.write(frame(Buffer.from(JSON.stringify(o)), 0x81));
+  send({ type: 'hello', unknown: 0 });
+  if (id !== 'search-filters') return send({ type: 'replayed' });
+  for (const ev of log) send({ type: 'event', event: ev });
+  send({ type: 'replayed' });
+  chats.add(s); s.on('close', () => chats.delete(s));
+  if (!streamed) { streamed = true; C.chat.live.forEach((e, i) => setTimeout(() => push(e), 1200 * (i + 1))); }
+}
+function answerPermission(id) {
+  const j = jobById[id]; if (!j?.waiting?.length) return;
+  j.waiting = []; C.chat.after.forEach((e, i) => setTimeout(() => push(e), 700 * (i + 1)));
+}
 srv.listen(PORT, '127.0.0.1', () => console.log(`demo xherd on http://127.0.0.1:${PORT}/`));

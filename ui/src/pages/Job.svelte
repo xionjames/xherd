@@ -10,6 +10,7 @@
   import Dialog from '../components/Dialog.svelte';
   import Callout from '../components/Callout.svelte';
   import TicketPrompt from '../components/TicketPrompt.svelte';
+  import ProfilePrompt from '../components/ProfilePrompt.svelte';
   import SuggestAgent from '../components/SuggestAgent.svelte';
   import type { Job } from '../lib/types';
   import { app, upsertJob } from '../lib/store.svelte';
@@ -166,6 +167,7 @@
 {#if needsYou(agent)}<YourCallBand {agent} {flow} tabId={tab?.id} />{/if}
 {#if !app.device}
   <TicketPrompt {agent} />
+  <ProfilePrompt {agent} />
   <SuggestAgent {agent} bind:open={saveOpen} />
 {/if}
 {#if curAgent?.skills?.some((s) => !s.installed)}
@@ -287,7 +289,7 @@
   <nav class="vnav" aria-label="Job">
     {#each tabs as t (t.id)}
       {@const b = badge(t.id)}
-      <a class="vtb" class:on={t.id === tab?.id} aria-current={t.id === tab?.id ? 'page' : undefined}
+      <a class="vtb" data-job-tab class:on={t.id === tab?.id} aria-current={t.id === tab?.id ? 'page' : undefined}
         href={href(`/jobs/${agent.name}`, { s: t.id })}>
         <Icon name={t.icon} />{t.label}{#if t.id === 'terminal' && agentRunning(agent.status)}<span class="tdot" title="Agent running"></span><span class="sr">Agent running</span>{/if}{#if b?.n === '✋'}<span class="tc mark {b.tone}" title="Needs you"><Icon name="handSolid" size={16} solid /></span>{:else if b}<span class="tc {b.tone}">{b.n}</span>{/if}
       </a>
