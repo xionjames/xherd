@@ -20,7 +20,27 @@ You give xherd a ticket. It creates an **job**: a git worktree and a branch for 
 | **Settings** | General, Remote access, Gates & autonomy, Notifications, Open in, Git access, Repo profiles, Backups, Plugins, About |
 | **Setup checks** | What must be in place before jobs can run, each failing check with its fix |
 
-The Jobs list can be grouped by status, agent or flow (*Group*, `?group=agent|flow`) and filtered by the counters (`?f=needs|running|waiting|done`, the same in the By stage layout). ⌘K (Ctrl+K) jumps to a job by name or ticket, or to a saved agent by name. The bell in the bar keeps the latest notifications.
+The Jobs list can be grouped by status, agent or flow (*Group*, `?group=agent|flow`) and filtered by the counters (`?f=needs|running|waiting|done`, the same in the By stage layout). The jump box in the bar (⌘K or `/`, see [Keyboard shortcuts](#keyboard-shortcuts)) jumps to a job by name or ticket, or to a saved agent by name. The bell in the bar keeps the latest notifications.
+
+## Keyboard shortcuts
+
+Press `?`, or the keyboard button in the bar (hidden on phones), to see the list in the UI. Keys are written for your system: ⌘ on a Mac, Ctrl elsewhere. Single keys follow your keyboard layout (the character typed) and do nothing while you type in a field, while the terminal has focus, while a dialog is open, or with Ctrl, ⌘ or Alt held. A key that leads to a page you cannot open (a paired device, or a required setup check failing) does nothing and is not listed.
+
+| Where | Keys | What it does |
+|---|---|---|
+| Anywhere | `?` | Show the keyboard shortcuts |
+| | `g` then `i` `j` `b` `t` `a` `m` `s` (within 1.5 s) | Go to Inbox, Jobs, Board, TODOs, Team, Time, Settings |
+| | `n` | New job |
+| | `/` or ⌘K (Ctrl+K) | Find a job by name or ticket, or a saved agent by name |
+| | `f` | Hint mode (below) |
+| Job page | `1` … `9` | Open the n-th tab |
+| | `[` `]` | Previous / next tab (no wrap-around) |
+| New job | ⌘+Enter (Ctrl+Enter) | Start the job when the form is ready |
+| | Escape | Leave the page (not while you type in a field or a dialog is open) |
+| Dialogs | Escape | Close |
+| Terminal | Shift+drag (Option+drag on a Mac) | Select text |
+
+**Hint mode** (`f`) puts a letter (two letters when there are more than 26) on every visible link, button, tab and form field of the screen, outside the terminal. Type a label to click it (a field gets the focus). Escape, a click, scrolling or changing page leave hint mode, and so do 4 seconds without a matching key.
 
 ## Welcome, plugins and git access
 
@@ -53,7 +73,7 @@ After an upgrade xherd also rewrites the hook file and push guard of jobs that a
 - the **autonomy**, in the footer. With agents on the workflow's stages, each stage's agent sets it and the footer says so; **Override for all stages** brings the control back;
 - under **More options** (a toggle in the footer, its options open above it): the **runtime**, its **model** and the **tool permissions**. Closed, the toggle's title says what will apply and whether a profile sets it; it stays closed until you press it. With agents on the stages these are set by each stage's agent and the form sends none of them.
 
-Keyboard: **Escape** leaves the page (not while you type in a field or a dialog is open) and **Ctrl+Enter** (⌘+Enter on a Mac) starts the job when the form is ready.
+The page has its own keys to start the job and to leave it: see [Keyboard shortcuts](#keyboard-shortcuts).
 
 A [repo profile](#repo-profiles) that matches the repository fills in its defaults; its autonomy and tool permissions are limits (a looser choice is lowered and the job shows a note). A job may start from a saved agent (`POST /api/v1/agents/{id}/jobs`; or `xherd new --agent`, the New job form's Agent picker): the agent's runtime, model, workflow, autonomy, instructions and guardrails apply, the job keeps a snapshot, and the agent's `human` stages are never approved by autonomy. If more jobs are live than `maxConcurrentJobs`, the new one waits in *queued*.
 
@@ -148,7 +168,7 @@ An action is a named command you run from the job page: a dev server, a Storyboo
 - **Allow and run.** A command the job registered or xherd found runs only after you approved it, and the page shows the whole command first. Changing the command or its folder drops the approval. Autonomy never approves or runs an action.
 - **Running.** Each action has its own terminal session next to the job's, with `$XHERD_PORT_BASE` set to the first port of the job's block (a dev server should listen on it) and none of the job's tokens. One instance per action: Run, Stop (Ctrl-C, then a kill after 5 seconds) and Restart. Services keep running while a job is parked or watching its PR, and survive a daemon restart; pausing, cancelling or finishing the job, or removing its worktree, stops them. The last 1 MiB of output is kept and shown after the action ends.
 - **Save to repo profile.** From an action's page, or from the card a finished job shows for the actions that succeeded, you can write an action to the repository's [profile](#repo-profiles). New jobs for that repository then start with it already approved. When the repository has no profile, the job page offers to draft one instead (below).
-- **Elsewhere.** Herd cards show `▶ n` for n running services, ⌘K lists the current job's actions, and the CLI has `xherd actions`, `run`, `stop` and `attach --action`. `jobActions` and `maxActionsPerJob` in [Configuration](../reference/configuration.md) switch it off or cap it.
+- **Elsewhere.** Herd cards show `▶ n` for n running services, the jump box (⌘K/Ctrl+K, see [Keyboard shortcuts](#keyboard-shortcuts)) lists the current job's actions, and the CLI has `xherd actions`, `run`, `stop` and `attach --action`. `jobActions` and `maxActionsPerJob` in [Configuration](../reference/configuration.md) switch it off or cap it.
 
 ## Files in the terminal
 

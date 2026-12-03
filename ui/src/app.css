@@ -529,6 +529,16 @@ label.f.chk.top { align-items: flex-start; }
 .imgside.hidden { display: none; }
 .imgbtn { padding: 0; border: 0; background: none; max-width: 100%; cursor: zoom-in; }
 @media (max-width: 760px) { .imgpair { grid-template-columns: minmax(0, 1fr); } }
+/* Keyboard shortcuts overlay (#265): keys in the page's colours, not the bar's `.kbd`. */
+.kgh { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.kgh:first-child { margin-top: 0; }
+.klist { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; align-items: baseline; }
+.klist dt { white-space: nowrap; }
+.klist dd { margin: 0; color: var(--ink); }
+.klist kbd { display: inline-block; min-width: 20px; padding: 1px 6px; font: 12px var(--mono); text-align: center; color: var(--ink); background: var(--pen-2); border: 1px solid var(--fence-strong); border-radius: 4px; }
+/* Hint mode (#265, R11): text labels, `--pen` on `--ink` (the main text pair, AA in both themes), above dialogs and toasts. */
+.hints { position: fixed; z-index: 70; inset: 0; pointer-events: none; }
+.hintlbl { position: absolute; padding: 0 4px; font: 600 11px/16px var(--mono); text-transform: uppercase; color: var(--pen); background: var(--ink); border-radius: var(--r-ctl); box-shadow: var(--shadow); }
 .scrim { position: fixed; z-index: 50; inset: 0; background: rgba(6, 10, 22, .55); display: flex; justify-content: center; align-items: flex-start; padding: 110px 16px 16px; }
 .dlg { width: min(680px, 100%); max-height: calc(100vh - 130px); overflow: auto; background: var(--pen); border-radius: var(--r-dialog); box-shadow: var(--shadow); display: flex; flex-direction: column; }
 @media (max-width: 760px) {
