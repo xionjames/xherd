@@ -159,3 +159,53 @@ export const actionLog = [
   'dist/assets/index.js    212.31 kB',
   '✓ built in 2.31s',
 ].join('\n');
+
+// The chat view of search-filters (#202): what `/ws/chat/<job>` replays, then streams.
+// `live` events arrive one by one after the replay, ending at a permission card.
+const tool = (id, name, summary, status, o = {}) => ({ kind: 'tool', id, name, summary, status, ...o });
+export const chat = {
+  replay: [
+    { kind: 'notice', notice: 'new-session', text: 'New session for T03' },
+    { kind: 'user', source: 'xherd', text: '/xherd:next' },
+    { kind: 'assistant', text: 'Reading `memory.md` and the tasks. Next ready task: **T03 — Filter chips on the search page** (depends on T01, done).' },
+    { kind: 'plan', items: [{ text: 'Read the filter model and the search page', status: 'completed' }, { text: 'Add FilterChips with a remove button per chip', status: 'in-progress' }, { text: 'Wire the chips to the URL params', status: 'pending' }, { text: 'Run the search tests and report', status: 'pending' }] },
+    tool('t1', 'Read', 'src/search/filters.ts', 'ok', { path: 'src/search/filters.ts' }),
+    tool('t2', 'Read', 'src/search/SearchPage.tsx', 'ok', { path: 'src/search/SearchPage.tsx' }),
+    tool('t3', 'Write', 'src/search/FilterChips.tsx', 'ok', { path: 'src/search/FilterChips.tsx', result: '48 lines' }),
+    { kind: 'assistant', text: 'Chips render from the active filters; removing one drops its URL param. Now the page itself.' },
+  ],
+  live: [
+    tool('t4', 'Edit', 'src/search/SearchPage.tsx', 'running', { path: 'src/search/SearchPage.tsx' }),
+    tool('t4', 'Edit', 'src/search/SearchPage.tsx', 'ok', { path: 'src/search/SearchPage.tsx', result: '+12 −3' }),
+    { kind: 'plan', items: [{ text: 'Read the filter model and the search page', status: 'completed' }, { text: 'Add FilterChips with a remove button per chip', status: 'completed' }, { text: 'Wire the chips to the URL params', status: 'completed' }, { text: 'Run the search tests and report', status: 'in-progress' }] },
+    { kind: 'assistant', text: 'Both files are in place. Running the search tests before I report the task.' },
+    { kind: 'permission', id: 'p1', tool: 'Bash', summary: 'npm test -- search', options: ['allow', 'allow-always', 'deny'], state: { state: 'waiting' } },
+  ],
+  // Streamed once the permission is answered.
+  after: [
+    { kind: 'permission', id: 'p1', tool: 'Bash', summary: 'npm test -- search', options: ['allow', 'allow-always', 'deny'], state: { state: 'answered', answer: 'allow', from: 'chat' } },
+    tool('t5', 'Bash', 'npm test -- search', 'running'),
+    tool('t5', 'Bash', 'npm test -- search', 'ok', { result: 'Tests: 14 passed, 14 total' }),
+    { kind: 'assistant', text: 'All 14 tests pass. T03 is done; next is **T04 — Clear all button**.' },
+  ],
+};
+
+// The log tail of cart-rounding's failing check (`GET /jobs/<job>/checks/log`).
+export const checkLog = [
+  'Run npm test -- --ci',
+  '',
+  ' FAIL  src/cart/total.test.ts',
+  '  ● cart total › rounds once after the discount',
+  '',
+  '    expect(received).toBe(expected)',
+  '',
+  '    Expected: 19.99',
+  '    Received: 20',
+  '',
+  '      41 |   const cart = makeCart([9.995, 9.995]);',
+  '    > 42 |   expect(total(cart, { discount: 0.1 })).toBe(19.99);',
+  '         |                                          ^',
+  '',
+  'Tests:       1 failed, 37 passed, 38 total',
+  'Error: Process completed with exit code 1.',
+].join('\n');
