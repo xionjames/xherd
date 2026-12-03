@@ -147,7 +147,7 @@
 {#if hs}
   <div class="hints" aria-hidden="true">
     {#each hints as h (h.label)}
-      {#if h.label.startsWith(hs.typed)}<span class="hint" style:left="{h.x}px" style:top="{h.y}px">{h.label}</span>{/if}
+      {#if h.label.startsWith(hs.typed)}<span class="hintlbl" style:left="{h.x}px" style:top="{h.y}px">{h.label}</span>{/if}
     {/each}
   </div>
 {/if}
