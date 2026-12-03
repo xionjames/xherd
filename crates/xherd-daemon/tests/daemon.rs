@@ -876,6 +876,89 @@ async fn usage_is_recorded_per_job_by_name() {
     assert_eq!(d.store.usage("all", &today).await.unwrap(), 500);
 }
 
+/// The usage report: N zero-filled days ending today, totals, budget, the top
+/// ten jobs and agents by tokens then name, shares, and `lifetime` only for a
+/// job that still exists.
+#[tokio::test]
+async fn usage_report_shapes_days_totals_and_top_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path());
+    let cfg = xherd_core::config::Config {
+        daily_token_budget: 500,
+        ..Default::default()
+    };
+    paths.ensure().unwrap();
+    cfg.save(&paths.config()).unwrap();
+    let clock = Arc::new(ManualClock::new(400 * 86_400_000));
+    let o = Options::new(Arc::new(FakeDriver::default()), clock.clone());
+    let d = Daemon::start(paths, o).await.unwrap();
+    let now = d.clock.now();
+    let day = |i: i64| xherd_core::usage::day(now - i * 86_400_000);
+
+    let mut live = agent("live", 1);
+    live.tokens_base = 777;
+    d.create_job(live).await.unwrap();
+    let mut def: xherd_core::agent_def::AgentDef = serde_json::from_value(json!({
+        "name": "acme-sdd-architect",
+        "runtime": "claude-code",
+        "source": "acme-sdd",
+    }))
+    .unwrap();
+    def.id = "ag-acme".into();
+    d.store.put_agent_def(&def).await.unwrap();
+
+    let s = &d.store;
+    s.add_usage("all", &day(0), 300).await.unwrap();
+    s.add_usage("all", &day(2), 600).await.unwrap();
+    s.add_usage("all", &day(7), 9999).await.unwrap(); // outside a 7-day period
+    s.add_usage("job:live", &day(0), 100).await.unwrap();
+    s.add_usage("job:live", &day(7), 5000).await.unwrap();
+    s.add_usage("job:gone", &day(2), 200).await.unwrap();
+    for i in 0..11 {
+        s.add_usage(&format!("job:j{i:02}"), &day(1), 10)
+            .await
+            .unwrap();
+    }
+    s.add_usage("agent:ag-acme", &day(0), 150).await.unwrap();
+    s.add_usage("agent:ag-old", &day(1), 150).await.unwrap();
+
+    let v = d.usage_report(7).await.unwrap();
+    let days = v["days"].as_array().unwrap();
+    assert_eq!(days.len(), 7);
+    assert_eq!(days[0], json!({"day": day(6), "tokens": 0}));
+    assert_eq!(days[4], json!({"day": day(2), "tokens": 600}));
+    assert_eq!(days[6], json!({"day": day(0), "tokens": 300}));
+    assert_eq!(
+        (v["total"].clone(), v["today"].clone()),
+        (json!(900), json!(300))
+    );
+    assert_eq!(v["dailyBudget"], 500);
+
+    let jobs = v["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 10);
+    assert_eq!(jobs[0]["name"], "gone");
+    assert_eq!(jobs[0]["lifetime"], Value::Null);
+    assert!((jobs[0]["share"].as_f64().unwrap() - 200.0 / 900.0).abs() < 1e-9);
+    assert_eq!(jobs[1]["name"], "live");
+    assert_eq!(
+        (jobs[1]["tokens"].clone(), jobs[1]["lifetime"].clone()),
+        (json!(100), json!(777))
+    );
+    // Ties by name: j00..j07 make the cut, j08..j10 do not.
+    assert_eq!(jobs[2]["name"], "j00");
+    assert_eq!(jobs[9]["name"], "j07");
+
+    let agents = v["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 2);
+    assert_eq!(agents[0]["id"], "ag-acme");
+    assert_eq!(agents[0]["name"], "acme-sdd-architect");
+    assert_eq!(agents[0]["label"], "architect");
+    assert_eq!(agents[1]["name"], "ag-old");
+
+    let empty = d.usage_report(0).await.unwrap();
+    assert_eq!(empty["days"].as_array().unwrap().len(), 1);
+}
+
 /// Git-access tokens and plugin secrets share `secrets.json`: saves made at
 /// the same time keep both changes.
 #[tokio::test]
