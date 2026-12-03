@@ -31,6 +31,24 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 
 > **Status: early, but it runs.** Jobs work end to end (worktree, runtime in tmux, approval gates, commits, draft PR, PR follow-up), with a web UI, a Docker image, Linux packages and macOS binaries ([releases](https://github.com/xionjames/xherd/releases)). It is a single-user tool for now, and the planned items below are not built yet. See the [roadmap](ROADMAP.md) and open an issue with feedback.
 
+## Is xherd for you?
+
+**Yes, if you want:**
+
+- agents to stop at real gates (spec, design, tasks, commits), so you review the work as it goes, not only the final pull request;
+- saved agents, each given its own stages of a flow;
+- guardrails: holds for secrets, sensitive paths and large diffs, token budgets, limits on what is approved for you;
+- one place to approve, comment on and steer several jobs, that tells you which one is waiting for you;
+- to shape the process to yours: edit the flow's prompts or bring your own flow, pick the coding agent per job, set autonomy per repository, add plugins.
+
+**Probably not, if you mainly want:**
+
+- many agents running freely in your terminal, with no flow and no gates;
+- the same prompt sent to several agents, to keep the best diff;
+- as much parallelism as possible, with light review.
+
+xherd is opinionated on purpose, with defaults you can change: it trades raw parallelism for control and work you can review.
+
 ## Features
 
 ### Jobs
