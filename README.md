@@ -94,7 +94,7 @@ You hand xherd your tickets. It gives each one to a coding agent in its own sand
 ### Planned
 
 - A runtime, model and effort per step.
-- Mobile access, rest of it: a layout checked on a phone and push notifications beyond the browser's.
+- Mobile access, rest of it: push notifications beyond the browser's.
 - Dynamic job actions: buttons and commands that plugins, flow packs and profiles add to a job (run the app, open a preview, run a script).
 - In Docker: file sharing with the job's terminal and port forwarding to a job's dev server.
 - Board cards and views declared by flow packs and profiles.
