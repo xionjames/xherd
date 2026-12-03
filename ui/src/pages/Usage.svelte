@@ -16,13 +16,14 @@
   let days = $state<'7' | '30' | '90'>('30');
   $effect(() => {
     const n = days;
-    get<UsageReport>(`/usage?days=${n}`).then((r) => (data = r)).catch((e) => showError('Could not load the token usage', e));
+    let current = true;
+    get<UsageReport>(`/usage?days=${n}`).then((r) => { if (current) data = r; }).catch((e) => showError('Could not load the token usage', e));
+    return () => { current = false; };
   });
   const budget = $derived(data?.dailyBudget ?? 0);
   const top = $derived(data ? axisMax(Math.max(0, ...data.days.map((d) => d.tokens)), budget) : 1);
   const drawn = $derived(data ? bars(data.days, top, W, H) : []);
   const over = $derived(data ? overBudget(data.days, budget) : 0);
-  const jobSum = $derived(data ? data.jobs.reduce((s, j) => s + j.tokens, 0) : 0);
   const pct = (share: number) => `${Math.round(share * 100)} %`;
 </script>
 
@@ -42,13 +43,16 @@
     <dl class="figs">
       <div><dt>Last {data.days.length} days</dt><dd class="num">{tokens(data.total)}</dd></div>
       <div><dt>Daily average</dt><dd class="num">{tokens(average(data.days))}</dd></div>
-      <div><dt>Today</dt><dd class="num">{tokens(data.today)}{#if budget}<span class="hint">of {tokens(budget)} ({pct(data.today / budget)})</span>{/if}</dd></div>
+      <div><dt>Today</dt><dd class="num">{tokens(data.today)}{#if budget}{' '}<span class="hint">of {tokens(budget)} ({pct(data.today / budget)})</span>{/if}</dd></div>
       {#if budget}<div><dt>Over budget</dt><dd class="num">{over} {over === 1 ? 'day' : 'days'}</dd></div>{/if}
     </dl>
 
     <Panel title="Per day" hint={budget ? `The dashed line is the daily budget, ${tokens(budget)}: jobs pause at a stop once a day reaches it.` : 'No daily budget is set (dailyTokenBudget in config.json).'}>
       <div class="chart">
-        <span class="hint num ymax">{tokens(top)}</span>
+        <div class="yaxis hint num">
+          {#if !budget || budget / top < 0.85}<span class="ymax">{tokens(top)}</span>{/if}
+          {#if budget}<span class="blabel" style:top="{(1 - budget / top) * 100}%">{tokens(budget)}</span>{/if}
+        </div>
         <div class="plot">
           <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" role="img" aria-label="Tokens per day, {data.days[0].day} to {data.days[data.days.length - 1].day}">
             {#each drawn as b (b.day)}
@@ -58,14 +62,13 @@
             {/each}
             {#if budget}<line x1="0" x2={W} y1={H - (budget / top) * H} y2={H - (budget / top) * H} class="budget" />{/if}
           </svg>
-          {#if budget}<span class="hint num blabel" style:top="{(1 - budget / top) * 100}%">budget {tokens(budget)}</span>{/if}
         </div>
         <div class="xaxis hint mono"><span>{data.days[0].day}</span><span>{data.days[data.days.length - 1].day}</span></div>
       </div>
     </Panel>
 
     <div class="tops">
-      <Panel title="Top jobs" hint={jobSum < data.total ? 'Per-job history starts with this version; earlier days count in the totals only.' : undefined} flush>
+      <Panel title="Top jobs" hint="Per-job history starts with this version; earlier days count in the totals only." flush>
         {#if !data.jobs.length}<div class="cb"><p class="empty">No job recorded in this period.</p></div>{:else}
           <ol class="rank">
             {#each data.jobs as j (j.name)}
@@ -115,15 +118,16 @@
   .figs div { background: var(--pen); border: 1px solid var(--fence); border-radius: var(--r-card); padding: 12px var(--pad); }
   .figs dt { font-size: 12px; color: var(--ink-3); }
   .figs dd { margin: 4px 0 0; font-size: 22px; font-weight: 600; color: var(--ink); }
-  .figs dd .hint { font-size: 12px; margin-left: 4px; white-space: nowrap; }
+  .figs dd .hint { font-size: 12px; white-space: nowrap; }
   .chart { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; }
-  .ymax { align-self: start; }
-  .plot { position: relative; height: 180px; border-bottom: 1px solid var(--fence); }
+  .yaxis { display: grid; height: 180px; text-align: right; white-space: nowrap; }
+  .yaxis span { grid-area: 1 / 1; align-self: start; }
+  .blabel { position: relative; transform: translateY(-50%); }
+  .plot { height: 180px; border-bottom: 1px solid var(--fence); }
   .plot svg { display: block; width: 100%; height: 100%; }
   rect { fill: var(--accent); }
   rect.over { fill: var(--halt); }
   .budget { stroke: var(--ink-3); stroke-width: 1.5; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
-  .blabel { position: absolute; right: 0; transform: translateY(-100%); background: var(--pen); padding: 0 4px; }
   .xaxis { grid-column: 2; display: flex; justify-content: space-between; }
   .tops { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
   .rank { list-style: none; margin: 0; padding: 0; }
@@ -136,6 +140,6 @@
   @media (max-width: 760px) {
     .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .tops { grid-template-columns: 1fr; }
-    .plot { height: 140px; }
+    .plot, .yaxis { height: 140px; }
   }
 </style>
