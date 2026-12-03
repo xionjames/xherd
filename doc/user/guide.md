@@ -17,6 +17,7 @@ You give xherd a ticket. It creates an **job**: a git worktree and a branch for 
 | **Inbox** (✋ and a count in the bar) | Two panes. Left: *Needs you* in coral (jobs waiting at a gate once the agent has stopped there, a question or a block, and TODOs that are due or whose check failed: only these raise the ✋ and the count), then *Updates*: the approvals xherd made for you that you have not marked seen (approvals of jobs that are done or cancelled count as seen). Right: the picked item, with its stage track and a button to the tab that holds the decision (`#/inbox`; the old `#/attention` and `#/review` redirect here) |
 | **TODOs** | Reminders and condition checks (below) |
 | **Time** | Job time and your time per day and ticket, cycle time, review rounds and rework |
+| **Usage** | Token usage over the last 7, 30 or 90 days (UTC): the period total, daily average and today against `dailyTokenBudget`, a bar per day with the budget as a dashed line (days over it are named in each bar's tooltip and counted), and the top ten jobs and saved agents with their share; a job still present also shows its lifetime total. Per-job history starts with the version that added this page, so older days count in the totals only. `#/usage`, not on a paired device |
 | **Settings** | General, Remote access, Gates & autonomy, Notifications, Open in, Git access, Repo profiles, Backups, Plugins, About |
 | **Setup checks** | What must be in place before jobs can run, each failing check with its fix |
 

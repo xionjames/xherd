@@ -32,6 +32,8 @@
        href={href('/todos')}>TODOs</a>{/if}
     {#if !blocked && !app.device}<a class="gt" class:on={route.path === '/time'} aria-current={route.path === '/time' ? 'page' : undefined}
        href={href('/time')}>Time</a>{/if}
+    {#if !blocked && !app.device}<a class="gt" class:on={route.path === '/usage'} aria-current={route.path === '/usage' ? 'page' : undefined}
+       href={href('/usage')}>Usage</a>{/if}
     {#if !app.device && (failing || route.path === '/setup')}<a class="gt" class:on={route.path === '/setup'} aria-current={route.path === '/setup' ? 'page' : undefined}
        href={href('/setup')}>Setup checks{#if failing}<span class="gcount g">{failing}</span>{/if}</a>{/if}
   </nav>
