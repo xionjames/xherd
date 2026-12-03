@@ -874,7 +874,8 @@ async fn usage_is_recorded_per_job_by_name() {
         ))
         .await;
         for _ in 0..200 {
-            if d.store.usage("job:SC-1", &today).await.unwrap() == n {
+            // The agent row is the last of on_usage's writes.
+            if d.store.usage("agent:ag-dev", &today).await.unwrap() == n {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
