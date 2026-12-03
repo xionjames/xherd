@@ -24,7 +24,9 @@ no `spec.md`, `design.md`, `tasks.md` or `review.md`: write none of them.
    `xherd ask "This is bigger than a quick change: it needs a new table. Should the job be promoted to the feature flow?"`
    and stop; the user promotes it from the job page.
 4. Run the repository's relevant tests, linter and formatter, and fix until
-   they pass.
+   they pass. Check the job's actions, as the rules say under Work:
+   `xherd action ls`, then register what is missing and fix or remove a
+   wrong one.
 5. Write `.xherd/spec/memory.md` (state, what was done, code map, how to
    build and test), short.
 6. Choose the next unused commit id (`C01` for the first), add the entry

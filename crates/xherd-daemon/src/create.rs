@@ -560,6 +560,18 @@ impl Daemon {
                 .map(xherd_core::action::from_profile)
                 .collect();
         }
+        // Commands found in the repository's files, waiting for the user's
+        // approval; the profile's own actions keep their ids.
+        if cfg.job_actions {
+            for def in xherd_core::action_detect::detect(|n| root_file(&workdir, n)) {
+                if a.actions.len() >= cfg.max_actions_per_job {
+                    break;
+                }
+                if !a.actions.iter().any(|x| x.def.id == def.id) {
+                    a.actions.push(xherd_core::action::detected(def));
+                }
+            }
+        }
         a.workdir = Some(workdir.to_string_lossy().into_owned());
         a.repo = Some(repo.to_string_lossy().into_owned());
         a.base = Some(base);
@@ -1121,6 +1133,17 @@ const SHARED_DIR_MODE: u32 = 0o2775;
 
 /// `.xherd/` with `job.json`, `instructions.md` and `spec/`, excluded from
 /// git (R-005b exclude part, R-005c).
+/// A file at the worktree root for `action_detect`: `None` when missing,
+/// unreadable, not a plain file or over 1 MiB.
+fn root_file(workdir: &Path, name: &str) -> Option<String> {
+    let path = workdir.join(name);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > 1 << 20 {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
 async fn prepare_xherd_dir(
     git: &Git,
     workdir: &Path,

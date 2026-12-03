@@ -405,6 +405,20 @@ pub fn instructions_md_triage(
             "## Actions\n\nThis repository's profile defines actions the user can run from xherd. Reuse them; register another with `xherd action add` only when none fits.\n\n{actions}\n"
         )
     };
+    // Actions xherd found in the repository's files: suggestions to check.
+    let detected = a
+        .actions
+        .iter()
+        .filter(|x| x.source == crate::action::ActionSource::Detected)
+        .map(|x| format!("- `{}`: {}: `{}`\n", x.def.id, x.def.label, x.def.run))
+        .collect::<String>();
+    let actions = if detected.is_empty() {
+        actions
+    } else {
+        format!(
+            "{actions}## Detected actions\n\nxherd found these commands in the repository's files and registered them for the user to approve. Check each in your first step: register a fixed command under the same id with `xherd action add`, and remove a wrong one with `xherd action rm`.\n\n{detected}\n"
+        )
+    };
     let fresh = if a.fresh_checks.is_empty() {
         String::new()
     } else {

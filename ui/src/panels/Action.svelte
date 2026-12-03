@@ -56,7 +56,7 @@
     return () => { stale = true; };
   });
 
-  // Save to repo profile (R22): offered for a job action when the repo has a profile.
+  // Save to repo profile (R22): offered for a job or detected action when the repo has a profile.
   let hasProfile = $state(false);
   $effect(() => {
     const jid = id;
@@ -88,7 +88,7 @@
         <dt>Command</dt><dd><code class="mono acmd">{act.def.run}</code></dd>
         <dt>Directory</dt><dd class="mono">{act.def.cwd || '(worktree root)'}</dd>
         <dt>Kind</dt><dd>{act.def.kind === 'service' ? 'Service (keeps running)' : 'Task (runs once)'}</dd>
-        {#if act.source === 'profile'}<dt>From</dt><dd>The repository profile</dd>{/if}
+        {#if act.source === 'profile'}<dt>From</dt><dd>The repository profile</dd>{:else if act.source === 'detected'}<dt>From</dt><dd>Found by xherd in the repository's files</dd>{/if}
         {#if act.last}<dt>Last run</dt><dd>started {when(act.last.startedAt)}{#if act.last.endedAt}, ended {when(act.last.endedAt)}{/if}</dd>{/if}
       </dl>
       <div class="row">
@@ -99,7 +99,7 @@
           <button class="btn primary" disabled={busy || !live} onclick={() => start('run')}>{needsApproval(act) ? 'Allow and run…' : 'Run'}</button>
           {#if act.last}<button class="btn" disabled={busy || !live} onclick={() => start('restart')}>Restart</button>{/if}
         {/if}
-        {#if act.source === 'job' && hasProfile}
+        {#if act.source !== 'profile' && hasProfile}
           <button class="btn ghost" disabled={busy} title="Every new job in this repository gets this action" onclick={save}>Save to repo profile</button>
         {/if}
       </div>
@@ -122,7 +122,7 @@
 
 {#if confirm && act}
   <Dialog title="Allow this command?" onclose={() => (confirm = null)}>
-    <p>{agent.name} registered this command. It runs in the job's worktree with your permissions once you allow it.</p>
+    <p>{act.source === 'detected' ? `xherd found this command in the repository's files for ${agent.name}.` : `${agent.name} registered this command.`} It runs in the job's worktree with your permissions once you allow it.</p>
     <dl class="afacts">
       <dt>Command</dt><dd><code class="mono acmd">{act.def.run}</code></dd>
       <dt>Directory</dt><dd class="mono">{act.def.cwd || '(worktree root)'}</dd>
