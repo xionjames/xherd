@@ -3550,6 +3550,65 @@ async fn usage_answers_the_user_and_refuses_a_device() {
 }
 
 #[tokio::test]
+async fn storage_routes_answer_the_user_and_refuse_a_device() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let session = format!("xherd_session={}", r.session);
+    let post = |cookie: &str, body: Value| {
+        proxied("POST", "/api/v1/storage/cleanup")
+            .header("cookie", cookie)
+            .header("origin", origin())
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+
+    let (s, v) = status_of(&r.app, with_cookie("GET", "/api/v1/storage", &session)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["jobs"].is_array() && v["unknown"].is_array(), "{v}");
+    let (s, v) = status_of(
+        &r.app,
+        with_cookie("GET", "/api/v1/storage/cleanup", &session),
+    )
+    .await;
+    assert_eq!((s, v["cleanup"].clone()), (StatusCode::OK, Value::Null));
+
+    // An empty request is refused.
+    let (s, v) = status_of(&r.app, post(&session, json!({}))).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_cleanup"))
+    );
+    // A run starts at once; its item fails on its own (outside the worktrees folder).
+    let (s, v) = status_of(&r.app, post(&session, json!({"folders": ["/nowhere/x"]}))).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    assert_eq!(v["cleanup"]["items"][0]["kind"], json!("folder"));
+    let (s, v) = status_of(
+        &r.app,
+        with_cookie("GET", "/api/v1/storage/cleanup", &session),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["cleanup"]["items"][0]["target"], json!("/nowhere/x"));
+
+    let device = mint_device(&r, BOX).await;
+    let dev = format!("xherd_device={device}");
+    for (s, v) in [
+        status_of(&r.app, device_req("GET", "/api/v1/storage", &device)).await,
+        status_of(
+            &r.app,
+            device_req("GET", "/api/v1/storage/cleanup", &device),
+        )
+        .await,
+        status_of(&r.app, post(&dev, json!({"folders": ["/nowhere/x"]}))).await,
+    ] {
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only"))
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_device_reads_what_the_new_job_form_needs() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let device = mint_device(&r, BOX).await;
