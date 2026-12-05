@@ -72,6 +72,7 @@ A phone does not need your user token. Pair it with a one-time code and it becom
 - see your jobs, read the chat, the documents and any Markdown file of a job;
 - approve, request changes, answer, send, ask, finish, pause and resume, and handle PR-comment decisions and TODOs;
 - on a pull request, check it now, read a failing check's log, resolve conflicts, fix checks and push; pick the flow of a triage job and promote a `quick` job;
+- accept or dismiss the shared-memory proposal (`AGENTS.md`) of a job;
 - start new jobs (New job), from a known repository, a repository URL that xherd clones, or a new project.
 
 It has no Settings, no terminals, no job actions (`xherd action`), no uploads or downloads, and cannot cancel a job, remove its worktree or change its mode, model or autonomy.

@@ -4120,6 +4120,8 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("POST", "/api/v1/jobs/x/push"),
         ("POST", "/api/v1/jobs/x/pick-flow"),
         ("POST", "/api/v1/jobs/x/promote"),
+        ("POST", "/api/v1/jobs/x/memory-accept"),
+        ("POST", "/api/v1/jobs/x/memory-dismiss"),
         ("GET", "/api/v1/jobs/x/checks/log?name=a"),
         ("GET", "/api/v1/push/key"),
         ("POST", "/api/v1/push/subscriptions"),
@@ -4146,7 +4148,6 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("POST", "/api/v1/jobs/x/actions/a/run"),
         ("POST", "/api/v1/jobs/x/mode"),
         ("POST", "/api/v1/jobs/x/cancel"),
-        ("POST", "/api/v1/jobs/x/memory-accept"),
         ("GET", "/api/v1/ws/term/x"),
         ("GET", "/api/v1/ws/setup/x"),
     ];
@@ -4160,6 +4161,8 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("POST", "/api/v1/jobs/x/push"),
         ("POST", "/api/v1/jobs/x/pick-flow"),
         ("POST", "/api/v1/jobs/x/promote"),
+        ("POST", "/api/v1/jobs/x/memory-accept"),
+        ("POST", "/api/v1/jobs/x/memory-dismiss"),
         ("GET", "/api/v1/jobs/x/checks/log?name=a"),
     ] {
         let dev = status_of(&r.app, device_req(m, p, &device)).await;
