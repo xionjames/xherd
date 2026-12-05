@@ -3550,6 +3550,36 @@ async fn usage_answers_the_user_and_refuses_a_device() {
 }
 
 #[tokio::test]
+async fn git_account_answers_the_user_and_refuses_a_device() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let session = format!("xherd_session={}", r.session);
+    let get = |uri: &str| with_cookie("GET", uri, &session);
+    let (s, v) = status_of(&r.app, get("/api/v1/git/account?host=a%0Ab")).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_host"))
+    );
+    let (s, v) = status_of(&r.app, get("/api/v1/git/account?host=nowhere.invalid")).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("no_provider"))
+    );
+    let (s, _) = status_of(&r.app, get("/api/v1/git/account")).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let device = mint_device(&r, BOX).await;
+    let (s, v) = status_of(
+        &r.app,
+        device_req("GET", "/api/v1/git/account?host=github.com", &device),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("steer_only"))
+    );
+}
+
+#[tokio::test]
 async fn a_device_reads_what_the_new_job_form_needs() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let device = mint_device(&r, BOX).await;
