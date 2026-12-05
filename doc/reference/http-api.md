@@ -188,6 +188,9 @@ Creating or editing an agent that lists a skill the library does not have is ref
 | `GET /worklog?days=N[&group=agent]` | Job and user time per day and ticket, with delivery metrics; `group=agent` lists the days by saved agent (name) instead of ticket |
 | `GET /usage?days=N` | Token usage over the last N days ending today (UTC, default 30, 1–366): `days[{day,tokens}]` oldest first, `total`, `today`, `dailyBudget`, and the top ten `jobs[{name,tokens,share,lifetime}]` (`lifetime` null once the job is deleted) and `agents[{id,name,label,tokens,share}]`. User only (a paired device gets 403 `steer_only`) |
 | `GET /backups`, `POST /backups` | List and create backups |
+| `GET /storage` | The disk report (Settings → Storage): `measuredAt`, `timedOut` (the 30 s walk stopped early), `jobs` (each job whose worktree is on disk, largest first, then the ended jobs whose worktree is gone, sized by their chat and action logs: `{job, name, status, repo, path, worktree, size, since, dirty, notOnOrigin, noOrigin, ended}`; the three git flags are `null` when git cannot tell), `unknown` (folders two levels under `<workspace>/worktrees` that no job points to, `{repo, path, size}`; symbolic links are not listed), `data` (`root`, `database`, `backups`, `chat`, `actionLogs`, `other`), `repos` (`{path, size}`, the repository clones) and `cleanup` (the last run, or `null`). A size is `{bytes, partial}`; `partial` means at least that much. User only (a paired device gets 403 `steer_only`) |
+| `POST /storage/cleanup` | Body `{worktrees, delete, folders}` (job ids whose worktree goes, job ids to delete, unknown folders' paths; an id in both job lists is deleted). Answers 202 `{cleanup}` at once and works in the background, one item at a time: worktrees, then deletions, then folders. Each item is checked at its turn and fails on its own, with `code` and `message` (a job that has not ended, a folder that is not an unknown folder: `not_allowed`). Deleting a job removes its worktree if still there, its record (events, notes, approvals), chat and action logs, and publishes `{"type": "job-deleted", "jobId"}` on `/ws`; the branch, work log and budgets stay. Refusals: 400 `bad_cleanup` (nothing to do, or more than 200 items), 409 `cleanup_running`. User only |
+| `GET /storage/cleanup` | `{cleanup}`: the last run (`startedAt`, `finishedAt` (`null` while it runs), `items[{kind: "worktree"\|"delete"\|"folder", target, label, state: "pending"\|"running"\|"done"\|"failed", code, message}]`), or `null`. It is kept in memory only. User only |
 
 ### Git access, plugins, toolchains, Open in
 
@@ -239,6 +242,8 @@ A job waits for an answer in `Job.waiting` (omitted when empty): `{id, kind: "pe
 | `POST /xap` | An XAP call (scope `xap`). See [XAP](xap.md) |
 
 ## Changes
+
+**Jobs can be deleted (new).** An ended job can be deleted through `POST /storage/cleanup`; the change feed then sends `{"type": "job-deleted", "jobId": "…"}` and the job is gone from `/state` and `/jobs`. A client that keeps a list of jobs drops it on that message.
 
 **Jobs replace agents (#141, breaking).** What the API called an agent is a *job*.
 

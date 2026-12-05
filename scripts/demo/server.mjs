@@ -211,6 +211,40 @@ function usageReport(n) {
     agents: split([[0.41, { id: 'ag2', name: 'builder', label: 'builder' }], [0.22, { id: 'ag1', name: 'planner', label: 'planner' }], [0.15, { id: 'ag3', name: 'reviewer', label: 'reviewer' }], [0.09, { id: 'ag5', name: 'triager', label: 'triager' }], [0.04, { id: 'ag4', name: 'shipper', label: 'shipper' }]]),
   };
 }
+// Storage (Settings › Storage): every job has a worktree except the deleted or removed ones; a
+// cleanup finishes one item every 1.5 s and the measured sizes follow it.
+const MB = 1024 * 1024; const sz = (mb, partial = false) => ({ bytes: Math.round(mb * MB), partial });
+const USE = { 'dark-mode': [612, { dirty: true, notOnOrigin: 0, noOrigin: false }], 'webhook-retries': [388, { dirty: false, notOnOrigin: 2, noOrigin: false }], 'offline-sync': [940, {}], 'search-filters': [1210, {}], 'tax-rounding': [205, {}] };
+const gone = new Set(); const deleted = new Set();
+let unknownFolders = [{ repo: 'web-store', path: '/work/xherd/worktrees/web-store/old-spike', size: sz(733) }, { repo: 'billing-api', path: '/work/xherd/worktrees/billing-api/tmp-copy', size: sz(96, true) }];
+let cleanupRun = null;
+function storageReport() {
+  const ended = (j) => j.status === 'done' || j.status === 'cancelled';
+  const jobs = JOBS.filter((j) => !deleted.has(j.id)).map((j) => {
+    const [mb, flags] = USE[j.name] ?? [40 + (j.name.length * 37) % 300, {}]; const wt = !gone.has(j.id);
+    return { job: j.id, name: j.name, status: j.status, repo: j.repo.split('/').pop(), path: wt ? j.workdir : null, worktree: wt, size: wt ? sz(mb) : sz(1.4), since: j.statusSince, dirty: wt ? (flags.dirty ?? false) : null, notOnOrigin: wt ? (flags.notOnOrigin ?? 0) : null, noOrigin: wt ? (flags.noOrigin ?? false) : null, ended: ended(j) };
+  }).sort((a, b) => b.worktree - a.worktree || b.size.bytes - a.size.bytes);
+  return { measuredAt: Date.now(), timedOut: false, jobs, unknown: unknownFolders, data: { root: '/home/me/.local/share/xherd', database: sz(18), backups: sz(142), chat: sz(37), actionLogs: sz(6), other: sz(2) }, repos: { path: '/work/xherd/repos', size: sz(2310) }, cleanup: cleanupRun };
+}
+function startCleanup({ worktrees = [], delete: del = [], folders = [] }) {
+  const label = (id) => jobById[id]?.name ?? id;
+  const items = [...worktrees.filter((id) => !del.includes(id)).map((id) => ({ kind: 'worktree', target: id, label: label(id) })), ...del.map((id) => ({ kind: 'delete', target: id, label: label(id) })), ...folders.map((p) => ({ kind: 'folder', target: p, label: p.split('/').slice(-2).join('/') }))].map((i) => ({ ...i, state: 'pending', code: null, message: null }));
+  cleanupRun = { startedAt: Date.now(), finishedAt: null, items };
+  const step = (n) => {
+    if (n >= items.length) { cleanupRun.finishedAt = Date.now(); return; }
+    const it = items[n]; it.state = 'running';
+    setTimeout(() => {
+      const j = jobById[it.target];
+      // An ended job only, as the daemon checks; "tmp-copy" fails to show a failure.
+      if (it.kind !== 'folder' && !(j && (j.status === 'done' || j.status === 'cancelled'))) Object.assign(it, { state: 'failed', code: 'not_allowed', message: 'the job has not ended' });
+      else if (it.kind === 'folder' && it.target.endsWith('tmp-copy')) Object.assign(it, { state: 'failed', code: 'io', message: 'rm: cannot remove: Permission denied' });
+      else { it.state = 'done'; if (it.kind === 'worktree') gone.add(it.target); if (it.kind === 'delete') deleted.add(it.target); if (it.kind === 'folder') unknownFolders = unknownFolders.filter((f) => f.path !== it.target); }
+      step(n + 1);
+    }, 1500);
+  };
+  step(0);
+  return cleanupRun;
+}
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' };
 const json = (r, o) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(o)); };
 
@@ -223,6 +257,13 @@ const srv = http.createServer((q, r) => {
     if (k === '/install/resolve') { packResolved = true; return json(r, packChecks()); }
     if (routes[k]) return json(r, routes[k]);
     if (k === '/usage') return json(r, usageReport(Number(url.searchParams.get('days') ?? 30)));
+    if (k === '/storage') return json(r, storageReport());
+    if (k === '/storage/cleanup' && q.method === 'POST') {
+      let body = ''; q.on('data', (c) => { body += c; });
+      q.on('end', () => { r.statusCode = 202; json(r, { cleanup: startCleanup(JSON.parse(body || '{}')) }); });
+      return;
+    }
+    if (k === '/storage/cleanup') return json(r, { cleanup: cleanupRun });
     // A browser with the device cookie (set by hand or by a capture script) is a paired phone.
     if (k === '/session') return json(r, /xherd_device=/.test(q.headers.cookie ?? '') ? { session: false, device: true, name: 'Pixel 9' } : { session: false, device: false });
     if (k === '/plugins') return json(r, pluginsList());
