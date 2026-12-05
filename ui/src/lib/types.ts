@@ -565,6 +565,31 @@ export interface GitProvider {
   /** It supplies a git credential helper / a browser login. */
   helper: boolean;
   login: boolean;
+  /** Its manifest maps the API user to an account (`GET /git/account`). */
+  account: boolean;
+}
+
+/** `GET /git/account?host=…`: the account the host's provider token belongs to. */
+export interface GitAccount {
+  host: string;
+  provider: string;
+  login: string;
+  /** Empty when the account has none. */
+  name: string;
+  email: string;
+}
+
+/** `POST /git/import`: what xherd can take from a gitconfig; nothing is saved. */
+export interface GitImport {
+  source: 'global' | 'mounted' | 'pasted' | 'none';
+  identity: { name: string; email: string } | null;
+  /** `from` is the gitconfig file the rule came from. */
+  rules: { scope: string; name: string; email: string; from: string }[];
+  /** `from` is the gitconfig file here, not a plugin: drop it before using the row. */
+  hosts: (GitHost & { from: string })[];
+  skipped: { item: string; reason: string }[];
+  /** Natively, whether the global gitconfig includes xherd's managed file. */
+  includesManaged: boolean | null;
 }
 
 export interface GitHostsView {
