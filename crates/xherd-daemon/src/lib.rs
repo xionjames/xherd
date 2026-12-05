@@ -41,6 +41,7 @@ pub mod scheduler;
 pub mod security;
 pub mod settings;
 pub mod skills;
+pub mod storage;
 pub mod supervisor;
 pub mod support;
 pub mod tickets;
