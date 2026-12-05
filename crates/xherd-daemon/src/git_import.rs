@@ -398,6 +398,88 @@ fn scope_of(pattern: &str) -> Option<String> {
     (!s.is_empty() && !globbed).then_some(s)
 }
 
+impl crate::Daemon {
+    /// R10, R11: `POST /git/import`. Pasted `text` is mapped alone (its
+    /// includes are not followed); otherwise the container reads the mounted
+    /// `USER_GITCONFIG` (includes not followed: they name the host's paths)
+    /// and a native daemon the user's global gitconfig (`~/.gitconfig`, else
+    /// `$XDG_CONFIG_HOME/git/config`), following includes. Files are read as
+    /// the agents' user. `source` is `pasted`, `mounted`, `global` or `none`
+    /// (no file). Nothing is saved.
+    pub async fn git_import(
+        &self,
+        text: Option<String>,
+    ) -> Result<serde_json::Value, crate::ActionError> {
+        use xherd_core::runner::{agent_env, read_file};
+        let read_text = |p: &Path| {
+            let p = p.to_path_buf();
+            async move {
+                read_file(&p)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+            }
+        };
+        let home = PathBuf::from(agent_env("HOME").unwrap_or_else(|| "/".into()));
+        let candidates = if text.is_some() {
+            vec![]
+        } else if self.sandbox {
+            vec![PathBuf::from(xherd_core::container::USER_GITCONFIG)]
+        } else {
+            let xdg = agent_env("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".config"));
+            vec![home.join(".gitconfig"), xdg.join("git/config")]
+        };
+        let (source, root, follow) = match &text {
+            Some(t) if t.len() > MAX_FILE => {
+                return Err(crate::ActionError {
+                    code: "too_large",
+                    message: "the pasted gitconfig is larger than 64 KiB".into(),
+                });
+            }
+            Some(_) => ("pasted", PathBuf::from("pasted"), false),
+            None => {
+                let mut found = None;
+                for p in candidates {
+                    if read_text(&p).await.is_some() {
+                        found = Some(p);
+                        break;
+                    }
+                }
+                match found {
+                    Some(p) if self.sandbox => ("mounted", p, false),
+                    Some(p) => ("global", p, true),
+                    None => {
+                        let mut v = serde_json::to_value(Import::default()).unwrap_or_default();
+                        v["source"] = "none".into();
+                        return Ok(v);
+                    }
+                }
+            }
+        };
+        let pasted = text;
+        let managed = self.gitconfig_path();
+        let rt = tokio::runtime::Handle::current();
+        let import = tokio::task::spawn_blocking(move || {
+            let read = |p: &Path| match &pasted {
+                Some(t) if p == root => Some(t.clone()),
+                _ => rt.block_on(read_text(p)),
+            };
+            map(&root, &read, follow, managed.as_deref(), &home)
+        })
+        .await
+        .map_err(|e| crate::ActionError {
+            code: "io",
+            message: e.to_string(),
+        })?;
+        let mut v = serde_json::to_value(import).unwrap_or_default();
+        v["source"] = source.into();
+        Ok(v)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

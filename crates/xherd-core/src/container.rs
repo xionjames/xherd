@@ -16,6 +16,9 @@ pub const AGENT_HOME: &str = "/home/xherd";
 pub const RUN_DIR: &str = "/run/xherd";
 pub const RUNNER_SOCK: &str = "/run/xherd/runner.sock";
 pub const TMUX_SOCK: &str = "/run/xherd/tmux.sock";
+/// The user's own gitconfig, when mounted read-only for the Git access import
+/// (R11; never included by xherd's managed file).
+pub const USER_GITCONFIG: &str = "/etc/xherd/user.gitconfig";
 /// Hooks that cannot reach the daemon wait here (agents append, the daemon
 /// replays): a folder both can write, not the daemon's private data.
 pub const QUEUE: &str = "/run/xherd/hook-queue.jsonl";

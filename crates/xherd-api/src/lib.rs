@@ -191,6 +191,7 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/git/hosts", get(git_hosts).put(put_git_hosts))
         .route("/api/v1/git/doctor", post(git_doctor))
         .route("/api/v1/git/account", get(git_account))
+        .route("/api/v1/git/import", post(git_import))
         .route("/api/v1/jobs/{id}/git-access", get(agent_git_access))
         .route("/api/v1/jobs/{id}/ticket", get(agent_ticket))
         .route("/api/v1/jobs/{id}/ticket-status", get(ticket_status))
@@ -1849,6 +1850,23 @@ async fn git_account(
     axum::extract::Query(q): axum::extract::Query<GitAccountQuery>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(d.git_account(&q.host).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportReq {
+    #[serde(default)]
+    text: Option<String>,
+}
+
+/// `POST /git/import` (R10, R11): what xherd can take from the user's
+/// gitconfig (pasted, mounted or global), and what it skips. Saves nothing.
+async fn git_import(
+    _: User,
+    State(d): State<Daemon>,
+    Json(r): Json<ImportReq>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(d.git_import(r.text).await?))
 }
 
 #[derive(Deserialize)]
