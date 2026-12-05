@@ -25,6 +25,7 @@ pub mod devices;
 pub mod driver;
 pub mod flow_plugin;
 pub mod git_access;
+pub mod git_import;
 pub mod install;
 pub mod notifier;
 pub mod open_in;
