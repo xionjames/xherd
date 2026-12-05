@@ -193,6 +193,28 @@ const catalogSources = [
   { source: 'https://tools.example.com/xherd-index.json', fetchedAt: Date.now(), skipped: 1 },
   { source: 'https://down.example.com/index.json', fetchedAt: null, error: 'could not be fetched (HTTP 503)' },
 ];
+// Git access: one saved host, one implicit row from the github plugin; the account and the
+// import answer fixed data (any host but github.com / gitlab.com has no provider).
+const gitHosts = [{ host: 'git.acme.dev', protocols: ['https', 'ssh'], credential: 'xherd', username: 'ci-bot', caFile: '/etc/ssl/acme-ca.pem', preferHttps: false, preferSsh: false, hasToken: true }];
+const gitView = () => ({
+  hosts: [...gitHosts, { host: 'github.com', protocols: ['https', 'ssh'], credential: 'provider', provider: 'github', preferHttps: false, preferSsh: false, hasToken: false, from: 'github' }],
+  providers: [{ name: 'github', hosts: ['github.com'], helper: true, login: true, account: true }, { name: 'gitea', hosts: ['*.gitea.io'], helper: false, login: false, account: false }],
+  sandbox: false, gitconfig: '/home/demo/.local/share/xherd/gitconfig',
+});
+const GIT_ACCOUNTS = { 'github.com': { provider: 'github', login: 'mlopez', name: 'Maria Lopez', email: 'maria@acme.dev' }, 'gitlab.com': { provider: 'gitlab', login: 'mlopez', name: 'Maria Lopez', email: '' } };
+const gitDoctor = (host) => ({ findings: [
+  { id: 'dns', label: `${host} resolves`, ok: true, detail: '140.82.121.4' },
+  { id: 'https', label: 'HTTPS access', ok: true, detail: 'token accepted for mlopez' },
+  { id: 'ssh', label: 'SSH access', ok: false, detail: 'Permission denied (publickey)', fix: { kind: 'action', label: 'Log in' } },
+] });
+const gitImport = (source) => ({
+  source, includesManaged: source === 'global' ? false : null,
+  identity: { name: 'Maria Lopez', email: 'maria@acme.dev' },
+  rules: source === 'global' ? [{ scope: 'github.com/acme', name: 'Maria Lopez', email: 'maria.lopez@acme.com', from: '~/.gitconfig-acme' }] : [],
+  hosts: [{ host: 'github.com', protocols: ['https', 'ssh'], credential: 'provider', provider: 'github', preferHttps: false, preferSsh: false, from: 'credential.https://github.com.helper' }, { host: 'git.acme.dev', protocols: ['https', 'ssh'], credential: 'none', caFile: '/etc/ssl/acme-ca.pem', preferHttps: true, preferSsh: false, from: 'url.https://git.acme.dev/.insteadOf' }],
+  skipped: [{ item: 'user.signingkey', reason: 'signing is not imported' }, { item: 'credential.helper osxkeychain', reason: 'not available to agents' }, { item: 'core.editor', reason: 'not part of Git access' }],
+});
+const readJson = (q, then) => { let b = ''; q.on('data', (c) => { b += c; }); q.on('end', () => { let v = {}; try { v = JSON.parse(b || '{}'); } catch {} then(v); }); };
 const routes = { '/state': state, '/config': { config: state.config, running: state.config, restartNeeded: false }, '/todos': { todos }, '/reviews': { reviews }, '/agents': { agents: AG }, '/skills': { skills }, '/healthz': { ok: true }, '/worklog': { days: [], tickets: [] } };
 // Token usage: deterministic days (a weekly shape, some over the 2M budget), jobs with and
 // without a lifetime (null = deleted), labelled agents.
@@ -222,6 +244,17 @@ const srv = http.createServer((q, r) => {
     if (k === '/install/review') return json(r, { files: packResolved ? [] : packFiles });
     if (k === '/install/resolve') { packResolved = true; return json(r, packChecks()); }
     if (routes[k]) return json(r, routes[k]);
+    if (k === '/git/hosts' && q.method === 'PUT') return readJson(q, (b) => { gitHosts.splice(0, gitHosts.length, ...(b.hosts ?? []).map((h) => ({ ...h, hasToken: b.tokens?.[h.host] === null ? false : !!b.tokens?.[h.host] || !!gitHosts.find((g) => g.host === h.host)?.hasToken }))); json(r, gitView()); });
+    if (k === '/git/hosts') return json(r, gitView());
+    if (k === '/git/account') {
+      const host = url.searchParams.get('host') ?? ''; const a = GIT_ACCOUNTS[host];
+      if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(host)) { r.statusCode = 400; return json(r, { error: { code: 'bad_host', message: 'not a plain host name' } }); }
+      if (!a) { r.statusCode = 409; return json(r, { error: { code: 'no_provider', message: `no Git provider for ${host}` } }); }
+      return setTimeout(() => json(r, { host, ...a }), 400);
+    }
+    if (k === '/git/import' && q.method === 'POST') return readJson(q, (b) => (b.text ? json(r, gitImport('pasted')) : json(r, gitImport('global'))));
+    if (k === '/git/doctor' && q.method === 'POST') return readJson(q, (b) => setTimeout(() => json(r, gitDoctor(b.host ?? '')), 600));
+    if ((k === '/git/login' || k === '/git/known-hosts') && q.method === 'POST') return json(r, {});
     if (k === '/usage') return json(r, usageReport(Number(url.searchParams.get('days') ?? 30)));
     // A browser with the device cookie (set by hand or by a capture script) is a paired phone.
     if (k === '/session') return json(r, /xherd_device=/.test(q.headers.cookie ?? '') ? { session: false, device: true, name: 'Pixel 9' } : { session: false, device: false });
