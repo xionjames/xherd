@@ -144,12 +144,12 @@
       {#if e.kind === 'user'}
         <div class="msg user" class:xherd={e.xherd}>
           <span class="who">{e.xherd ? 'xherd' : 'You'}</span>
-          <div class="body">{e.text}</div>
+          <div class="text">{e.text}</div>
         </div>
       {:else if e.kind === 'assistant'}
         <div class="msg assistant">
           <span class="who">Agent</span>
-          <div class="body md">{@html html(e.text)}</div>
+          <div class="text md">{@html html(e.text)}</div>
         </div>
       {:else if e.kind === 'tool'}
         {@const key = `t${e.id}`}
@@ -203,9 +203,9 @@
   .msg { display: flex; flex-direction: column; gap: 2px; max-width: 80ch; }
   .msg.user { align-self: flex-end; align-items: flex-end; }
   .who { font-size: 12px; color: var(--ink-3); }
-  .user .body { background: var(--accent-wash); border-radius: var(--r-card); padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .user.xherd .body { background: var(--pen-2); font-family: var(--mono); font-size: 12.5px; }
-  .assistant .body { overflow-wrap: anywhere; }
+  .user .text { background: var(--accent-wash); border-radius: var(--r-card); padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .user.xherd .text { background: var(--pen-2); font-family: var(--mono); font-size: 12.5px; }
+  .assistant .text { overflow-wrap: anywhere; }
   .call { border: 1px solid var(--fence); border-radius: var(--r-ctl); background: var(--well); padding: 2px 8px; }
   .call.error { border-color: var(--halt); }
   .call .head { all: unset; display: flex; gap: 8px; align-items: baseline; width: 100%; cursor: pointer; padding: 4px 0; font: 12.5px/1.5 var(--mono); }
