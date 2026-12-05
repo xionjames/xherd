@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use xherd_core::job::Millis;
 use xherd_core::{Job, Status};
 use xherd_git::Git;
@@ -27,8 +27,67 @@ pub struct StorageReport {
     pub unknown: Vec<UnknownFolder>,
     pub data: DataUse,
     pub repos: FolderUse,
-    /// The current or last cleanup run (filled by the cleanup task).
-    pub cleanup: Option<serde_json::Value>,
+    /// The current or last cleanup run, so a reopened page sees it.
+    pub cleanup: Option<CleanupRun>,
+}
+
+/// Most items one cleanup request may name.
+const CLEANUP_MAX: usize = 200;
+/// How long removing one unknown folder may take.
+const FOLDER_RM_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// `POST /storage/cleanup` (R6, R7, S1, S2).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CleanupRequest {
+    /// Job ids whose worktree is removed.
+    #[serde(default)]
+    pub worktrees: Vec<String>,
+    /// Job ids deleted altogether (wins over `worktrees`).
+    #[serde(default)]
+    pub delete: Vec<String>,
+    /// Unknown folders under `<workspace>/worktrees/<repo>/`.
+    #[serde(default)]
+    pub folders: Vec<String>,
+}
+
+/// One cleanup, run in the background item by item.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupRun {
+    pub started_at: Millis,
+    pub finished_at: Option<Millis>,
+    pub items: Vec<CleanupItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupItem {
+    pub kind: CleanupKind,
+    /// A job id, or a folder's path.
+    pub target: String,
+    /// The job's name, or the folder as `<repo>/<name>`.
+    pub label: String,
+    pub state: ItemState,
+    pub code: Option<&'static str>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CleanupKind {
+    Worktree,
+    Delete,
+    Folder,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ItemState {
+    Pending,
+    Running,
+    Done,
+    Failed,
 }
 
 /// One job in the report (R2, R3, R8).
@@ -228,7 +287,223 @@ impl Daemon {
             code: "internal",
             message: e.to_string(),
         })?;
-        Ok(report)
+        Ok(StorageReport {
+            cleanup: self.cleanup_status(),
+            ..report
+        })
+    }
+
+    /// The current or last cleanup run.
+    pub fn cleanup_status(&self) -> Option<CleanupRun> {
+        self.cleanup.lock().unwrap().clone()
+    }
+
+    /// Start a cleanup in the background (R6, R7, S1, S2): worktrees, then
+    /// deletions, then folders, each checked when its turn comes and failing
+    /// on its own. One run at a time (`cleanup_running`).
+    pub async fn start_cleanup(&self, req: CleanupRequest) -> Result<CleanupRun, ActionError> {
+        let total = req.worktrees.len() + req.delete.len() + req.folders.len();
+        if total == 0 || total > CLEANUP_MAX {
+            return Err(ActionError {
+                code: "bad_cleanup",
+                message: format!("a cleanup names 1 to {CLEANUP_MAX} items, not {total}"),
+            });
+        }
+        let running = || ActionError {
+            code: "cleanup_running",
+            message: "a cleanup is already running".into(),
+        };
+        if self
+            .cleanup_status()
+            .is_some_and(|r| r.finished_at.is_none())
+        {
+            return Err(running());
+        }
+        let names: std::collections::HashMap<String, String> = self
+            .store
+            .list_jobs()
+            .await
+            .map_err(crate::agents::store)?
+            .into_iter()
+            .map(|j| (j.id, j.name))
+            .collect();
+        let job_item = |kind, id: &String| CleanupItem {
+            kind,
+            target: id.clone(),
+            label: names.get(id).cloned().unwrap_or_else(|| id.clone()),
+            state: ItemState::Pending,
+            code: None,
+            message: None,
+        };
+        let mut items: Vec<CleanupItem> = Vec::new();
+        for id in &req.worktrees {
+            if !req.delete.contains(id) && !items.iter().any(|i| &i.target == id) {
+                items.push(job_item(CleanupKind::Worktree, id));
+            }
+        }
+        for id in &req.delete {
+            if !items.iter().any(|i| &i.target == id) {
+                items.push(job_item(CleanupKind::Delete, id));
+            }
+        }
+        for path in &req.folders {
+            if items.iter().any(|i| &i.target == path) {
+                continue;
+            }
+            let p = Path::new(path);
+            let label = match (p.parent().and_then(Path::file_name), p.file_name()) {
+                (Some(repo), Some(name)) => {
+                    format!("{}/{}", repo.to_string_lossy(), name.to_string_lossy())
+                }
+                _ => path.clone(),
+            };
+            items.push(CleanupItem {
+                kind: CleanupKind::Folder,
+                target: path.clone(),
+                label,
+                state: ItemState::Pending,
+                code: None,
+                message: None,
+            });
+        }
+        let run = CleanupRun {
+            started_at: self.clock.now(),
+            finished_at: None,
+            items,
+        };
+        {
+            let mut slot = self.cleanup.lock().unwrap();
+            if slot.as_ref().is_some_and(|r| r.finished_at.is_none()) {
+                return Err(running());
+            }
+            *slot = Some(run.clone());
+        }
+        let d = self.clone();
+        let todo: Vec<(CleanupKind, String)> = run
+            .items
+            .iter()
+            .map(|i| (i.kind, i.target.clone()))
+            .collect();
+        tokio::spawn(async move {
+            for (n, (kind, target)) in todo.into_iter().enumerate() {
+                d.set_item(n, ItemState::Running, None);
+                let res = match kind {
+                    CleanupKind::Worktree => d
+                        .action(&target, UserAction::RemoveWorktree)
+                        .await
+                        .map(drop),
+                    CleanupKind::Delete => d.delete_job(&target).await,
+                    CleanupKind::Folder => d.remove_unknown_folder(&target).await,
+                };
+                match res {
+                    Ok(()) => d.set_item(n, ItemState::Done, None),
+                    Err(e) => {
+                        tracing::warn!(target = %target, code = e.code, error = %e.message, "a cleanup item failed");
+                        d.set_item(n, ItemState::Failed, Some(e));
+                    }
+                }
+            }
+            if let Some(r) = d.cleanup.lock().unwrap().as_mut() {
+                r.finished_at = Some(d.clock.now());
+            }
+        });
+        Ok(run)
+    }
+
+    fn set_item(&self, n: usize, state: ItemState, err: Option<ActionError>) {
+        if let Some(item) = self
+            .cleanup
+            .lock()
+            .unwrap()
+            .as_mut()
+            .and_then(|r| r.items.get_mut(n))
+        {
+            item.state = state;
+            if let Some(e) = err {
+                item.code = Some(e.code);
+                item.message = Some(e.message);
+            }
+        }
+    }
+
+    /// Remove a folder under the worktrees folder that no job points to
+    /// (S2, R9), checked again now: a directory, not a symbolic link,
+    /// exactly two levels under the worktrees folder. A git worktree is
+    /// removed through its repository; anything else, or when git fails,
+    /// is removed as the agents' user.
+    pub async fn remove_unknown_folder(&self, path: &str) -> Result<(), ActionError> {
+        let refuse = |message: String| ActionError {
+            code: "not_allowed",
+            message,
+        };
+        let raw = Path::new(path);
+        let meta = std::fs::symlink_metadata(raw).map_err(|e| refuse(format!("{path}: {e}")))?;
+        if !meta.is_dir() {
+            return Err(refuse(format!("{path} is not a folder")));
+        }
+        let canon = raw
+            .canonicalize()
+            .map_err(|e| refuse(format!("{path}: {e}")))?;
+        let root = self
+            .config
+            .workspace_root()
+            .join("worktrees")
+            .canonicalize()
+            .map_err(|e| refuse(format!("no worktrees folder: {e}")))?;
+        if canon.parent().and_then(Path::parent) != Some(root.as_path()) {
+            return Err(refuse(format!(
+                "{path} is not a folder of {}/<repo>/",
+                root.display()
+            )));
+        }
+        let jobs = self.store.list_jobs().await.map_err(crate::agents::store)?;
+        if let Some(j) = jobs.iter().find(|j| {
+            j.workdir.as_deref().is_some_and(|w| {
+                let w = Path::new(w);
+                w == canon || w.canonicalize().is_ok_and(|c| c == canon)
+            })
+        }) {
+            return Err(refuse(format!("{path} is the worktree of {}", j.name)));
+        }
+
+        if std::fs::symlink_metadata(canon.join(".git")).is_ok_and(|m| m.is_file()) {
+            let git = Git::new("git");
+            let removed = match git
+                .run(
+                    &canon,
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                )
+                .await
+            {
+                Ok(common) => git
+                    .worktree_remove(Path::new(common.trim()), &canon, true)
+                    .await
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            match removed {
+                Ok(()) if !canon.exists() => return Ok(()),
+                Ok(()) => {}
+                Err(e) => {
+                    tracing::info!(path = %canon.display(), error = %e, "git did not remove the folder; removing it as a plain folder")
+                }
+            }
+        }
+        let mut cmd = xherd_core::exec::Cmd::new(["rm", "-rf", "--"])
+            .timeout(FOLDER_RM_TIMEOUT)
+            .as_agent();
+        cmd.argv.push(canon.to_string_lossy().into_owned());
+        let out = xherd_core::exec::run(cmd).await.map_err(|e| ActionError {
+            code: "io",
+            message: e.to_string(),
+        })?;
+        if !out.success() || canon.exists() {
+            return Err(ActionError {
+                code: "io",
+                message: format!("{} was not removed: {}", canon.display(), out.stderr.trim()),
+            });
+        }
+        Ok(())
     }
 }
 

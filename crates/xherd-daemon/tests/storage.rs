@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use xherd_core::paths::Paths;
 use xherd_core::{Job, Status};
+use xherd_daemon::storage::{CleanupKind, CleanupRequest, ItemState};
 use xherd_daemon::*;
 use xherd_store::Store;
 
@@ -291,4 +292,146 @@ async fn delete_job_removes_worktree_row_and_logs() {
     })
     .unwrap();
     assert_eq!(v, serde_json::json!({"type": "job-deleted", "jobId": "j1"}));
+}
+
+#[tokio::test]
+async fn cleanup_runs_in_the_background_item_by_item() {
+    let t = setup().await;
+    let paths = Paths::at(t.home.path());
+    let ws = t._ws.path().to_path_buf();
+    let repo = ws.join("repos/acme");
+    let wts = ws.join("worktrees/acme");
+    // A git worktree no job knows: removed through its repository.
+    let orphan = wts.join("orphan");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "orphan",
+            orphan.to_str().unwrap(),
+        ],
+    );
+    let outside = tempfile::tempdir().unwrap();
+    let clean_wt = wts.join("clean");
+
+    // Nothing, or too much, is refused.
+    let e =
+        t.d.start_cleanup(CleanupRequest::default())
+            .await
+            .unwrap_err();
+    assert_eq!(e.code, "bad_cleanup");
+
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let run =
+        t.d.start_cleanup(CleanupRequest {
+            // `done` is in both lists: it is deleted.
+            worktrees: vec![t.id("clean").into(), t.id("done").into()],
+            delete: vec![
+                t.id("done").into(),
+                t.id("gone").into(),
+                t.id("live").into(),
+            ],
+            folders: vec![
+                s(&wts.join("stray")),
+                s(&orphan),
+                s(&wts.join("link")),
+                s(&clean_wt),
+                s(outside.path()),
+            ],
+        })
+        .await
+        .unwrap();
+    let kinds: Vec<(CleanupKind, &str)> = run
+        .items
+        .iter()
+        .map(|i| (i.kind, i.label.as_str()))
+        .collect();
+    assert_eq!(
+        kinds[..4],
+        [
+            (CleanupKind::Worktree, "clean"),
+            (CleanupKind::Delete, "done"),
+            (CleanupKind::Delete, "gone"),
+            (CleanupKind::Delete, "live"),
+        ]
+    );
+    assert_eq!(kinds[4], (CleanupKind::Folder, "acme/stray"));
+    assert_eq!(run.items.len(), 9);
+
+    // One at a time.
+    let e =
+        t.d.start_cleanup(CleanupRequest {
+            delete: vec![t.id("clean").into()],
+            ..Default::default()
+        })
+        .await;
+    if let Err(e) = e {
+        assert_eq!(e.code, "cleanup_running");
+    } else {
+        panic!("a second run started while one was running");
+    }
+
+    let run = loop {
+        let r = t.d.cleanup_status().unwrap();
+        if r.finished_at.is_some() {
+            break r;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    let state = |target: &str| {
+        let i = run.items.iter().find(|i| i.target == target).unwrap();
+        (i.state, i.code)
+    };
+    assert_eq!(state(t.id("clean")), (ItemState::Done, None));
+    assert_eq!(state(t.id("done")), (ItemState::Done, None));
+    assert_eq!(state(t.id("gone")), (ItemState::Done, None));
+    assert_eq!(
+        state(t.id("live")),
+        (ItemState::Failed, Some("not_allowed"))
+    );
+    assert_eq!(state(&s(&wts.join("stray"))), (ItemState::Done, None));
+    assert_eq!(state(&s(&orphan)), (ItemState::Done, None));
+    // A symbolic link, a job's worktree (even once removed by this run) and a
+    // folder outside the worktrees folder are refused.
+    assert_eq!(state(&s(&wts.join("link"))).0, ItemState::Failed);
+    assert_eq!(state(&s(&clean_wt)).0, ItemState::Failed);
+    assert_eq!(
+        state(&s(outside.path())),
+        (ItemState::Failed, Some("not_allowed"))
+    );
+    assert!(outside.path().exists());
+    assert!(std::fs::symlink_metadata(wts.join("link")).is_ok());
+
+    assert!(!clean_wt.exists() && !wts.join("stray").exists() && !orphan.exists());
+    let listed = std::process::Command::new("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&listed.stdout).contains("orphan"));
+    assert!(!paths.chat_dir(t.id("gone")).exists());
+    let left: Vec<String> =
+        t.d.store
+            .list_jobs()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|j| j.name)
+            .collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+    let clean = t.d.action(t.id("clean"), UserAction::Get).await.unwrap();
+    assert!(clean.worktree_removed_at.is_some());
+    let events = t.d.store.events(t.id("clean"), 100).await.unwrap();
+    assert!(events.iter().any(|e| e.kind == "worktree-removed"));
+
+    // The report carries the last run; a new run may start now.
+    let r = t.d.storage_report().await.unwrap();
+    assert!(r.cleanup.unwrap().finished_at.is_some());
+    let v = serde_json::to_value(&run).unwrap();
+    assert_eq!(v["items"][3]["state"], "failed");
+    assert_eq!(v["items"][3]["kind"], "delete");
+    assert!(v["startedAt"].is_number());
 }
