@@ -58,6 +58,8 @@ describe('DEVICE_JOB_ACTIONS', () => {
       'push',
       'pick-flow',
       'promote',
+      'memory-accept',
+      'memory-dismiss',
     ]);
   });
 });

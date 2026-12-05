@@ -655,7 +655,7 @@ fn origin_local(headers: &HeaderMap) -> bool {
 }
 
 /// The job actions a paired device may run (R5).
-const DEVICE_ACTIONS: [&str; 13] = [
+const DEVICE_ACTIONS: [&str; 15] = [
     "send",
     "ask",
     "finish",
@@ -669,6 +669,8 @@ const DEVICE_ACTIONS: [&str; 13] = [
     "push",
     "pick-flow",
     "promote",
+    "memory-accept",
+    "memory-dismiss",
 ];
 
 /// What the UI needs of the config to show jobs and fill the New job form; a
