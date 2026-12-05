@@ -43,7 +43,12 @@
       "api": {
         "base": "https://{host}/api/v4",
         "user": {
-          "path": "/user"
+          "path": "/user",
+          "account": {
+            "login": "username",
+            "name": ["name"],
+            "email": ["commit_email", "public_email", "email"]
+          }
         }
       }
     }
