@@ -9,7 +9,8 @@ use xherd_core::{Job, Status};
 use xherd_git::Git;
 
 use crate::Daemon;
-use crate::actor::ActionError;
+use crate::actor::{ActionError, UserAction};
+use crate::support::Change;
 
 /// How long one report may walk folders before it answers with what it has (R5).
 const REPORT_DEADLINE: Duration = Duration::from_secs(30);
@@ -228,6 +229,45 @@ impl Daemon {
             message: e.to_string(),
         })?;
         Ok(report)
+    }
+}
+
+impl Daemon {
+    /// Delete an ended job altogether (S1): its worktree if still there, its
+    /// actor, its store row (events, notes, approvals) and its chat and
+    /// action logs. The branch, the work log and budgets are kept.
+    pub async fn delete_job(&self, who: &str) -> Result<(), ActionError> {
+        let job = self.action(who, UserAction::Get).await?;
+        if !ended(job.status) {
+            return Err(ActionError {
+                code: "not_allowed",
+                message: format!(
+                    "{} is {}: only a done or cancelled job can be deleted",
+                    job.name, job.status
+                ),
+            });
+        }
+        if job.worktree_removed_at.is_none() && job.workdir.is_some() {
+            self.action(&job.id, UserAction::RemoveWorktree).await?;
+        }
+        // The actor stops before the row goes, or it would save it again.
+        self.sup.forget(&job.id).await?;
+        self.store
+            .delete_job(&job.id)
+            .await
+            .map_err(crate::agents::store)?;
+        for dir in [
+            self.paths.chat_dir(&job.id),
+            self.paths.root.join("action-logs").join(&job.id),
+        ] {
+            if let Err(e) = std::fs::remove_dir_all(&dir)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(job = %job.name, path = %dir.display(), error = %e, "removing a deleted job's logs failed");
+            }
+        }
+        let _ = self.hub.send(Change::JobDeleted { job_id: job.id });
+        Ok(())
     }
 }
 

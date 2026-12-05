@@ -47,6 +47,8 @@ pub enum SupMsg {
     Reconcile(Vec<String>, bool),
     /// A saved agent's `maxLiveJobs` (R16); `None` once the agent is gone.
     AgentLimit(String, Option<usize>),
+    /// Retire a job's actor and drop its entry, before the job is deleted (S1).
+    Forget(String, oneshot::Sender<Result<(), ActionError>>),
 }
 
 #[derive(Clone)]
@@ -123,6 +125,16 @@ impl SupervisorHandle {
 
     pub fn reconcile(&self, alive: Vec<String>, recover: bool) {
         let _ = self.tx.send(SupMsg::Reconcile(alive, recover));
+    }
+
+    /// Stop a job's actor and forget the job (S1); the actor refuses unless
+    /// the job ended and its worktree is gone.
+    pub async fn forget(&self, id: &str) -> Result<(), ActionError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SupMsg::Forget(id.to_string(), tx))
+            .map_err(|_| gone())?;
+        rx.await.map_err(|_| gone())?
     }
 
     /// Tell the supervisor an agent's live-job limit (R16).
@@ -343,6 +355,28 @@ impl Supervisor {
                     }
                 }
             }
+            SupMsg::Forget(id, reply) => match self.agents.get(&id) {
+                Some(e) => {
+                    let (tx, rx) = oneshot::channel();
+                    let _ = e.tx.send(Msg::Retire(tx));
+                    let sup = self.env.sup.clone();
+                    // Never wait on an actor here: the entry goes when its
+                    // `Retired` event comes back.
+                    tokio::spawn(async move {
+                        let res = rx.await.unwrap_or_else(|_| Err(gone()));
+                        if res.is_ok() {
+                            let _ = sup.send(SupEvent::Retired { id });
+                        }
+                        let _ = reply.send(res);
+                    });
+                }
+                None => {
+                    let _ = reply.send(Err(ActionError {
+                        code: "unknown_job",
+                        message: format!("no job {id:?}"),
+                    }));
+                }
+            },
             SupMsg::AgentLimit(id, limit) => {
                 match limit {
                     Some(n) => self.agent_limits.insert(id, n),
@@ -369,6 +403,11 @@ impl Supervisor {
                 if let Some(e) = self.agents.get_mut(&id) {
                     e.agent = agent;
                 }
+                return;
+            }
+            SupEvent::Retired { id } => {
+                self.agents.remove(&id);
+                self.starting.remove(&id);
                 return;
             }
         };

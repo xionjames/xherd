@@ -52,6 +52,10 @@ pub enum Change {
     Job {
         job: Box<Job>,
     },
+    /// A job was deleted (S1); clients drop it.
+    JobDeleted {
+        job_id: String,
+    },
     /// `kind` (`gate`, `blocked`, `idle`…) tells which notification a new one
     /// replaces: one per agent and kind (spec §16.3).
     Notify {

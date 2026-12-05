@@ -237,3 +237,58 @@ async fn report_lists_unknown_folders_and_xherd_data() {
     assert!(v["measuredAt"].is_number());
     assert!(v["cleanup"].is_null());
 }
+
+#[tokio::test]
+async fn delete_job_removes_worktree_row_and_logs() {
+    let t = setup().await;
+    let mut hub = t.d.hub.subscribe();
+    let paths = Paths::at(t.home.path());
+    let done_wt = PathBuf::from(
+        t.d.action(t.id("done"), UserAction::Get)
+            .await
+            .unwrap()
+            .workdir
+            .unwrap(),
+    );
+
+    // A job that has not ended is refused, and nothing is touched.
+    let e = t.d.delete_job(t.id("live")).await.unwrap_err();
+    assert_eq!(e.code, "not_allowed");
+
+    // Done with its worktree on disk: the worktree goes first.
+    t.d.delete_job(t.id("done")).await.unwrap();
+    assert!(!done_wt.exists());
+    // Done, worktree already removed: the chat and action logs go.
+    t.d.delete_job(t.id("gone")).await.unwrap();
+    assert!(!paths.chat_dir(t.id("gone")).exists());
+    assert!(!paths.root.join("action-logs").join(t.id("gone")).exists());
+
+    let left: Vec<String> =
+        t.d.store
+            .list_jobs()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|j| j.name)
+            .collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.contains(&"live".to_string()) && left.contains(&"clean".to_string()));
+    // The supervisor forgot them too.
+    let e = t.d.action(t.id("done"), UserAction::Get).await.unwrap_err();
+    assert_eq!(e.code, "unknown_job");
+    let e = t.d.delete_job(t.id("gone")).await.unwrap_err();
+    assert_eq!(e.code, "unknown_job");
+
+    let mut deleted = Vec::new();
+    while let Ok(c) = hub.try_recv() {
+        if let support::Change::JobDeleted { job_id } = c {
+            deleted.push(job_id);
+        }
+    }
+    assert_eq!(deleted, [t.id("done"), t.id("gone")]);
+    let v = serde_json::to_value(support::Change::JobDeleted {
+        job_id: "j1".into(),
+    })
+    .unwrap();
+    assert_eq!(v, serde_json::json!({"type": "job-deleted", "jobId": "j1"}));
+}
