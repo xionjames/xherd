@@ -41,6 +41,7 @@ pub mod scheduler;
 pub mod security;
 pub mod settings;
 pub mod skills;
+pub mod storage;
 pub mod supervisor;
 pub mod support;
 pub mod tickets;
@@ -301,6 +302,8 @@ pub struct Daemon {
     /// The host plugins, as the actors have them (a failed check's log is
     /// fetched here, outside the actor).
     pub hosts: Vec<Arc<xherd_plugin::host::Host>>,
+    /// The current or last storage cleanup (memory only, one at a time).
+    pub cleanup: Arc<std::sync::Mutex<Option<storage::CleanupRun>>>,
 }
 
 /// A failed check's log for the UI (R3): the tail, or why there is none.
@@ -556,6 +559,7 @@ impl Daemon {
             chat: chat_hubs,
             runtimes,
             hosts,
+            cleanup: Arc::default(),
         };
         // A host removed while the daemon was down loses its sessions (R4a).
         d.revoke_untrusted_sessions().await?;

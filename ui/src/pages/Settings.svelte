@@ -10,6 +10,7 @@
   import GitIdentity from '../components/GitIdentity.svelte';
   import GitHosts from '../components/GitHosts.svelte';
   import Backups from '../components/Backups.svelte';
+  import Storage from '../components/Storage.svelte';
   import Devices from '../components/Devices.svelte';
   import Profiles from '../components/Profiles.svelte';
   import OpenIn from '../components/OpenIn.svelte';
@@ -24,7 +25,7 @@
   import { MODE_HINT, modes, type PermissionMode } from '../lib/modes';
   import { runtimes, runtimeLabel } from '../lib/runtimes';
 
-  const TABS = ['general', 'remote', 'gates', 'notifications', 'openin', 'git', 'profiles', 'backups', 'plugins', 'about'];
+  const TABS = ['general', 'remote', 'gates', 'notifications', 'openin', 'git', 'profiles', 'backups', 'storage', 'plugins', 'about'];
   const tab = $derived(TABS.find((t) => t === route.query.get('tab')) ?? 'general');
   const broken = $derived(app.state?.brokenPlugins ?? []);
 
@@ -104,7 +105,7 @@
       restarting = false;
     }
   }
-  const TAB_LABEL: Record<string, string> = { general: 'General', remote: 'Remote access', gates: 'Gates & autonomy', notifications: 'Notifications', openin: 'Open in', git: 'Git access', profiles: 'Repo profiles', backups: 'Backups', plugins: 'Plugins', about: 'About' };
+  const TAB_LABEL: Record<string, string> = { general: 'General', remote: 'Remote access', gates: 'Gates & autonomy', notifications: 'Notifications', openin: 'Open in', git: 'Git access', profiles: 'Repo profiles', backups: 'Backups', storage: 'Storage', plugins: 'Plugins', about: 'About' };
   const tabItems = $derived(TABS.map((t) => ({
     id: t, label: TAB_LABEL[t], href: href('/settings', t === 'general' ? {} : { tab: t }),
     badge: t === 'plugins' && broken.length ? { n: `${broken.length} error${broken.length > 1 ? 's' : ''}`, tone: 'h' as const } : undefined,
@@ -133,6 +134,8 @@
     <Profiles />
   {:else if tab === 'backups'}
     <Backups />
+  {:else if tab === 'storage'}
+    <Storage />
   {:else if tab === 'about'}
     <Panel title="About xherd">
       <dl class="kv">

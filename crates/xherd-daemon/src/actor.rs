@@ -53,6 +53,10 @@ pub enum Msg {
         generation: u64,
         result: WorkResult,
     },
+    /// Before the job is deleted (S1): refused unless it ended and its
+    /// worktree is gone; on `Ok` the actor has revoked its tokens and stops,
+    /// so it never saves the job again.
+    Retire(oneshot::Sender<Result<(), ActionError>>),
 }
 
 /// What a job needs to move to another flow, resolved by the daemon (it needs
@@ -470,6 +474,10 @@ pub enum SupEvent {
     ActionsRunning {
         id: String,
         running: bool,
+    },
+    /// The job's actor retired (S1): the supervisor forgets the job.
+    Retired {
+        id: String,
     },
 }
 
@@ -963,6 +971,14 @@ impl Actor {
                     }
                     self.on_work(result).await;
                 }
+                Msg::Retire(reply) => {
+                    let res = self.retire().await;
+                    let ok = res.is_ok();
+                    let _ = reply.send(res);
+                    if ok {
+                        return;
+                    }
+                }
             }
         }
     }
@@ -1259,6 +1275,33 @@ impl Actor {
         }
         self.revoke_tokens().await;
         self.delivery = None;
+    }
+
+    /// S1: only an ended job without a worktree or a running action retires.
+    async fn retire(&mut self) -> Result<(), ActionError> {
+        if !matches!(self.job.status, Status::Done | Status::Cancelled) {
+            return Err(refuse(
+                "not_allowed",
+                format!(
+                    "{} is {}: only a done or cancelled job can be deleted",
+                    self.job.name, self.job.status
+                ),
+            ));
+        }
+        if self.job.worktree_removed_at.is_none() && self.job.workdir.is_some() {
+            return Err(refuse(
+                "not_allowed",
+                format!("{} still has its worktree", self.job.name),
+            ));
+        }
+        if self.actions_running {
+            return Err(refuse(
+                "not_allowed",
+                format!("an action of {} is running", self.job.name),
+            ));
+        }
+        self.revoke_tokens().await;
+        Ok(())
     }
 
     async fn revoke_tokens(&self) {

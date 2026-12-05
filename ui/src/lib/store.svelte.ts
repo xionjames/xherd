@@ -54,11 +54,17 @@ export function upsertJob(a: Job) {
   settle(a);
 }
 
+/** A deleted job (`job-deleted`) leaves the state. */
+function dropJob(id: string) {
+  const s = app.state;
+  if (s) s.jobs = s.jobs.filter((x) => x.id !== id);
+}
+
 export function jobByName(idOrName: string): Job | undefined {
   return app.state?.jobs.find((a) => a.id === idOrName || a.name === idOrName);
 }
 
-type WsMsg = { type: 'job'; job: Job } | { type: 'agents' } | { type: 'checks' } | { type: 'notify'; jobId: string; kind: string; text: string };
+type WsMsg = { type: 'job'; job: Job } | { type: 'job-deleted'; jobId: string } | { type: 'agents' } | { type: 'checks' } | { type: 'notify'; jobId: string; kind: string; text: string };
 
 let retry = 500;
 let opened = false;
@@ -85,6 +91,7 @@ function connect() {
   ws.onmessage = (ev) => {
     const m = JSON.parse(ev.data) as WsMsg;
     if (m.type === 'job') upsertJob(m.job);
+    else if (m.type === 'job-deleted') dropJob(m.jobId);
     else if (m.type === 'agents') reloadAgents();
     else if (m.type === 'checks') loadChecks().catch((e) => console.error('checks', e));
     else if (m.type === 'notify') addNotice(m.jobId, m.kind, m.text);
