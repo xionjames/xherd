@@ -199,6 +199,19 @@ pub struct Mapper {
     pub prefix: Option<String>,
     pub tools: BTreeMap<String, ToolMeta>,
     pub questions: BTreeMap<String, Vec<Question>>,
+    /// Which transcript format [`Mapper::line`] reads.
+    pub format: Format,
+}
+
+/// The transcript formats the mapper reads (the core side of the runtime
+/// manifest's `chat.format`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Format {
+    /// `claude-jsonl`: Claude Code's session transcript.
+    #[default]
+    Claude,
+    /// `codex-jsonl`: Codex's rollout file.
+    Codex,
 }
 
 impl Mapper {
@@ -209,10 +222,21 @@ impl Mapper {
         }
     }
 
-    /// The bodies one `claude-jsonl` transcript line gives (none for a line
-    /// that is not chat).
+    /// A mapper for another transcript format.
+    pub fn with_format(prefix: Option<String>, format: Format) -> Mapper {
+        Mapper {
+            format,
+            ..Mapper::new(prefix)
+        }
+    }
+
+    /// The bodies one transcript line gives (none for a line that is not
+    /// chat).
     pub fn line(&mut self, line: &str) -> Vec<ChatBody> {
-        claude::map(line, self)
+        match self.format {
+            Format::Claude => claude::map(line, self),
+            Format::Codex => codex::map(line, self),
+        }
     }
 
     /// Drops ids whose events were folded out of the log.
@@ -531,6 +555,229 @@ mod claude {
     }
 }
 
+/// The `codex-jsonl` format: Codex's rollout file, one `{type, payload}`
+/// record per line (R2). Messages and tool calls come from `response_item`
+/// records only: the `event_msg` copies of the same messages are skipped, so
+/// nothing is shown twice. Developer and system messages, context injected
+/// as user messages, reasoning, world state, turn context and token records
+/// are skipped. A `response_item` this mapper does not know is `Unknown`.
+mod codex {
+    use super::*;
+
+    pub(super) fn map(line: &str, m: &mut Mapper) -> Vec<ChatBody> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return vec![unknown(line)];
+        };
+        match v.get("type").and_then(Value::as_str) {
+            Some("response_item") => match v.get("payload") {
+                Some(p) => response_item(p, m).unwrap_or_else(|| vec![unknown(line)]),
+                None => vec![unknown(line)],
+            },
+            Some("compacted") => vec![ChatBody::Notice {
+                notice: NoticeKind::Compaction,
+                text: "Conversation compacted".to_string(),
+            }],
+            Some(_) => Vec::new(),
+            None => vec![unknown(line)],
+        }
+    }
+
+    fn unknown(line: &str) -> ChatBody {
+        ChatBody::Unknown {
+            raw: head(line, UNKNOWN_MAX).to_string(),
+        }
+    }
+
+    /// The bodies of a `response_item` payload; `None` when its shape is not
+    /// known.
+    fn response_item(p: &Value, m: &mut Mapper) -> Option<Vec<ChatBody>> {
+        let text = |k: &str| p.get(k).and_then(Value::as_str);
+        match text("type")? {
+            "message" => Some(message(p, m)),
+            "function_call" => {
+                let args = text("arguments")
+                    .and_then(|a| serde_json::from_str::<Value>(a).ok())
+                    .unwrap_or(Value::Null);
+                call(text("name")?, text("call_id")?, &args, m)
+            }
+            "custom_tool_call" => {
+                let input = text("input").unwrap_or("");
+                call(
+                    text("name")?,
+                    text("call_id")?,
+                    &Value::String(input.to_string()),
+                    m,
+                )
+            }
+            "local_shell_call" => {
+                let args = p.get("action").cloned().unwrap_or(Value::Null);
+                call("shell", text("call_id")?, &args, m)
+            }
+            "function_call_output" | "custom_tool_call_output" => {
+                Some(output(p, text("call_id")?, m))
+            }
+            "reasoning" | "additional_tools" => Some(Vec::new()),
+            _ => None,
+        }
+    }
+
+    fn message(p: &Value, m: &Mapper) -> Vec<ChatBody> {
+        let role = p.get("role").and_then(Value::as_str).unwrap_or("");
+        let text = p
+            .get("content")
+            .and_then(Value::as_array)
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter_map(|b| b.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default();
+        if text.trim().is_empty() {
+            return Vec::new();
+        }
+        match role {
+            "assistant" => vec![ChatBody::Assistant { text }],
+            "user" if !injected(&text) => {
+                let xherd = m
+                    .prefix
+                    .as_deref()
+                    .is_some_and(|p| !p.is_empty() && text.trim_start().starts_with(p));
+                vec![ChatBody::User {
+                    source: if xherd { Source::Xherd } else { Source::User },
+                    text,
+                }]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Context Codex adds as user messages (AGENTS.md, environment, skill
+    /// lists): a tag-wrapped block or the AGENTS.md heading.
+    fn injected(text: &str) -> bool {
+        let t = text.trim_start();
+        t.starts_with('<') || t.starts_with("# AGENTS.md instructions")
+    }
+
+    /// A tool call, or the plan.
+    fn call(name: &str, id: &str, args: &Value, m: &mut Mapper) -> Option<Vec<ChatBody>> {
+        if name == "update_plan" {
+            let items = args
+                .get("plan")
+                .and_then(Value::as_array)
+                .map(|plan| plan.iter().map(plan_item).collect())
+                .unwrap_or_default();
+            return Some(vec![ChatBody::Plan { items }]);
+        }
+        let (summary, path) = describe(name, args);
+        let meta = ToolMeta {
+            name: name.to_string(),
+            summary,
+            path,
+        };
+        m.tools.insert(id.to_string(), meta.clone());
+        Some(vec![ChatBody::Tool {
+            id: id.to_string(),
+            name: meta.name,
+            summary: meta.summary,
+            status: ToolStatus::Running,
+            result: None,
+            path: meta.path,
+        }])
+    }
+
+    /// The one-line summary of a call and the file it edits, when known.
+    fn describe(name: &str, args: &Value) -> (String, Option<String>) {
+        if name == "apply_patch" {
+            let patch = args
+                .as_str()
+                .or_else(|| args.get("input").and_then(Value::as_str))
+                .unwrap_or("");
+            let path = patch.lines().find_map(|l| {
+                ["*** Update File: ", "*** Add File: ", "*** Delete File: "]
+                    .iter()
+                    .find_map(|p| l.strip_prefix(p))
+            });
+            let summary = path.map_or("apply_patch".to_string(), |p| format!("Patch {p}"));
+            return (cut(&summary, SUMMARY_MAX), path.map(str::to_string));
+        }
+        let command = match args.get("command").or_else(|| args.get("cmd")) {
+            Some(Value::String(s)) => Some(s.clone()),
+            // `["bash", "-lc", "cargo test"]` is shown as the script.
+            Some(Value::Array(a)) => {
+                let words: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+                match words.as_slice() {
+                    [_, flag, script] if flag.ends_with('c') => Some((*script).to_string()),
+                    _ => Some(words.join(" ")),
+                }
+            }
+            _ => None,
+        };
+        let summary = match command {
+            Some(c) if !c.trim().is_empty() => {
+                format!("Shell: {}", c.trim().lines().next().unwrap_or(""))
+            }
+            _ => name.to_string(),
+        };
+        (cut(&summary, SUMMARY_MAX), None)
+    }
+
+    /// A tool's output: the finished tool. Nothing when its call is not in
+    /// the log.
+    fn output(p: &Value, id: &str, m: &Mapper) -> Vec<ChatBody> {
+        let Some(meta) = m.tools.get(id) else {
+            return Vec::new();
+        };
+        let mut failed = false;
+        let mut text = match p.get("output") {
+            Some(Value::String(s)) => s.clone(),
+            Some(o) => {
+                failed = o.get("success").and_then(Value::as_bool) == Some(false);
+                o.get("content")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            }
+            None => String::new(),
+        };
+        // Codex's shell tool answers `{"output": "...", "metadata": {"exit_code": 0}}`.
+        if let Ok(inner) = serde_json::from_str::<Value>(&text)
+            && let Some(out) = inner.get("output").and_then(Value::as_str)
+        {
+            failed |= inner
+                .pointer("/metadata/exit_code")
+                .and_then(Value::as_i64)
+                .is_some_and(|c| c != 0);
+            text = out.to_string();
+        }
+        vec![ChatBody::Tool {
+            id: id.to_string(),
+            name: meta.name.clone(),
+            summary: meta.summary.clone(),
+            status: if failed {
+                ToolStatus::Error
+            } else {
+                ToolStatus::Ok
+            },
+            result: (!text.is_empty()).then(|| head(&text, RESULT_MAX).to_string()),
+            path: meta.path.clone(),
+        }]
+    }
+
+    fn plan_item(item: &Value) -> PlanItem {
+        let text = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("");
+        PlanItem {
+            text: text("step").to_string(),
+            status: match text("status") {
+                "in_progress" => PlanStatus::InProgress,
+                "completed" => PlanStatus::Completed,
+                _ => PlanStatus::Pending,
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -830,6 +1077,142 @@ mod tests {
         let long = summary("Bash", &json!({"command":"x".repeat(500)}));
         assert_eq!(long.chars().count(), SUMMARY_MAX);
         assert!(long.ends_with('…'));
+    }
+
+    const CODEX: &str = include_str!("../tests/fixtures/codex-rollout.jsonl");
+
+    fn codex_run(prefix: Option<&str>) -> Vec<ChatBody> {
+        let mut m = Mapper::with_format(prefix.map(str::to_string), Format::Codex);
+        CODEX.lines().flat_map(|l| m.line(l)).collect()
+    }
+
+    #[test]
+    fn the_codex_rollout_gives_messages_tools_and_plan() {
+        let bodies = codex_run(Some("$xherd-"));
+        let unknown = bodies
+            .iter()
+            .filter(|b| matches!(b, ChatBody::Unknown { .. }))
+            .count();
+        assert_eq!(unknown, 2, "the hologram record and the unreadable line");
+        let shown: Vec<ChatBody> = bodies
+            .into_iter()
+            .filter(|b| !matches!(b, ChatBody::Unknown { .. }))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                ChatBody::User {
+                    text: "$xherd-next".into(),
+                    source: Source::Xherd,
+                },
+                ChatBody::Assistant {
+                    text: "Starting T01.".into()
+                },
+                tool(
+                    "call_1",
+                    "shell",
+                    "Shell: cargo test",
+                    ToolStatus::Running,
+                    None,
+                    None
+                ),
+                tool(
+                    "call_1",
+                    "shell",
+                    "Shell: cargo test",
+                    ToolStatus::Ok,
+                    Some("test result: ok. 3 passed"),
+                    None
+                ),
+                tool(
+                    "call_2",
+                    "shell",
+                    "Shell: cargo clippy",
+                    ToolStatus::Running,
+                    None,
+                    None
+                ),
+                tool(
+                    "call_2",
+                    "shell",
+                    "Shell: cargo clippy",
+                    ToolStatus::Error,
+                    Some("error: boom"),
+                    None
+                ),
+                tool(
+                    "call_3",
+                    "apply_patch",
+                    "Patch src/a.rs",
+                    ToolStatus::Running,
+                    None,
+                    Some("src/a.rs")
+                ),
+                tool(
+                    "call_3",
+                    "apply_patch",
+                    "Patch src/a.rs",
+                    ToolStatus::Ok,
+                    Some("Success. Updated the following files:\nM src/a.rs"),
+                    Some("src/a.rs")
+                ),
+                ChatBody::Plan {
+                    items: vec![
+                        PlanItem {
+                            text: "Write the mapper".into(),
+                            status: PlanStatus::InProgress
+                        },
+                        PlanItem {
+                            text: "Test it".into(),
+                            status: PlanStatus::Pending
+                        },
+                        PlanItem {
+                            text: "Read the design".into(),
+                            status: PlanStatus::Completed
+                        },
+                    ]
+                },
+                ChatBody::Assistant {
+                    text: "Done.".into()
+                },
+                ChatBody::Notice {
+                    notice: NoticeKind::Compaction,
+                    text: "Conversation compacted".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_codex_message_is_the_users_without_the_prefix() {
+        let bodies = codex_run(None);
+        assert!(matches!(
+            bodies[0],
+            ChatBody::User {
+                source: Source::User,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn codex_records_that_are_not_chat_are_skipped() {
+        let mut m = Mapper::with_format(None, Format::Codex);
+        for line in [
+            json!({"type":"session_meta","payload":{}}),
+            json!({"type":"event_msg","payload":{"type":"turn_aborted"}}),
+            json!({"type":"turn_context","payload":{}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"rules"}]}}),
+            json!({"type":"response_item","payload":{"type":"reasoning"}}),
+        ] {
+            assert_eq!(m.line(&line.to_string()), vec![], "{line}");
+        }
+        let no_type = json!({"payload":{}}).to_string();
+        assert!(matches!(m.line(&no_type)[..], [ChatBody::Unknown { .. }]));
+        let no_id =
+            json!({"type":"response_item","payload":{"type":"function_call","name":"shell"}})
+                .to_string();
+        assert!(matches!(m.line(&no_id)[..], [ChatBody::Unknown { .. }]));
     }
 
     #[test]
