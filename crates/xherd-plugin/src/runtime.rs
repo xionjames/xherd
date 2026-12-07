@@ -748,6 +748,75 @@ pub struct Allow {
     pub read_dirs: Vec<String>,
 }
 
+/// The checks every permission-mode table passes, `data.terminal`'s and
+/// `data.acp`'s alike: known modes, explicit flags, plain variable names.
+fn check_modes(name: &str, modes: &BTreeMap<String, ModeArgs>) -> Result<(), String> {
+    for (mode, a) in modes {
+        if !PERMISSION_MODES.contains(&mode.as_str()) {
+            return Err(format!(
+                "runtime {name}: unknown permission mode {mode:?} (modes: {})",
+                PERMISSION_MODES.join(", ")
+            ));
+        }
+        if a.args.is_empty() && a.env.is_empty() {
+            return Err(format!(
+                "runtime {name}: permission mode {mode} needs explicit flags (the runtime's default may change)"
+            ));
+        }
+        let plain = |k: &String| {
+            !k.is_empty()
+                && k.chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        };
+        if let Some(k) = a.env.keys().find(|k| !plain(k)) {
+            return Err(format!(
+                "runtime {name}: permission mode {mode}: variable name {k:?} is not A-Z, 0-9, _"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `data.acp` of a runtime plugin: the runtime driven over the Agent Client
+/// Protocol instead of a tmux session (R4). Without it the runtime has no ACP
+/// driver.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Acp {
+    /// The agent's argv (`["opencode", "acp"]`).
+    pub command: Vec<String>,
+    /// Mode name → extra arguments (and variables), as `data.terminal`'s.
+    #[serde(default)]
+    pub permission_modes: BTreeMap<String, ModeArgs>,
+}
+
+impl Acp {
+    /// The runtime's `data.acp`, or `None` when it declares none.
+    pub fn of(m: &Manifest) -> Result<Option<Acp>, String> {
+        let Some(v) = m.data.get("acp") else {
+            return Ok(None);
+        };
+        let a: Acp = serde_json::from_value(v.clone())
+            .map_err(|e| format!("runtime {}: acp: {e}", m.name))?;
+        if a.command.is_empty() {
+            return Err(format!("runtime {}: acp: empty command", m.name));
+        }
+        check_modes(&m.name, &a.permission_modes)?;
+        let terminal = Terminal::of(m)?;
+        if let Some(mode) = a
+            .permission_modes
+            .keys()
+            .find(|k| !terminal.permission_modes.contains_key(*k))
+        {
+            return Err(format!(
+                "runtime {}: acp: permission mode {mode} is not one of the terminal's",
+                m.name
+            ));
+        }
+        Ok(Some(a))
+    }
+}
+
 impl Terminal {
     pub fn of(m: &Manifest) -> Result<Terminal, String> {
         let t: Terminal = m
@@ -761,32 +830,7 @@ impl Terminal {
         if t.launch.is_empty() {
             return Err(format!("runtime {}: empty launch argv", m.name));
         }
-        for (mode, a) in &t.permission_modes {
-            if !PERMISSION_MODES.contains(&mode.as_str()) {
-                return Err(format!(
-                    "runtime {}: unknown permission mode {mode:?} (modes: {})",
-                    m.name,
-                    PERMISSION_MODES.join(", ")
-                ));
-            }
-            if a.args.is_empty() && a.env.is_empty() {
-                return Err(format!(
-                    "runtime {}: permission mode {mode} needs explicit flags (the runtime's default may change)",
-                    m.name
-                ));
-            }
-            let plain = |k: &String| {
-                !k.is_empty()
-                    && k.chars()
-                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-            };
-            if let Some(k) = a.env.keys().find(|k| !plain(k)) {
-                return Err(format!(
-                    "runtime {}: permission mode {mode}: variable name {k:?} is not A-Z, 0-9, _",
-                    m.name
-                ));
-            }
-        }
+        check_modes(&m.name, &t.permission_modes)?;
         if let Some(h) = &t.hooks
             && h.format == HookFormat::OpencodePlugin
             && let Some(e) = h
@@ -1227,6 +1271,56 @@ mod tests {
             .find(|m| m.name == "opencode")
             .unwrap();
         assert!(Terminal::of(&m).unwrap().chat.is_none());
+    }
+
+    #[test]
+    fn opencode_declares_acp_and_it_is_checked() {
+        // R4
+        let m = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "opencode")
+            .unwrap();
+        let a = Acp::of(&m).unwrap().unwrap();
+        assert_eq!(a.command, ["opencode", "acp"]);
+        let t = Terminal::of(&m).unwrap();
+        let keys = |m: &BTreeMap<String, ModeArgs>| m.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(keys(&a.permission_modes), keys(&t.permission_modes));
+        assert!(a.permission_modes["all"].args.is_empty());
+        let claude = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "claude-code")
+            .unwrap();
+        assert_eq!(Acp::of(&claude).unwrap(), None);
+
+        let with = |v: Value| {
+            let mut m = m.clone();
+            m.data.insert("acp".into(), v);
+            Acp::of(&m)
+        };
+        let good = m.data["acp"].clone();
+        let mut bad = good.clone();
+        bad["command"] = json!([]);
+        assert!(with(bad).unwrap_err().contains("empty command"));
+        let mut bad = good.clone();
+        bad["extra"] = json!(1);
+        assert!(with(bad).unwrap_err().contains("extra"));
+        let mut bad = good.clone();
+        bad["permissionModes"]["ask"] = json!({});
+        assert!(with(bad).unwrap_err().contains("explicit flags"));
+        let mut bad = good;
+        bad["permissionModes"]["wild"] = json!({"args": ["--x"]});
+        assert!(with(bad).unwrap_err().contains("unknown permission mode"));
+
+        let mut m2 = m.clone();
+        m2.data.get_mut("terminal").unwrap()["permissionModes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("all");
+        assert!(
+            Acp::of(&m2)
+                .unwrap_err()
+                .contains("not one of the terminal's")
+        );
     }
 
     #[test]
