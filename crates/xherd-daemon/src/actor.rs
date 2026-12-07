@@ -806,6 +806,7 @@ pub fn spawn(agent: Job, env: Env) -> AgentTx {
         push_applied: 0,
         chat: None,
         chat_resumed: false,
+        needs_terminal: false,
         permission_replies: BTreeMap::new(),
         question_from: BTreeMap::new(),
     };
@@ -877,6 +878,9 @@ struct Actor {
     /// The session being followed was started by a runtime resume: the notice
     /// of its switch says so (R4).
     chat_resumed: bool,
+    /// The screen shows an approval prompt that a Codex job's chat has
+    /// already told about (R3): one notice per prompt.
+    needs_terminal: bool,
     /// The hooks waiting for a permission answer, by card id (R19). In memory:
     /// a restart drops them, so the runtime asks in its own prompt.
     permission_replies: BTreeMap<String, oneshot::Sender<Option<PermOption>>>,
@@ -1538,6 +1542,44 @@ impl Actor {
                 .is_some_and(|s| self.chat.as_ref().is_some_and(|f| f.session != s))
     }
 
+    /// How the runtime's transcript is written (R2).
+    fn chat_format(&self) -> xherd_core::chat::Format {
+        use xherd_core::chat::Format;
+        use xherd_plugin::runtime::ChatFormat;
+        match self
+            .runtime_kit()
+            .and_then(|k| k.terminal.as_ref())
+            .and_then(|t| t.chat.as_ref())
+            .map(|c| c.format)
+        {
+            Some(ChatFormat::CodexJsonl) => Format::Codex,
+            _ => Format::Claude,
+        }
+    }
+
+    /// An approval prompt is on a Codex job's screen: Codex has no blocking
+    /// permission hook, so the chat says the terminal is where to answer
+    /// (R3). One notice per prompt; it can come again once the prompt is gone.
+    fn chat_needs_terminal(&mut self, shown: bool) {
+        use xherd_core::chat::{ChatBody, Format, NoticeKind};
+        if !shown {
+            self.needs_terminal = false;
+            return;
+        }
+        if self.needs_terminal || self.chat_format() != Format::Codex {
+            return;
+        }
+        let Some(session) = self.chat.as_ref().map(|f| f.session.clone()) else {
+            return;
+        };
+        self.needs_terminal = true;
+        let body = ChatBody::Notice {
+            notice: NoticeKind::NeedsTerminal,
+            text: "Codex asks for approval: answer it in the terminal".into(),
+        };
+        self.chat_emit(&session, vec![(body, None)]);
+    }
+
     /// The follower of `session`, resumed from the chat log: the position is
     /// the larger of `state.json` and the end of the last logged line of the
     /// session, so a crash between the append and the state save neither
@@ -1555,7 +1597,7 @@ impl Actor {
             .and_then(|p| self.env.packs.get(p))
             .and_then(|p| p.install.get(self.runtime_name()))
             .map(|i| i.prefix.clone());
-        let mut mapper = Mapper::new(prefix);
+        let mut mapper = Mapper::with_format(prefix, self.chat_format());
         for e in &logged {
             match &e.body {
                 ChatBody::Tool {
@@ -6427,6 +6469,7 @@ impl Actor {
                     return;
                 };
                 let shown = rules.matching(&screen).is_some();
+                self.chat_needs_terminal(shown);
                 let event = match (shown, self.job.status == Status::Blocked) {
                     (true, false) => ReportEvent::Blocked,
                     (false, true) if self.job.screen_blocked => ReportEvent::Working,
