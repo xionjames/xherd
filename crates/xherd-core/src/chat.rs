@@ -115,6 +115,9 @@ pub enum NoticeKind {
     Resume,
     Ask,
     Compaction,
+    /// The agent is waiting on something the chat cannot show or answer
+    /// (a prompt only the terminal can take); the user opens the terminal.
+    NeedsTerminal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1240,6 +1243,24 @@ mod tests {
                 "summary":"Bash: ls","options":["allow","allow-always"],
                 "state":{"state":"answered","answer":"allow","from":"chat"}})
         );
+        assert_eq!(serde_json::from_value::<ChatEvent>(v).unwrap(), e);
+    }
+
+    #[test]
+    fn the_needs_terminal_notice_is_kebab_case() {
+        let e = ChatEvent {
+            seq: 2,
+            at: 6,
+            session: None,
+            end: None,
+            body: ChatBody::Notice {
+                notice: NoticeKind::NeedsTerminal,
+                text: "Open the terminal to answer".into(),
+            },
+        };
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["kind"], "notice");
+        assert_eq!(v["notice"], "needs-terminal");
         assert_eq!(serde_json::from_value::<ChatEvent>(v).unwrap(), e);
     }
 }

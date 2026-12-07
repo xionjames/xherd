@@ -673,7 +673,7 @@ export type ChatBody =
   | { kind: 'tool'; id: string; name: string; summary: string; status: ToolStatus; result?: string; path?: string }
   | { kind: 'plan'; items: PlanItem[] }
   | { kind: 'status'; state: 'working' | 'idle' | 'blocked' }
-  | { kind: 'notice'; notice: 'new-session' | 'resume' | 'ask' | 'compaction'; text: string }
+  | { kind: 'notice'; notice: 'new-session' | 'resume' | 'ask' | 'compaction' | 'needs-terminal'; text: string }
   | ({ kind: 'permission'; id: string; tool: string; summary: string; options: PermOption[]; state: Resolution })
   | ({ kind: 'question'; id: string; questions: ChatQuestion[]; answerable: boolean; state: Resolution })
   | { kind: 'unknown'; raw: string };
