@@ -138,6 +138,15 @@ export const XherdPlugin = async ({ client }) => {
         case "question.replied":
         case "question.rejected":
           asking.delete(props.requestID ?? props.id);
+          // The tool now runs (tests can take minutes) and nothing else
+          // reports until it ends: say the agent is working again, or it
+          // stays blocked all that time.
+          if (!asking.size && mine(props.sessionID)) {
+            await hook(event.type.replace(/\.rejected$/, ".replied"), {
+              session_id: props.sessionID,
+              tool_name: "reply",
+            });
+          }
           break;
         case "permission.asked":
         case "question.asked":
