@@ -107,6 +107,7 @@ pub enum ChatSource {
 #[serde(rename_all = "kebab-case")]
 pub enum ChatFormat {
     ClaudeJsonl,
+    CodexJsonl,
 }
 
 /// The `hooks.events` value that makes `merge_hooks` write the blocking
@@ -1221,13 +1222,24 @@ mod tests {
         tv["resume"].as_object_mut().unwrap().remove("transcripts");
         m.data.insert("terminal".into(), tv);
         assert!(Terminal::of(&m).unwrap_err().contains("chat needs resume"));
-        for name in ["opencode", "codex"] {
-            let m = crate::builtins()
-                .into_iter()
-                .find(|m| m.name == name)
-                .unwrap();
-            assert!(Terminal::of(&m).unwrap().chat.is_none(), "{name}");
-        }
+        let m = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "opencode")
+            .unwrap();
+        assert!(Terminal::of(&m).unwrap().chat.is_none());
+    }
+
+    #[test]
+    fn chat_is_declared_by_codex() {
+        // R1
+        let m = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "codex")
+            .unwrap();
+        let c = Terminal::of(&m).unwrap().chat.unwrap();
+        assert_eq!(c.source, ChatSource::Transcript);
+        assert_eq!(c.format, ChatFormat::CodexJsonl);
+        assert!(!c.tested_versions.is_empty());
     }
 
     #[test]
