@@ -7,34 +7,46 @@ export const HINT_MS = 4000;
 /** What can get a label: links, buttons, tabs and form fields (R9). */
 export const HINT_SELECTOR = 'a[href], button, [role="tab"], input, select, textarea, summary';
 
-const ABC = 'abcdefghijklmnopqrstuvwxyz';
+/** Characters for labels: the alphabet, then the digits. */
+const POOL = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
-/** One label per target: single letters up to 26, else two letters (at most 676). All the same length, so none is a prefix of another. */
-export function hintLabels(n: number): string[] {
-  if (n <= ABC.length) return ABC.slice(0, Math.max(0, n)).split('');
-  const out: string[] = [];
-  for (const a of ABC) for (const b of ABC) if (out.length < n) out.push(a + b);
-  return out;
+/** Top-bar links keep the same letter on every page (the `g` shortcut's letter where there is one), keyed by their `href`. */
+export const FIXED_HINTS: Record<string, string> = {
+  '#/': 'j', '#/inbox': 'i', '#/board': 'b', '#/agents': 'a', '#/todos': 't', '#/time': 'm',
+  '#/usage': 'u', '#/setup': 'c', '#/settings': 's', '#/new': 'n',
+};
+
+/**
+ * One single-character label per target, or undefined when none is left (no more labels
+ * than characters: those targets get none). `fixed[i]` is the key of a target with a fixed
+ * letter in FIXED_HINTS; the others take the unused characters in order.
+ */
+export function hintLabels(fixed: (string | undefined)[]): (string | undefined)[] {
+  const used = new Set<string>();
+  const out = fixed.map((k) => {
+    const l = k === undefined ? undefined : FIXED_HINTS[k];
+    if (l && !used.has(l)) used.add(l);
+    else return undefined;
+    return l;
+  });
+  const free = [...POOL].filter((c) => !used.has(c) && !Object.values(FIXED_HINTS).includes(c));
+  return out.map((l) => l ?? free.shift());
 }
 
-/** `typed`: the letters typed so far; `until`: when hint mode ends without a matching key (ms). */
-export type HintState = { labels: string[]; typed: string; until: number };
+/** `until`: when hint mode ends without a matching key (ms). */
+export type HintState = { labels: string[]; until: number };
 
 export function hintStart(labels: string[], now: number): HintState {
-  return { labels, typed: '', until: now + HINT_MS };
+  return { labels, until: now + HINT_MS };
 }
 
 /**
- * R10: a key in hint mode. `match` is the index of the label completed by this key;
+ * R10: a key in hint mode. `match` is the index of the label this key names;
  * `keep` false ends hint mode (a match, Escape or the timeout). A key that matches no
- * label changes nothing; a matching first letter restarts the timeout.
+ * label changes nothing.
  */
 export function hintStep(state: HintState, key: string, now: number): { state: HintState; match?: number; keep: boolean } {
   if (now > state.until || key === 'Escape') return { state, keep: false };
-  if (key.length !== 1) return { state, keep: true };
-  const typed = state.typed + key.toLowerCase();
-  const match = state.labels.indexOf(typed);
-  if (match >= 0) return { state: { ...state, typed }, match, keep: false };
-  if (state.labels.some((l) => l.startsWith(typed))) return { state: { ...state, typed, until: now + HINT_MS }, keep: true };
-  return { state, keep: true };
+  const match = key.length === 1 ? state.labels.indexOf(key.toLowerCase()) : -1;
+  return match >= 0 ? { state, match, keep: false } : { state, keep: true };
 }

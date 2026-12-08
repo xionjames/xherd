@@ -41,7 +41,7 @@ Press `?`, or the keyboard button in the bar (hidden on phones), to see the list
 | Dialogs | Escape | Close |
 | Terminal | Shift+drag (Option+drag on a Mac) | Select text |
 
-**Hint mode** (`f`) puts a letter (two letters when there are more than 26) on every visible link, button, tab and form field of the screen, outside the terminal. Type a label to click it (a field gets the focus). Escape, a click, scrolling or changing page leave hint mode, and so do 4 seconds without a matching key.
+**Hint mode** (`f`) puts one character (a letter, then a digit) on every visible link, button, tab and form field of the screen, outside the terminal. The links of the top bar keep the same letter on every page (`i` Inbox, `j` Jobs, `b` Board, `a` Team, `t` TODOs, `m` Time, `u` Usage, `c` Setup checks, `s` Settings, `n` New job); the other targets take the remaining characters in page order, and past the 36 characters the rest get no label. Type a label to click it (a field gets the focus). Escape, a click, scrolling or changing page leave hint mode, and so do 4 seconds without a matching key.
 
 ## Welcome, plugins and git access
 
