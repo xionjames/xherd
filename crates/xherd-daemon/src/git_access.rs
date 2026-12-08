@@ -261,6 +261,49 @@ fn last_line(s: &str) -> String {
     s.trim().lines().last().unwrap_or("").trim().to_string()
 }
 
+/// The token git's credential helper gives for `https://<host>`, as the
+/// agents' user; the error is the helper's last stderr line.
+async fn helper_token(host: &str) -> Result<String, String> {
+    let fill = sh(Cmd::new(["git", "credential", "fill"])
+        .stdin(format!("protocol=https\nhost={host}\n\n"))
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .as_agent())
+    .await;
+    fill.out
+        .lines()
+        .find_map(|l| l.strip_prefix("password="))
+        .map(str::to_string)
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| last_line(&fill.err))
+}
+
+/// A GET on a provider's API. The token goes on stdin (`-H @-`), never in
+/// argv. Without `body` the output is the response headers; with it, the
+/// body then a last line with the HTTP status (see [`parse_status_body`]).
+fn api_get(base: &str, path: &str, token: &str, body: bool) -> Cmd {
+    let url = format!("{base}{path}");
+    let mut argv = vec!["curl", "-sS"];
+    if body {
+        argv.extend(["-w", "\n%{http_code}"]);
+    } else {
+        argv.extend(["-o", "/dev/null", "-D", "-"]);
+    }
+    argv.extend(["-H", "@-", url.as_str()]);
+    Cmd::new(argv)
+        .stdin(format!("Authorization: Bearer {token}\n"))
+        .redact(vec![token.to_string()])
+}
+
+/// Splits `curl -w '\n%{http_code}'` output into (status, body).
+pub fn parse_status_body(out: &str) -> (String, &str) {
+    let out = out.trim_end_matches(['\n', '\r']);
+    match out.rsplit_once('\n') {
+        Some((body, status)) => (status.trim().to_string(), body),
+        None => (out.trim().to_string(), ""),
+    }
+}
+
 fn cmd_fix(text: impl Into<String>) -> Option<Fix> {
     Some(Fix::Command { text: text.into() })
 }
@@ -311,6 +354,70 @@ impl Daemon {
                 .map(|(_, h)| h),
         );
         hosts
+    }
+
+    /// The git data of the provider a host name is bound to (its row's
+    /// provider, else the first claiming it).
+    fn bound_provider(&self, host: &str) -> Option<Provider> {
+        let named =
+            row_for(self.effective_git_hosts(&self.live_config()), host).and_then(|h| h.provider);
+        let providers = self.providers();
+        let g = bound(&providers, named.as_deref(), host)?;
+        providers.iter().find(|(_, p)| std::ptr::eq(p, g)).cloned()
+    }
+
+    /// R8: `GET /git/account`: login, name and email of the account the
+    /// host's token belongs to, from the provider's API user call (token on
+    /// stdin, never in argv or logs). Only these fields leave the daemon.
+    pub async fn git_account(&self, host: &str) -> Result<Value, ActionError> {
+        let host = host.trim().to_ascii_lowercase();
+        // The name goes into `git credential fill`'s input: a plain host only.
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':');
+        if host.is_empty() || !host.chars().all(plain) {
+            return Err(fail("bad_host", format!("not a host name: {host:?}")));
+        }
+        let (provider, git) = self.bound_provider(&host).ok_or_else(|| {
+            fail(
+                "no_provider",
+                format!("no provider plugin is on for {host}"),
+            )
+        })?;
+        let (api, account) = git
+            .api
+            .as_ref()
+            .and_then(|a| a.user.account.as_ref().map(|acc| (a, acc)))
+            .ok_or_else(|| {
+                fail(
+                    "no_account",
+                    format!("the {provider} plugin does not say how to read the account"),
+                )
+            })?;
+        let token = helper_token(&host)
+            .await
+            .map_err(|e| fail("no_token", format!("no token for {host}: {e}")))?;
+        let base = api.base.replace("{host}", &host);
+        let r = sh(api_get(&base, &api.user.path, &token, true)).await;
+        let (status, body) = parse_status_body(&r.out);
+        if status != "200" {
+            return Err(fail(
+                "api_failed",
+                format!("HTTP {status} {}", last_line(&r.err))
+                    .trim()
+                    .to_string(),
+            ));
+        }
+        let json: Value = serde_json::from_str(body)
+            .map_err(|_| fail("api_failed", "the API answer is not JSON"))?;
+        let a = account
+            .of(&json)
+            .ok_or_else(|| fail("api_failed", "the API answer has no login"))?;
+        Ok(serde_json::json!({
+            "host": host,
+            "provider": provider,
+            "login": a.login,
+            "name": a.name,
+            "email": a.email,
+        }))
     }
 
     /// The user name for a host's token.
@@ -460,6 +567,7 @@ impl Daemon {
                     "hosts": g.hosts,
                     "helper": g.credential.as_ref().is_some_and(|c| c.helper.is_some()),
                     "login": g.login.is_some(),
+                    "account": g.api.as_ref().is_some_and(|a| a.user.account.is_some()),
                 })
             })
             .collect();
@@ -1018,56 +1126,25 @@ impl Daemon {
         if !ok {
             return;
         }
-        let fill = sh(Cmd::new(["git", "credential", "fill"])
-            .stdin(format!("protocol=https\nhost={host}\n\n"))
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GCM_INTERACTIVE", "never")
-            .as_agent())
-        .await;
-        let token = fill
-            .out
-            .lines()
-            .find_map(|l| l.strip_prefix("password="))
-            .map(str::to_string)
-            .filter(|t| !t.is_empty());
+        let token = helper_token(host).await;
         out.push(Finding {
             id: "https-token",
             label: format!("The helper gives a token for {host}"),
-            ok: token.is_some(),
-            detail: if token.is_some() {
-                "yes".into()
-            } else {
-                last_line(&fill.err)
+            ok: token.is_ok(),
+            detail: match &token {
+                Ok(_) => "yes".into(),
+                Err(e) => e.clone(),
             },
-            fix: token.is_none().then(|| Fix::Action {
+            fix: token.is_err().then(|| Fix::Action {
                 label: "Log in".into(),
             }),
         });
-        let Some(token) = token else { return };
-        let named =
-            row_for(self.effective_git_hosts(&self.live_config()), host).and_then(|h| h.provider);
-        let Some(api) =
-            bound(&self.providers(), named.as_deref(), host).and_then(|g| g.api.clone())
-        else {
+        let Ok(token) = token else { return };
+        let Some(api) = self.bound_provider(host).and_then(|(_, g)| g.api) else {
             return;
         };
         let base = api.base.replace("{host}", host);
-        let get = |path: &str| {
-            // The token goes on stdin (`-H @-`), never in argv.
-            Cmd::new([
-                "curl",
-                "-sS",
-                "-o",
-                "/dev/null",
-                "-D",
-                "-",
-                "-H",
-                "@-",
-                &format!("{base}{path}"),
-            ])
-            .stdin(format!("Authorization: Bearer {token}\n"))
-            .redact(vec![token.clone()])
-        };
+        let get = |path: &str| api_get(&base, path, &token, false);
         let header = |out: &str, name: &str| {
             let prefix = format!("{}:", name.to_lowercase());
             out.lines().find_map(|l| {
@@ -1165,7 +1242,31 @@ impl Daemon {
 
 #[cfg(test)]
 mod host_tests {
-    use super::remote_host;
+    use super::{parse_status_body, remote_host};
+
+    #[test]
+    fn status_and_body_of_a_curl_answer() {
+        let gh = "{\"login\":\"octo\",\"id\":1,\"name\":\"Octo\",\"email\":null}\n200";
+        let (status, body) = parse_status_body(gh);
+        assert_eq!(status, "200");
+        let v: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(v["login"], "octo");
+        // A body with newlines, and a trailing newline after the status.
+        let gl = "{\n  \"username\": \"me\",\n  \"commit_email\": \"me@x.io\"\n}\n200\n";
+        let (status, body) = parse_status_body(gl);
+        assert_eq!(status, "200");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(body).unwrap()["username"],
+            "me"
+        );
+        assert_eq!(
+            parse_status_body("{\"message\":\"Bad credentials\"}\n401").0,
+            "401"
+        );
+        // curl failed before any answer: no status.
+        assert_eq!(parse_status_body("\n000"), ("000".to_string(), ""));
+        assert_eq!(parse_status_body(""), (String::new(), ""));
+    }
 
     #[test]
     fn hosts_of_the_usual_remote_forms() {

@@ -195,6 +195,8 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/checks/{id}/fix", post(fix_check))
         .route("/api/v1/git/hosts", get(git_hosts).put(put_git_hosts))
         .route("/api/v1/git/doctor", post(git_doctor))
+        .route("/api/v1/git/account", get(git_account))
+        .route("/api/v1/git/import", post(git_import))
         .route("/api/v1/jobs/{id}/git-access", get(agent_git_access))
         .route("/api/v1/jobs/{id}/ticket", get(agent_ticket))
         .route("/api/v1/jobs/{id}/ticket-status", get(ticket_status))
@@ -337,9 +339,8 @@ impl From<ActionError> for ApiError {
             | "mixed_runtime" => StatusCode::UNPROCESSABLE_ENTITY,
             "unknown_agent" | "no_such_skill" | "action_unknown" => StatusCode::NOT_FOUND,
             "chat_unsupported" => StatusCode::CONFLICT,
-            "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" | "bad_cleanup" => {
-                StatusCode::BAD_REQUEST
-            }
+            "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" | "bad_host"
+            | "bad_cleanup" => StatusCode::BAD_REQUEST,
             "plugin_install_off" | "steer_only" | "device_limit" => StatusCode::FORBIDDEN,
             "unknown_plugin" => StatusCode::NOT_FOUND,
             "bad_plugin_source"
@@ -1861,6 +1862,38 @@ async fn git_doctor(
 ) -> ApiResult<Json<Value>> {
     let findings = d.git_doctor(r.host.trim(), r.repo.as_deref()).await;
     Ok(Json(json!({"host": r.host, "findings": findings})))
+}
+
+#[derive(Deserialize)]
+struct GitAccountQuery {
+    host: String,
+}
+
+/// `GET /git/account?host=` (R8): login, name and email of the account
+/// behind the host's token, to prefill the commit identity. The user only.
+async fn git_account(
+    _: User,
+    State(d): State<Daemon>,
+    axum::extract::Query(q): axum::extract::Query<GitAccountQuery>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(d.git_account(&q.host).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportReq {
+    #[serde(default)]
+    text: Option<String>,
+}
+
+/// `POST /git/import` (R10, R11): what xherd can take from the user's
+/// gitconfig (pasted, mounted or global), and what it skips. Saves nothing.
+async fn git_import(
+    _: User,
+    State(d): State<Daemon>,
+    Json(r): Json<ImportReq>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(d.git_import(r.text).await?))
 }
 
 #[derive(Deserialize)]

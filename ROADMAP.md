@@ -94,7 +94,7 @@ by theme; update it together with them.
 ## Git, accounts and credentials
 
 - [ ] A token per owner for a second account on the same host (credentials are one per host today)
-- [ ] "Use my GitHub account" button that fills name and email from `gh`
+- [x] Fill name and email from the provider's account (`GET /git/account`, GitHub and GitLab) and import the user's gitconfig into the forms (`POST /git/import`); Git access has Identity, Hosts and Your gitconfig sub-tabs
 - [ ] Native installs: include the managed gitconfig from `~/.gitconfig` automatically or guide it
 
 ## M4 → v1.0

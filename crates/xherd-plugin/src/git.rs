@@ -63,6 +63,102 @@ pub struct ApiUser {
     pub scopes_header: Option<String>,
     #[serde(default)]
     pub require_scope: Option<String>,
+    /// Optional: where the user call's JSON keeps the account's login,
+    /// name and email, for the identity prefill.
+    #[serde(default)]
+    pub account: Option<Account>,
+}
+
+/// JSON fields of the API user answer (top-level keys).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Account {
+    pub login: String,
+    /// Candidates in order: the first non-empty string wins.
+    #[serde(default)]
+    pub name: Vec<String>,
+    #[serde(default)]
+    pub email: Vec<String>,
+    /// Used when every email candidate is empty; `{field}` is replaced by a
+    /// top-level string or number field (`{id}+{login}@users.noreply.github.com`).
+    #[serde(default)]
+    pub email_fallback: Option<String>,
+}
+
+/// What [`Account::of`] reads from the answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountInfo {
+    pub login: String,
+    pub name: String,
+    pub email: String,
+}
+
+impl Account {
+    /// `None` when the answer has no login. A missing name or email is empty;
+    /// the fallback is not used when one of its fields is missing.
+    pub fn of(&self, json: &serde_json::Value) -> Option<AccountInfo> {
+        let text = |f: &str| {
+            match json.get(f) {
+                Some(serde_json::Value::String(s)) => Some(s.trim().to_string()),
+                Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+                _ => None,
+            }
+            .filter(|s| !s.is_empty())
+        };
+        let first = |fs: &[String]| fs.iter().find_map(|f| text(f)).unwrap_or_default();
+        let login = text(&self.login)?;
+        let mut email = first(&self.email);
+        if email.is_empty()
+            && let Some(t) = &self.email_fallback
+        {
+            email = render(t, |f| text(f)).unwrap_or_default();
+        }
+        Some(AccountInfo {
+            login,
+            name: first(&self.name),
+            email,
+        })
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let fields = std::iter::once(&self.login)
+            .chain(&self.name)
+            .chain(&self.email);
+        for f in fields {
+            plain("api.user.account field", f)?;
+            if f.is_empty() {
+                return Err("api.user.account has an empty field name".into());
+            }
+        }
+        if let Some(t) = &self.email_fallback {
+            plain("api.user.account.emailFallback", t)?;
+            render(t, |_| Some(String::new()))
+                .ok_or("api.user.account.emailFallback: placeholders are {field} with a-z and _")?;
+        }
+        Ok(())
+    }
+}
+
+/// Replace each `{field}` (`[a-z_]+`) with `value(field)`. `None` on a
+/// malformed placeholder, a stray `}` or a missing value.
+fn render(t: &str, value: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = t;
+    while let Some(i) = rest.find(['{', '}']) {
+        if rest.as_bytes()[i] == b'}' {
+            return None;
+        }
+        out.push_str(&rest[..i]);
+        let end = rest[i..].find('}')? + i;
+        let field = &rest[i + 1..end];
+        if field.is_empty() || !field.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+            return None;
+        }
+        out.push_str(&value(field)?);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -136,6 +232,9 @@ impl Git {
             }
             plain("api.base", &api.base)?;
             plain("api.user.path", &api.user.path)?;
+            if let Some(a) = &api.user.account {
+                a.validate()?;
+            }
             if let Some(r) = &api.repo {
                 plain("api.repo.path", &r.path)?;
                 for v in [&r.on_sso, &r.on_not_found] {
@@ -245,6 +344,80 @@ mod tests {
         ] {
             assert!(Git::of(&manifest(bad.clone())).is_err(), "{bad}");
         }
+    }
+
+    fn with_account(account: serde_json::Value) -> Result<Option<Git>, String> {
+        Git::of(&manifest(json!({
+            "api": {"base": "https://x", "user": {"path": "/user", "account": account}}
+        })))
+    }
+
+    #[test]
+    fn reads_an_account_mapping() {
+        let g = with_account(json!({"login": "username", "name": ["name"],
+            "email": ["commit_email", "email"], "emailFallback": "{id}+{login}@x.example"}))
+        .unwrap()
+        .unwrap();
+        let a = g.api.unwrap().user.account.unwrap();
+        assert_eq!(a.login, "username");
+        assert_eq!(a.email, ["commit_email", "email"]);
+        assert!(with_account(json!({"login": "login"})).is_ok());
+    }
+
+    #[test]
+    fn refuses_a_bad_account_mapping() {
+        for bad in [
+            json!({"login": "login", "other": 1}),
+            json!({"name": ["name"]}),
+            json!({"login": ""}),
+            json!({"login": "a\nb"}),
+            json!({"login": "login", "emailFallback": "{ID}@x"}),
+            json!({"login": "login", "emailFallback": "{}@x"}),
+            json!({"login": "login", "emailFallback": "{id@x"}),
+            json!({"login": "login", "emailFallback": "id}@x"}),
+            json!({"login": "login", "emailFallback": "{a-b}@x"}),
+        ] {
+            assert!(with_account(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    fn info(login: &str, name: &str, email: &str) -> Option<AccountInfo> {
+        Some(AccountInfo {
+            login: login.into(),
+            name: name.into(),
+            email: email.into(),
+        })
+    }
+
+    #[test]
+    fn reads_a_github_account() {
+        let a = builtin("github").api.unwrap().user.account.unwrap();
+        let public = json!({"login": "octo", "id": 42, "name": "Octo Cat", "email": "o@x.io"});
+        assert_eq!(a.of(&public), info("octo", "Octo Cat", "o@x.io"));
+        let private = json!({"login": "octo", "id": 42, "name": null, "email": null});
+        assert_eq!(
+            a.of(&private),
+            info("octo", "", "42+octo@users.noreply.github.com")
+        );
+        // No id: the fallback cannot be rendered, the email stays empty.
+        assert_eq!(
+            a.of(&json!({"login": "octo", "email": ""})),
+            info("octo", "", "")
+        );
+        assert_eq!(a.of(&json!({"id": 42, "name": "No Login"})), None);
+        assert_eq!(a.of(&json!([])), None);
+    }
+
+    #[test]
+    fn reads_a_gitlab_account() {
+        let a = builtin("gitlab").api.unwrap().user.account.unwrap();
+        let full = json!({"username": "lab", "name": "Lab User", "commit_email": "c@x.io",
+            "public_email": "p@x.io", "email": "e@x.io"});
+        assert_eq!(a.of(&full), info("lab", "Lab User", "c@x.io"));
+        let public = json!({"username": "lab", "commit_email": "", "public_email": "p@x.io"});
+        assert_eq!(a.of(&public), info("lab", "", "p@x.io"));
+        // GitLab has no fallback: no email at all leaves it empty.
+        assert_eq!(a.of(&json!({"username": "lab"})), info("lab", "", ""));
     }
 
     fn builtin(name: &str) -> Git {

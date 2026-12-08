@@ -79,7 +79,7 @@ See [Getting started](getting-started.md#run-with-docker) for the first start wi
 
 ### Git access
 
-Settings → Git access stores a token per host (HTTPS) or lets you use SSH. On Docker Desktop and OrbStack, uncomment the SSH job mount in `compose.yaml` to forward your job. SSH job forwarding for Colima is not supported yet. `xherd git doctor [host]` checks access in order and gives the fix for the first failure. Host keys for GitHub, GitLab and Bitbucket are pre-seeded and checked against their published fingerprints when the image is built.
+Settings → Git access stores a token per host (HTTPS) or lets you use SSH. On Docker Desktop and OrbStack, uncomment the SSH job mount in `compose.yaml` to forward your job. SSH job forwarding for Colima is not supported yet. To fill Git access from your own gitconfig, uncomment the `~/.gitconfig:/etc/xherd/user.gitconfig:ro` mount in `compose.yaml`, or paste the file's text in Settings → Git access → Your gitconfig. Either way the import only fills the forms (identity, owner rules, hosts) for you to review and save; it never includes your file, and its `include` paths are not followed, since they name paths on your computer. `xherd git doctor [host]` checks access in order and gives the fix for the first failure. Host keys for GitHub, GitLab and Bitbucket are pre-seeded and checked against their published fingerprints when the image is built.
 
 ### Toolchains
 
