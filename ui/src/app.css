@@ -634,6 +634,7 @@ label.f.chk.top { align-items: flex-start; }
 /* Inbox */
 .ibxl { display: flex; flex-direction: column; }
 .x a.item { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 11px 14px; border-top: 1px solid var(--fence-soft); color: var(--ink); text-decoration: none; }
+.x a.item.plain { grid-template-columns: minmax(0, 1fr) auto; }
 .x a.item:hover { background: var(--pen-2); }
 .x a.item.on { background: var(--accent-wash); box-shadow: inset 3px 0 0 var(--accent); }
 .x a.item.need.on { box-shadow: inset 3px 0 0 var(--gate); }

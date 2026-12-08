@@ -125,14 +125,12 @@
         {#if waiting.length + todos.length && show !== 'updates'}<div class="glabel g">Needs you · {needsCount}</div>{/if}
         {#each items.filter((i) => i.kind !== 'approval') as it (it.id)}
           {#if it.kind === 'job'}
-            <a class="item need" class:on={sel?.id === it.id} href={href('/inbox', { show: show === 'all' ? undefined : show, item: it.id })}>
-              <span class="av ringg" style:background={avatarBg(who(it.job))}>{initials(who(it.job))}</span>
-              <div class="t"><b>{waitTitle(it.job)} · {it.job.name}</b><span>{waitText(it.job)}</span></div>
+            <a class="item need plain" class:on={sel?.id === it.id} href={href('/inbox', { show: show === 'all' ? undefined : show, item: it.id })}>
+              <div class="t"><b>{waitTitle(it.job)}</b><span class="mono">{it.job.name}</span></div>
               <span class="muted num" style="font-size:12px">{ago(it.job.statusSince)}</span>
             </a>
           {:else if it.kind === 'todo'}
-            <a class="item need" class:on={sel?.id === it.id} href={href('/inbox', { show: show === 'all' ? undefined : show, item: it.id })}>
-              <span class="av ringg">✓</span>
+            <a class="item need plain" class:on={sel?.id === it.id} href={href('/inbox', { show: show === 'all' ? undefined : show, item: it.id })}>
               <div class="t"><b>{it.todo.title}</b><span>{it.todo.status === 'error' ? 'TODO check failed' : 'TODO is due'}</span></div>
               <span class="muted num" style="font-size:12px">{ago(it.todo.due)}</span>
             </a>
@@ -141,9 +139,8 @@
         {#if updates.length && show !== 'needs'}<div class="glabel">Updates · {updates.length}</div>{/if}
         {#each items.filter((i) => i.kind === 'approval') as it (it.id)}
           {#if it.kind === 'approval'}
-            <a class="item" class:on={sel?.id === it.id} href={href('/inbox', { show: show === 'all' ? undefined : show, item: it.id })}>
-              <span class="av">{initials(name(it.ap.jobId))}</span>
-              <div class="t"><b>xherd approved {it.ap.gate}</b><span>{name(it.ap.jobId) ?? 'removed job'}{it.ap.reason ? ` · ${it.ap.reason}` : ''}</span></div>
+            <a class="item plain" class:on={sel?.id === it.id} href={href('/inbox', { show: show === 'all' ? undefined : show, item: it.id })}>
+              <div class="t"><b>xherd approved {it.ap.gate}</b><span class="mono">{name(it.ap.jobId) ?? 'removed job'}</span></div>
               <span class="muted num" style="font-size:12px">{ago(it.ap.at)}</span>
             </a>
           {/if}
