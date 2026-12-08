@@ -117,6 +117,9 @@ enum Cmd {
         /// Runtime plugin (claude-code, opencode, codex); default: the profile's, else Settings.
         #[arg(long)]
         runtime: Option<String>,
+        /// How the runtime is driven: terminal (default) or acp (chat, no terminal; host only); default: the profile's, else Settings.
+        #[arg(long, value_parser = parse_driver)]
+        driver: Option<xherd_core::job::Driver>,
         /// Model for the runtime (opus, sonnet…); default: the profile's, else Settings, else the runtime's own.
         #[arg(long)]
         model: Option<String>,
@@ -519,6 +522,7 @@ fn main() -> ExitCode {
             autonomy,
             mode,
             runtime,
+            driver,
             model,
             agent,
             stage_agent,
@@ -540,7 +544,7 @@ fn main() -> ExitCode {
                 autonomy,
                 permission_mode: mode,
                 runtime,
-                driver: None,
+                driver,
                 model,
                 new_project,
                 by_device: None,
@@ -815,13 +819,15 @@ async fn daemon_main() -> Result<bool, Box<dyn std::error::Error>> {
         .map_err(|e| format!("cannot listen on {addr}: {e} (is another daemon running?)"))?;
 
     let tmux = xherd_term::Tmux::new(cfg.tmux_server());
+    let acp = Arc::new(xherd_daemon::acp::AcpDriver::default());
     let mut opts = xherd_daemon::Options::new(
         Arc::new(xherd_daemon::MuxDriver {
             terminal: Arc::new(xherd_daemon::TerminalDriver { tmux }),
-            acp: None,
+            acp: Some(Arc::new(acp.clone())),
         }),
         Arc::new(xherd_daemon::SystemClock),
     );
+    opts.acp = Some(acp);
     opts.xherd_bin = std::env::current_exe()?.to_string_lossy().into_owned();
     opts.scheduler = Some(Default::default());
     opts.sandbox = std::env::var("XHERD_SANDBOX").is_ok_and(|v| v == "1");
@@ -1123,6 +1129,15 @@ fn parse_stage_agent(s: &str) -> Result<(String, String), String> {
             Ok((stage.trim().to_string(), agent.trim().to_string()))
         }
         _ => Err("expected STAGE=AGENT, like design=architect".into()),
+    }
+}
+
+/// `--driver terminal|acp`.
+fn parse_driver(s: &str) -> Result<xherd_core::job::Driver, String> {
+    match s {
+        "terminal" => Ok(xherd_core::job::Driver::Terminal),
+        "acp" => Ok(xherd_core::job::Driver::Acp),
+        _ => Err("expected terminal or acp".into()),
     }
 }
 
@@ -1626,6 +1641,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn new_takes_a_driver() {
+        let cli =
+            Cli::try_parse_from(["xherd", "new", "j", "--driver", "acp", "--repo", "r"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::New {
+                driver: Some(xherd_core::job::Driver::Acp),
+                ..
+            }
+        ));
+        let cli = Cli::try_parse_from(["xherd", "new", "j", "--repo", "r"]).unwrap();
+        assert!(matches!(cli.cmd, Cmd::New { driver: None, .. }));
+        assert!(
+            Cli::try_parse_from(["xherd", "new", "j", "--driver", "pty", "--repo", "r"]).is_err()
+        );
+    }
 
     #[test]
     fn multipart_body_has_one_part_per_file_and_escaped_names() {
