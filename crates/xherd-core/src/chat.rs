@@ -204,6 +204,9 @@ pub struct Mapper {
     pub questions: BTreeMap<String, Vec<Question>>,
     /// Which transcript format [`Mapper::line`] reads.
     pub format: Format,
+    /// `acp`: the agent's message text so far, held until the next update of
+    /// another kind or [`Mapper::flush`].
+    pending: String,
 }
 
 /// The transcript formats the mapper reads (the core side of the runtime
@@ -215,6 +218,9 @@ pub enum Format {
     Claude,
     /// `codex-jsonl`: Codex's rollout file.
     Codex,
+    /// `session/update` payloads of an ACP session, one JSON object per call
+    /// (the `update` member).
+    Acp,
 }
 
 impl Mapper {
@@ -239,7 +245,20 @@ impl Mapper {
         match self.format {
             Format::Claude => claude::map(line, self),
             Format::Codex => codex::map(line, self),
+            Format::Acp => acp::map(line, self),
         }
+    }
+
+    /// The agent message held back so far (ACP sends it in chunks), at the
+    /// end of a prompt.
+    pub fn flush(&mut self) -> Vec<ChatBody> {
+        if self.pending.trim().is_empty() {
+            self.pending.clear();
+            return Vec::new();
+        }
+        vec![ChatBody::Assistant {
+            text: std::mem::take(&mut self.pending),
+        }]
     }
 
     /// Drops ids whose events were folded out of the log.
@@ -781,6 +800,156 @@ mod codex {
     }
 }
 
+/// The ACP `session/update` format (R6): each line is the `update` object of
+/// one notification. Message chunks are joined into one `Assistant` body,
+/// flushed before the next update of another kind. The prompt itself is
+/// logged by whoever sends it, so `user_message_chunk` (a `session/load`
+/// replay) is skipped, as are thoughts and mode/command lists. An update
+/// kind this mapper does not know is `Unknown`.
+mod acp {
+    use super::*;
+
+    pub(super) fn map(line: &str, m: &mut Mapper) -> Vec<ChatBody> {
+        let v = serde_json::from_str::<Value>(line).unwrap_or(Value::Null);
+        match v.get("sessionUpdate").and_then(Value::as_str) {
+            Some("agent_message_chunk") => {
+                if let Some(t) = v.pointer("/content/text").and_then(Value::as_str) {
+                    m.pending.push_str(t);
+                }
+                Vec::new()
+            }
+            Some(
+                "agent_thought_chunk"
+                | "user_message_chunk"
+                | "available_commands_update"
+                | "current_mode_update",
+            ) => Vec::new(),
+            Some("tool_call") => then(m, |m| {
+                Some(tool_call(&v, m).unwrap_or_else(|| unknown(line)))
+            }),
+            Some("tool_call_update") => then(m, |m| tool_update(&v, m)),
+            Some("plan") => then(m, |_| Some(ChatBody::Plan { items: plan(&v) })),
+            _ => then(m, |_| Some(unknown(line))),
+        }
+    }
+
+    /// The held message, then the body `f` gives, if any.
+    fn then(m: &mut Mapper, f: impl FnOnce(&mut Mapper) -> Option<ChatBody>) -> Vec<ChatBody> {
+        let mut out = m.flush();
+        out.extend(f(m));
+        out
+    }
+
+    fn unknown(line: &str) -> ChatBody {
+        ChatBody::Unknown {
+            raw: head(line, UNKNOWN_MAX).to_string(),
+        }
+    }
+
+    fn status(v: &Value) -> ToolStatus {
+        match v.get("status").and_then(Value::as_str) {
+            Some("completed") => ToolStatus::Ok,
+            Some("failed") => ToolStatus::Error,
+            _ => ToolStatus::Running,
+        }
+    }
+
+    fn summary_of(v: &Value) -> Option<String> {
+        let title = v.get("title").and_then(Value::as_str)?.trim();
+        (!title.is_empty()).then(|| cut(&title.replace('\n', " "), SUMMARY_MAX))
+    }
+
+    fn path_of(v: &Value) -> Option<String> {
+        v.pointer("/locations/0/path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    }
+
+    /// The text of the content blocks, else the raw output.
+    fn result_of(v: &Value) -> Option<String> {
+        let text: Vec<&str> = v
+            .get("content")
+            .and_then(Value::as_array)
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter_map(|b| b.pointer("/content/text").and_then(Value::as_str))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let text = if text.is_empty() {
+            match v.get("rawOutput") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Null) | None => String::new(),
+                Some(o) => o.to_string(),
+            }
+        } else {
+            text.join("\n")
+        };
+        (!text.trim().is_empty()).then(|| head(&text, RESULT_MAX).to_string())
+    }
+
+    fn body(id: &str, meta: &ToolMeta, status: ToolStatus, result: Option<String>) -> ChatBody {
+        ChatBody::Tool {
+            id: id.to_string(),
+            name: meta.name.clone(),
+            summary: meta.summary.clone(),
+            status,
+            result,
+            path: meta.path.clone(),
+        }
+    }
+
+    fn tool_call(v: &Value, m: &mut Mapper) -> Option<ChatBody> {
+        let id = v.get("toolCallId").and_then(Value::as_str)?;
+        let name = v.get("kind").and_then(Value::as_str).unwrap_or("tool");
+        let meta = ToolMeta {
+            name: name.to_string(),
+            summary: summary_of(v).unwrap_or_else(|| name.to_string()),
+            path: path_of(v),
+        };
+        let out = body(id, &meta, status(v), result_of(v));
+        m.tools.insert(id.to_string(), meta);
+        Some(out)
+    }
+
+    /// The updated tool; nothing when its call is not in the log.
+    fn tool_update(v: &Value, m: &mut Mapper) -> Option<ChatBody> {
+        let id = v.get("toolCallId").and_then(Value::as_str)?;
+        let meta = m.tools.get_mut(id)?;
+        if let Some(s) = summary_of(v) {
+            meta.summary = s;
+        }
+        if let Some(p) = path_of(v) {
+            meta.path = Some(p);
+        }
+        Some(body(id, meta, status(v), result_of(v)))
+    }
+
+    fn plan(v: &Value) -> Vec<PlanItem> {
+        v.get("entries")
+            .and_then(Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|e| PlanItem {
+                        text: e
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        status: match e.get("status").and_then(Value::as_str) {
+                            Some("in_progress") => PlanStatus::InProgress,
+                            Some("completed") => PlanStatus::Completed,
+                            _ => PlanStatus::Pending,
+                        },
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1216,6 +1385,103 @@ mod tests {
             json!({"type":"response_item","payload":{"type":"function_call","name":"shell"}})
                 .to_string();
         assert!(matches!(m.line(&no_id)[..], [ChatBody::Unknown { .. }]));
+    }
+
+    const ACP: &str = include_str!("../tests/fixtures/acp-updates.jsonl");
+
+    #[test]
+    fn acp_updates_give_one_message_tools_and_plan() {
+        let mut m = Mapper::with_format(None, Format::Acp);
+        let mut bodies: Vec<ChatBody> = ACP.lines().flat_map(|l| m.line(l)).collect();
+        bodies.extend(m.flush());
+        let unknown = bodies
+            .iter()
+            .filter(|b| matches!(b, ChatBody::Unknown { .. }))
+            .count();
+        assert_eq!(unknown, 2, "the unknown kind and the unreadable line");
+        let shown: Vec<ChatBody> = bodies
+            .into_iter()
+            .filter(|b| !matches!(b, ChatBody::Unknown { .. }))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                ChatBody::Assistant {
+                    text: "Starting T01.".into()
+                },
+                tool(
+                    "t1",
+                    "execute",
+                    "cargo test",
+                    ToolStatus::Running,
+                    None,
+                    None
+                ),
+                tool(
+                    "t1",
+                    "execute",
+                    "cargo test",
+                    ToolStatus::Ok,
+                    Some("test result: ok. 3 passed"),
+                    None
+                ),
+                tool(
+                    "t2",
+                    "edit",
+                    "Edit src/a.rs",
+                    ToolStatus::Running,
+                    None,
+                    Some("src/a.rs")
+                ),
+                tool(
+                    "t2",
+                    "edit",
+                    "Edit src/a.rs",
+                    ToolStatus::Error,
+                    Some("no such file"),
+                    Some("src/a.rs")
+                ),
+                ChatBody::Plan {
+                    items: vec![
+                        PlanItem {
+                            text: "Write the mapper".into(),
+                            status: PlanStatus::InProgress
+                        },
+                        PlanItem {
+                            text: "Test it".into(),
+                            status: PlanStatus::Pending
+                        },
+                        PlanItem {
+                            text: "Read the design".into(),
+                            status: PlanStatus::Completed
+                        },
+                    ]
+                },
+                ChatBody::Assistant {
+                    text: "Done.".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn acp_flush_ends_a_message_once() {
+        let mut m = Mapper::with_format(None, Format::Acp);
+        let chunk = |t: &str| {
+            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":t}})
+                .to_string()
+        };
+        assert_eq!(m.line(&chunk("Hel")), vec![]);
+        assert_eq!(m.line(&chunk("lo")), vec![]);
+        assert_eq!(
+            m.flush(),
+            vec![ChatBody::Assistant {
+                text: "Hello".into()
+            }]
+        );
+        assert_eq!(m.flush(), vec![]);
+        let mut claude = Mapper::new(None);
+        assert_eq!(claude.flush(), vec![]);
     }
 
     #[test]
