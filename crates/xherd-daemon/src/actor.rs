@@ -4839,7 +4839,19 @@ impl Actor {
             .filter(|a| !a.is_empty())
             .ok_or_else(|| refuse("no_launch", "no runtime command to start"))?;
         let resume = self.runtime_kit().and_then(|k| k.resume.clone());
+        // An ACP agent resumes through `session/load` (the driver's `resume`),
+        // takes no prompt on its launch line and has no resume arguments.
+        let acp = self.job.driver == xherd_core::job::Driver::Acp;
+        let acp_resume = if acp {
+            self.resume_session.take()
+        } else {
+            None
+        };
         let argv = match (self.resume_session.take(), &resume) {
+            _ if acp => {
+                self.prompt_on_launch = false;
+                argv
+            }
             (Some(id), Some(r)) => match r.argv(&id, &xherd_core::runner::agent_env).await {
                 Some(extra) => {
                     self.resume_unconfirmed = true;
@@ -4874,6 +4886,7 @@ impl Actor {
         .map_err(|e| refuse("store", e.to_string()))?;
         let mut ctx = self.ctx();
         ctx.env = self.session_env(port_base, Some(token));
+        ctx.resume = acp_resume;
         self.env
             .driver
             .start(&ctx, &self.session_argv(argv).await)
@@ -6055,6 +6068,12 @@ impl Actor {
         let handed_off = after_handoff_fresh
             && self.job.handoff_at.take().is_some()
             && self.env.settings.get().fresh_sessions;
+        // ACP: the saved session id goes to the driver, which tries
+        // `session/load` and falls back to a new session.
+        if self.job.driver == xherd_core::job::Driver::Acp {
+            self.resume_session = self.job.session.clone().filter(|_| !handed_off);
+            return;
+        }
         let resume = self.runtime_kit().and_then(|k| k.resume.clone());
         self.resume_session = match (&resume, &self.job.session) {
             (Some(r), Some(id))

@@ -1291,6 +1291,9 @@ impl Daemon {
                 code: "runtime_unusable",
                 message: e,
             })?;
+        if a.driver == xherd_core::job::Driver::Acp {
+            return create::acp_launch(&self.runtime_acp(name)?, mode, self.sandbox);
+        }
         create::mode_launch(&rt, mode, model, self.sandbox)
     }
 

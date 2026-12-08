@@ -230,3 +230,205 @@ async fn a_second_start_with_the_same_name_is_refused() {
     assert!(t.drv.start(&t.ctx, &fake_argv()).await.is_err());
     t.drv.stop(&t.ctx).await.unwrap();
 }
+
+// ---- T12: jobs that start through the ACP driver ----
+
+mod job {
+    use super::*;
+    use std::path::Path;
+    use xherd_core::new::NewJob;
+    use xherd_core::paths::Paths;
+    use xherd_core::{Job, Status};
+    use xherd_daemon::{Daemon, ManualClock, MuxDriver, Options, UserAction};
+
+    struct J {
+        _home: tempfile::TempDir,
+        ws: tempfile::TempDir,
+        repo: tempfile::TempDir,
+        d: Daemon,
+        fake: Arc<xherd_daemon::FakeDriver>,
+        log: PathBuf,
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// A daemon whose opencode runtime speaks ACP to the fake agent script.
+    async fn setup() -> J {
+        let home = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        git(repo.path(), &["init", "-q", "-b", "main"]);
+        git(
+            repo.path(),
+            &["commit", "-q", "--allow-empty", "-m", "base"],
+        );
+        let paths = Paths::at(home.path());
+        paths.ensure().unwrap();
+        xherd_core::config::Config {
+            workspace: Some(ws.path().to_string_lossy().into_owned()),
+            ..Default::default()
+        }
+        .save(&paths.config())
+        .unwrap();
+        let log = home.path().join("agent.log");
+        let fake = Arc::new(xherd_daemon::FakeDriver::default());
+        let acp = Arc::new(AcpDriver::default());
+        let mux = MuxDriver {
+            terminal: fake.clone(),
+            acp: Some(Arc::new(acp.clone())),
+        };
+        let mut o = Options::new(Arc::new(mux), Arc::new(ManualClock::new(1_000_000)));
+        o.acp = Some(acp);
+        let rt = o
+            .builtin_plugins
+            .iter_mut()
+            .find(|m| m.name == "opencode")
+            .unwrap();
+        let script = fake_argv()[1].clone();
+        rt.data["acp"]["command"] = serde_json::json!(["sh", script]);
+        for mode in rt.data["acp"]["permissionModes"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+        {
+            mode["env"]["FAKE_ACP_LOAD"] = "1".into();
+            mode["env"]["FAKE_ACP_LOG"] = log.to_string_lossy().into();
+        }
+        let d = Daemon::start(paths, o).await.unwrap();
+        J {
+            _home: home,
+            ws,
+            repo,
+            d,
+            fake,
+            log,
+        }
+    }
+
+    fn req(j: &J, name: &str, runtime: &str, driver: Option<Kind>) -> NewJob {
+        NewJob {
+            name: name.into(),
+            ticket: None,
+            ticket_key: None,
+            slug: None,
+            repo: j.repo.path().to_string_lossy().into_owned(),
+            agent: None,
+            agents: Default::default(),
+            base: None,
+            flow: None,
+            pack: None,
+            prompt: Some("add login".into()),
+            autonomy: None,
+            permission_mode: None,
+            runtime: Some(runtime.into()),
+            driver,
+            model: None,
+            new_project: None,
+            by_device: None,
+        }
+    }
+
+    async fn job(j: &J, who: &str) -> Job {
+        j.d.action(who, UserAction::Get).await.unwrap()
+    }
+
+    fn agent_log(j: &J) -> String {
+        std::fs::read_to_string(&j.log).unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn an_acp_job_starts_the_agent_with_no_hook_file_and_gets_its_first_prompt() {
+        let j = setup().await;
+        let a =
+            j.d.new_job(req(&j, "acp-1", "opencode", Some(Kind::Acp)))
+                .await
+                .unwrap();
+        assert_eq!(a.driver, Kind::Acp);
+        // The mode's variables, then the agent's command: no terminal flags.
+        let launch = a.launch.clone().unwrap();
+        assert_eq!(launch[0], "env");
+        assert!(
+            launch.iter().any(|x| x.starts_with("OPENCODE_PERMISSION=")),
+            "{launch:?}"
+        );
+        assert!(launch.iter().any(|x| x.ends_with("fake-acp.sh")));
+        // The driver reports for the runtime: no plugin file in the worktree.
+        let wt = Path::new(a.workdir.as_deref().unwrap());
+        assert!(wt.join(".xherd").is_dir());
+        assert!(!wt.join(".opencode/plugin/xherd.js").exists());
+        // Started through the ACP driver, never the terminal one.
+        until("the first prompt", || {
+            agent_log(&j).contains("session/prompt")
+        })
+        .await;
+        assert!(j.fake.calls().iter().all(|c| !c.starts_with("start ")));
+        let log = agent_log(&j);
+        assert!(
+            log.contains("/xherd/feature") && log.contains("add login"),
+            "{log}"
+        );
+        assert!(!log.contains("--prompt"));
+        for _ in 0..200 {
+            if job(&j, "acp-1").await.session.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(job(&j, "acp-1").await.session.as_deref(), Some("fake-1"));
+    }
+
+    #[tokio::test]
+    async fn a_resumed_acp_job_loads_its_saved_session() {
+        let j = setup().await;
+        j.d.new_job(req(&j, "acp-2", "opencode", Some(Kind::Acp)))
+            .await
+            .unwrap();
+        for _ in 0..200 {
+            if job(&j, "acp-2").await.session.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(job(&j, "acp-2").await.session.as_deref(), Some("fake-1"));
+        j.d.action("acp-2", UserAction::PauseNow).await.unwrap();
+        j.d.action("acp-2", UserAction::Resume).await.unwrap();
+        until("session/load", || agent_log(&j).contains("session/load")).await;
+        assert!(agent_log(&j).contains("\"sessionId\":\"fake-1\""));
+        assert_eq!(job(&j, "acp-2").await.status, Status::Running);
+    }
+
+    #[tokio::test]
+    async fn the_driver_choice_is_refused_cleanly() {
+        let j = setup().await;
+        // claude-code has no `data.acp`.
+        let e =
+            j.d.new_job(req(&j, "acp-3", "claude-code", Some(Kind::Acp)))
+                .await
+                .unwrap_err();
+        assert_eq!(e.code, "acp_unavailable");
+        // Nothing was made for the refused job.
+        let wt = j.ws.path().join("worktrees");
+        assert!(!wt.exists() || std::fs::read_dir(wt).unwrap().next().is_none());
+        assert!(j.d.store.list_jobs().await.unwrap().is_empty());
+        // Terminal stays the default for the same runtime.
+        let a =
+            j.d.new_job(req(&j, "term-1", "opencode", None))
+                .await
+                .unwrap();
+        assert_eq!(a.driver, Kind::Terminal);
+        assert!(a.launch.unwrap().last().is_some_and(|l| l == "opencode"));
+    }
+}
