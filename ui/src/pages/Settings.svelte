@@ -144,9 +144,9 @@
   {/if}
   {#if tab === 'git'}
     <Tabs label="Git access" items={subItems} current={sub} />
-    <div class="sub" hidden={sub !== 'identity'}><GitIdentity bind:this={identity} bind:status={identityStatus} heading={false} /></div>
-    <div class="sub" hidden={sub !== 'hosts'}><GitHosts bind:this={hosts} bind:status={hostsStatus} heading={false} /></div>
-    <div class="sub" hidden={sub !== 'gitconfig'}><GitconfigTab onimport={importInto} /></div>
+    <div class="gsub" hidden={sub !== 'identity'}><GitIdentity bind:this={identity} bind:status={identityStatus} heading={false} /></div>
+    <div class="gsub" hidden={sub !== 'hosts'}><GitHosts bind:this={hosts} bind:status={hostsStatus} heading={false} /></div>
+    <div class="gsub" hidden={sub !== 'gitconfig'}><GitconfigTab onimport={importInto} /></div>
   {:else if tab === 'openin'}
     <OpenIn />
   {:else if tab === 'profiles'}
@@ -290,8 +290,8 @@
 </div>
 
 <style>
-  .sub { display: flex; flex-direction: column; gap: 16px; }
-  .sub[hidden] { display: none; }
+  .gsub { display: flex; flex-direction: column; gap: 16px; }
+  .gsub[hidden] { display: none; }
   .sources summary { cursor: pointer; }
   .sources[open] summary { margin-bottom: 12px; }
 </style>
