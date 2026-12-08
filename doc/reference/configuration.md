@@ -44,7 +44,7 @@ Files are written atomically. Keys this version does not know are kept when savi
 | `dailyTokenBudget` | `0` | Same, over all jobs per UTC day |
 | `maxDiffLines` | `1000` | A commit proposal with more changed lines is held for a human (1–1,000,000) |
 | `sensitivePaths` | `[]` | Globs: a commit proposal touching one is held. `*` stays within a folder, `**` crosses folders, a pattern without `/` matches a file name anywhere |
-| `gitUserName`, `gitUserEmail` | none | Commit identity of jobs (both needed) |
+| `gitUserName`, `gitUserEmail` | none | Commit identity of jobs (both needed). Settings → Git access can fill them, `gitIdentities` and `gitHosts` from a provider account or a gitconfig import; the import adds no key and writes only these ones, when you save |
 | `gitIdentities` | `[]` | Identities by remote: `{scope: "github.com/my-company", name, email}`, matched on the remote URL over HTTPS or SSH |
 | `gitHosts` | `[]` | Git access per host (Settings → Git access): `host`, `protocols`, `provider` (a host plugin: `github`, `gitlab`, `bitbucket` or an external one; unset = the first whose host patterns claim the name), `credential` (where git gets the HTTPS token: `provider` = the provider's CLI helper such as `gh auth git-credential`, `xherd` = the token kept in `secrets.json`, `none` = git's own configuration), `username`, `caFile`, `preferHttps` / `preferSsh` (rewrite remotes) |
 | `toolchainDefaults` | `{}` | Tool → version used when a worktree has no version file for it (`{"java": "21.0.5-tem"}`); set from Settings → Plugins → a toolchain. Version files always win |
