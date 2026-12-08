@@ -735,3 +735,38 @@ export interface UsageReport {
 
 /** `ui.jobView` in the config, and a job's own choice in the browser. */
 export type JobView = 'chat' | 'terminal';
+
+/** A measured folder: `partial` means at least `bytes` (unreadable parts or the time limit). */
+export interface Size { bytes: number; partial: boolean }
+
+/** One job in the storage report (`GET /storage`). */
+export interface JobUse {
+  job: string;
+  name: string;
+  status: Status;
+  repo: string | null;
+  path: string | null;
+  /** The worktree is on disk; otherwise `size` is the job's chat and action logs. */
+  worktree: boolean;
+  size: Size;
+  since: number;
+  dirty: boolean | null;
+  notOnOrigin: number | null;
+  noOrigin: boolean | null;
+  ended: boolean;
+}
+
+export type CleanupKind = 'worktree' | 'delete' | 'folder';
+export type CleanupState = 'pending' | 'running' | 'done' | 'failed';
+export interface CleanupItem { kind: CleanupKind; target: string; label: string; state: CleanupState; code: string | null; message: string | null }
+export interface CleanupRun { startedAt: number; finishedAt: number | null; items: CleanupItem[] }
+
+export interface StorageReport {
+  measuredAt: number;
+  timedOut: boolean;
+  jobs: JobUse[];
+  unknown: { repo: string; path: string; size: Size }[];
+  data: { root: string; database: Size; backups: Size; chat: Size; actionLogs: Size; other: Size };
+  repos: { path: string; size: Size };
+  cleanup: CleanupRun | null;
+}

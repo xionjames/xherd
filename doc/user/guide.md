@@ -223,7 +223,7 @@ stateDiagram-v2
 - **Pause** asks the job to write a handoff note (`.xherd/HANDOFF.md`) and ends the session once it has, or after `pauseTimeoutSec`. **Resume** starts a fresh session from that note. **Pause all** (or `xherd pause --all`) stops every job at once, without notes.
 - **Ask**: a paused, parked, watching or failed job has a text box in its Terminal tab. Your text starts a session (continuing the last conversation when the runtime finds it) as its first prompt, through the flow pack's `ask` command (`/xherd:ask <text>`): the agent answers a question, and turns a requested change into tasks and commit proposals instead of committing with git (a job with no flow gets the bare text). The agent reads the job's memory and the agent's memory first, and when the exchange settles something lasting it updates the job's `memory.md` and proposes the agent's memory; a plain question changes neither. The session stays open while the job only answers: it is not approved automatically or sent back to *watching*, and you can go on typing in the terminal. A band says so, and **Finish** (in the band, in place of Pause, or `xherd finish`) ends it: back to *watching* when it was watching its PR, else *paused*. If the job starts flow work instead (enters a stage, opens a gate, works on tasks or commits), the hold ends and the usual rules apply. From the CLI: `xherd talk <job> "<text>"`.
 - **Cancel** ends the session at once. The worktree stays, and the coding agent can be resumed, unless you tick *Also remove the worktree*.
-- **Remove worktree…** (a button on the job page, next to Open worktree in…, for a *done* or *cancelled* job, or `xherd remove-worktree`) deletes the worktree folder, with its uncommitted changes and the spec documents in `.xherd/`. The branch and the job's record (approvals included) stay; the tabs that read the worktree then say it was removed, and the coding agent can no longer be resumed.
+- **Remove worktree…** (a button on the job page, next to Open worktree in…, for a *done* or *cancelled* job, or `xherd remove-worktree`) deletes the worktree folder, with its uncommitted changes and the spec documents in `.xherd/`. The branch and the job's record (approvals included) stay; the tabs that read the worktree then say it was removed, and the coding agent can no longer be resumed. To free space across many jobs at once, see [Storage](#storage).
 - After a restart of the daemon or the container, jobs at a gate are parked and the others resumed. A session that dies while the daemon runs is resumed up to twice an hour, then stays in *error*.
 
 ## Autonomy
@@ -335,6 +335,14 @@ To use xherd from a phone or another computer on your private network, run `tail
 ## Backups
 
 Settings → Backups (or `xherd backup create`) writes one archive with the database (which holds your saved agents, their versions and memories), the skills library, the configuration (no secrets), and for each unfinished job its `.xherd/` notes, its commits as a git bundle, its uncommitted changes and untracked files. `xherd docker update` takes one before updating. `xherd backup restore` brings the jobs back paused, on this machine or another (`--workspace`, `--map`). Tokens and logins are entered again after a restore.
+
+## Storage
+
+Settings → Storage shows what takes disk space. It lists every job whose worktree is still on disk, largest first, with its status, repository, size and age, then the ended jobs whose worktree is gone. A size marked "at least" could not be read completely (unreadable files, or the 30-second measuring limit). Below come the folders under `<workspace>/worktrees` that no job points to, xherd's own data (database, backups, chat and action logs) and the repository clones.
+
+For each *done* or *cancelled* job you choose **Keep**, **Worktree** (remove the worktree folder, as *Remove worktree…* does) or **Delete job** (remove the worktree and the job itself: its record, approvals, chat and action logs; the branch, the work log and budgets stay). A job that still runs is only measured. Warnings say what a removal loses: uncommitted changes, commits not on `origin`, a repository without `origin`, or that git could not tell. A shortcut selects the worktrees of jobs ended more than N days ago, and each unknown folder has a checkbox.
+
+**Clean up…** opens a summary naming every item, what happens to it, its warnings and the space freed. Once confirmed, the cleanup runs in the background, one item at a time; the page follows it, measures again at the end and lists what failed and why. Nothing is cleaned up automatically.
 
 ## Everyday CLI
 

@@ -56,6 +56,11 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/ws/setup/{id}", get(term::setup_terminal))
         .route("/api/v1/state", get(state))
         .route("/api/v1/backups", get(backups).post(new_backup))
+        .route("/api/v1/storage", get(storage))
+        .route(
+            "/api/v1/storage/cleanup",
+            get(cleanup_status).post(start_cleanup),
+        )
         .route("/api/v1/jobs", get(list_jobs).post(new_job))
         .route("/api/v1/jobs/pause-all", post(pause_all))
         .route("/api/v1/jobs/{id}", get(get_job))
@@ -334,9 +339,8 @@ impl From<ActionError> for ApiError {
             | "mixed_runtime" => StatusCode::UNPROCESSABLE_ENTITY,
             "unknown_agent" | "no_such_skill" | "action_unknown" => StatusCode::NOT_FOUND,
             "chat_unsupported" => StatusCode::CONFLICT,
-            "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" | "bad_host" => {
-                StatusCode::BAD_REQUEST
-            }
+            "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" | "bad_host"
+            | "bad_cleanup" => StatusCode::BAD_REQUEST,
             "plugin_install_off" | "steer_only" | "device_limit" => StatusCode::FORBIDDEN,
             "unknown_plugin" => StatusCode::NOT_FOUND,
             "bad_plugin_source"
@@ -652,7 +656,7 @@ fn origin_local(headers: &HeaderMap) -> bool {
 }
 
 /// The job actions a paired device may run (R5).
-const DEVICE_ACTIONS: [&str; 13] = [
+const DEVICE_ACTIONS: [&str; 15] = [
     "send",
     "ask",
     "finish",
@@ -666,6 +670,8 @@ const DEVICE_ACTIONS: [&str; 13] = [
     "push",
     "pick-flow",
     "promote",
+    "memory-accept",
+    "memory-dismiss",
 ];
 
 /// What the UI needs of the config to show jobs and fill the New job form; a
@@ -1651,6 +1657,27 @@ async fn new_backup(
     Ok(Json(
         json!({"path": c.path, "jobs": c.jobs, "warnings": c.warnings}),
     ))
+}
+
+/// `GET /api/v1/storage` (R1): what takes disk space, with the current cleanup.
+async fn storage(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    let report = d.storage_report().await?;
+    Ok(Json(json!(report)))
+}
+
+/// `POST /api/v1/storage/cleanup` (R7): start a cleanup run in the background.
+async fn start_cleanup(
+    _: User,
+    State(d): State<Daemon>,
+    Json(req): Json<xherd_daemon::storage::CleanupRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let run = d.start_cleanup(req).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"cleanup": run}))))
+}
+
+/// `GET /api/v1/storage/cleanup`: the last cleanup run (memory only), or null.
+async fn cleanup_status(_: User, State(d): State<Daemon>) -> Json<Value> {
+    Json(json!({"cleanup": d.cleanup_status()}))
 }
 
 async fn security(_: User, State(d): State<Daemon>) -> Json<Value> {

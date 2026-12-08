@@ -16,6 +16,8 @@ export const DEVICE_JOB_ACTIONS = [
   'push',
   'pick-flow',
   'promote',
+  'memory-accept',
+  'memory-dismiss',
 ] as const;
 
 /** The code of a `/pair/<code>` route path, or undefined for any other path. */
