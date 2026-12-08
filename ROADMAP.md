@@ -160,8 +160,9 @@ by theme; update it together with them.
 - [ ] Mobile access, remaining: the Helm chart (R-672); check Web Push against a real push service
 - [ ] Windows: native binary and WSL2 guidance
 - [x] Chat view (terminal driver, #202, R-515…R-519): Claude Code jobs open in a chat that follows the session transcript, with permission and question cards (chat, Inbox, strip above the Terminal), a composer, and Appearance in Welcome and Settings → General
-- [ ] Chat view for opencode and Codex, and a "needs the terminal" card for other TUI states
-- [ ] ACP driver per runtime, selectable per job
+- [x] Chat view for Codex (#231, transcript, `codex-jsonl`, a *needs the terminal* notice for approvals) and opencode (#231, ACP driver: `data.acp`, `--driver acp`, host only, no terminal)
+- [ ] Chat view: Pi, a "needs the terminal" card for other TUI states, Codex permission and question cards, checking both on real CLIs
+- [ ] ACP driver, remaining: generic `acp` runtime and registry, `acp-relay` and take-over in the terminal, `defaultDrivers` in Settings, container support
 - [ ] Server / Kubernetes deployment; VS Code Remote-SSH entries
 - [ ] Electron desktop app (tray, notifications, built-in host companion)
 - [ ] Panel plugins; per-job containers with egress allowlists; parallel task execution inside one job
