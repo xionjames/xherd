@@ -391,6 +391,26 @@ mod job {
     }
 
     #[tokio::test]
+    async fn an_acp_job_has_a_chat_with_its_first_prompt() {
+        let j = setup().await;
+        j.d.new_job(req(&j, "acp-chat", "opencode", Some(Kind::Acp)))
+            .await
+            .unwrap();
+        let mut found = false;
+        for _ in 0..200 {
+            let sub = j.d.chat_subscribe("acp-chat", 0).await.unwrap();
+            found = sub.replay.iter().any(|e| {
+                matches!(&e.body, xherd_core::chat::ChatBody::User { text, .. } if text.contains("add login"))
+            });
+            if found {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(found, "the first prompt is in the chat log");
+    }
+
+    #[tokio::test]
     async fn a_resumed_acp_job_loads_its_saved_session() {
         let j = setup().await;
         j.d.new_job(req(&j, "acp-2", "opencode", Some(Kind::Acp)))

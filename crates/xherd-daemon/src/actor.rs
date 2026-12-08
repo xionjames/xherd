@@ -3996,12 +3996,13 @@ impl Actor {
             .runtime
             .as_deref()
             .unwrap_or(xherd_flow::approve::DEFAULT_RUNTIME);
-        let has_chat = self
-            .env
-            .runtimes
-            .get(runtime)
-            .and_then(|k| k.terminal.as_ref())
-            .is_some_and(|t| t.chat.is_some());
+        let has_chat = self.job.driver == xherd_core::job::Driver::Acp
+            || self
+                .env
+                .runtimes
+                .get(runtime)
+                .and_then(|k| k.terminal.as_ref())
+                .is_some_and(|t| t.chat.is_some());
         let waiting = self.permission_replies.len();
         if req.tool == xherd_core::chat::QUESTION_TOOL
             || !self.job.status.is_live()
@@ -5241,10 +5242,36 @@ impl Actor {
             .send(&self.ctx(), text, enters)
             .await
             .map_err(|e| refuse("driver", e.0))?;
+        self.chat_log_prompt(text);
         self.next_delivery += 1;
         self.delivery = Some((self.next_delivery, false));
         self.watch_delivery(self.next_delivery);
         Ok(())
+    }
+
+    /// An ACP job has no transcript to read the prompts back from, so each
+    /// prompt xherd sends is logged as the person's or xherd's message (R6).
+    fn chat_log_prompt(&mut self, text: &str) {
+        use xherd_core::chat::{ChatBody, Source};
+        if self.job.driver != xherd_core::job::Driver::Acp {
+            return;
+        }
+        let session = self.job.session.clone().unwrap_or_else(|| "acp".into());
+        if self.chat.is_none() {
+            self.chat = Some(self.new_chat_follow(&session));
+        }
+        let xherd = self
+            .job
+            .pack
+            .as_deref()
+            .and_then(|p| self.env.packs.get(p))
+            .and_then(|p| p.install.get(self.runtime_name()))
+            .is_some_and(|i| !i.prefix.is_empty() && text.trim_start().starts_with(&i.prefix));
+        let body = ChatBody::User {
+            text: text.to_string(),
+            source: if xherd { Source::Xherd } else { Source::User },
+        };
+        self.chat_emit(&session, vec![(body, None)]);
     }
 
     fn watch_delivery(&self, delivery: u64) {

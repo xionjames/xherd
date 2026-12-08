@@ -690,11 +690,12 @@ impl Daemon {
             .runtime
             .as_deref()
             .unwrap_or(xherd_flow::approve::DEFAULT_RUNTIME);
-        let has_chat = self
-            .runtimes
-            .get(runtime)
-            .and_then(|k| k.terminal.as_ref())
-            .is_some_and(|t| t.chat.is_some());
+        let has_chat = job.driver == xherd_core::job::Driver::Acp
+            || self
+                .runtimes
+                .get(runtime)
+                .and_then(|k| k.terminal.as_ref())
+                .is_some_and(|t| t.chat.is_some());
         if !has_chat {
             return Err(ActionError {
                 code: "chat_unsupported",
