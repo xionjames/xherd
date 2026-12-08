@@ -51,7 +51,9 @@ pub mod uploads;
 pub mod usage;
 pub mod worklog;
 
-pub use actor::{ActionError, ActorSettings, PermRequest, ReportResult, TickKind, UserAction};
+pub use actor::{
+    AcpEvent, ActionError, ActorSettings, PermRequest, ReportResult, TickKind, UserAction,
+};
 pub use create::{Resumer, RuntimeKit, TrustWriter};
 pub use driver::{Driver, FakeDriver, JobCtx, MuxDriver, TerminalDriver};
 pub use supervisor::SupervisorHandle;
