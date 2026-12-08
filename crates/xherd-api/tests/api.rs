@@ -2719,6 +2719,8 @@ async fn runtime_view_has_chat_and_slash_commands() {
     assert!(list.ends_with(&["/compact", "/clear"]), "{list:?}");
     let oc = plugins.iter().find(|p| p["name"] == "opencode").unwrap();
     assert_eq!(oc["chat"], false);
+    assert_eq!(oc["acp"], true);
+    assert_eq!(cc["acp"], false);
     assert!(oc.get("slashCommands").is_none());
 }
 

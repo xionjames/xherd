@@ -888,6 +888,9 @@ async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
                 let chat = xherd_plugin::runtime::Terminal::of(&p.manifest)
                     .is_ok_and(|t| t.chat.is_some());
                 info["chat"] = json!(chat);
+                // The runtime can be driven over ACP (`data.acp`): New job offers the driver.
+                info["acp"] =
+                    json!(xherd_plugin::runtime::Acp::of(&p.manifest).is_ok_and(|a| a.is_some()));
                 if chat {
                     info["slashCommands"] = slash_commands(&d, p.name());
                 }
