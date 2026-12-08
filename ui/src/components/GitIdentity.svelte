@@ -10,7 +10,6 @@
   import SaveBar from './SaveBar.svelte';
   import Callout from './Callout.svelte';
   import StatusBadge from './StatusBadge.svelte';
-  import GitconfigNote from './GitconfigNote.svelte';
   import type { ConfigView, GitAccount, GitHostsView, GitImport } from '../lib/types';
 
   // `bar` off in Welcome, whose single button saves through `save()`; `unsaved`,
@@ -103,7 +102,6 @@
   }
 </script>
 
-  <GitconfigNote />
   {#if heading}<div class="sect"><h2>Commit identity</h2>{#if !(status.state === 'bad' && !idDirty)}<StatusBadge {status} />{/if}</div>
   {:else if !(status.state === 'bad' && !idDirty)}<div><StatusBadge {status} /></div>{/if}
   {#if loaded && status.state === 'bad' && !idDirty}
