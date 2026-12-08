@@ -102,4 +102,11 @@ describe('defaultTab', () => {
     expect(defaultTab({ kind: 'docs', stage: 'pr-review', role: 'pr', files: [] } as Job['gate'])).toBe('pr');
     expect(defaultTab({ kind: 'commit' } as Job['gate'])).toBe('changes');
   });
+  it('follows the stage role when there is no gate; the gate wins', () => {
+    expect(defaultTab(undefined, 'spec')).toBe('spec');
+    expect(defaultTab(undefined, 'tasks')).toBe('tasks');
+    expect(defaultTab(undefined, 'ship')).toBe('pr');
+    expect(defaultTab(undefined, 'implement')).toBe('terminal');
+    expect(defaultTab({ kind: 'commit' } as Job['gate'], 'spec')).toBe('changes');
+  });
 });
