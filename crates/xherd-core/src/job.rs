@@ -41,6 +41,22 @@ pub struct MemoryProposal {
     pub agent: Option<String>,
 }
 
+/// How a job's runtime is driven: in a tmux terminal (default) or through
+/// the Agent Client Protocol, with no terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Driver {
+    #[default]
+    Terminal,
+    Acp,
+}
+
+impl Driver {
+    pub fn is_terminal(&self) -> bool {
+        *self == Driver::Terminal
+    }
+}
+
 /// Who chose the flow of a triaged job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -164,6 +180,9 @@ pub struct Job {
     /// Runtime plugin name (`claude-code` when unset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
+    /// How the runtime is driven; chosen at creation (absent = `terminal`).
+    #[serde(default, skip_serializing_if = "Driver::is_terminal")]
+    pub driver: Driver,
     /// Command to start the next session with (approval of a parked agent, R-028).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_prompt: Option<String>,
@@ -404,6 +423,7 @@ impl Job {
             base: None,
             profile: None,
             runtime: None,
+            driver: Driver::Terminal,
             next_prompt: None,
             pack: None,
             flow: None,

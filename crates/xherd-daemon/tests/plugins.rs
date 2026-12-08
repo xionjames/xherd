@@ -1069,6 +1069,7 @@ fn new_on(a: &Acme, name: &str, pack: Option<&str>, flow: Option<&str>) -> xherd
         autonomy: None,
         permission_mode: None,
         runtime: None,
+        driver: None,
         model: None,
         new_project: None,
         by_device: None,

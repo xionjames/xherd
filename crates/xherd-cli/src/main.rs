@@ -540,6 +540,7 @@ fn main() -> ExitCode {
                 autonomy,
                 permission_mode: mode,
                 runtime,
+                driver: None,
                 model,
                 new_project,
                 by_device: None,
