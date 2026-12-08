@@ -131,6 +131,18 @@ pub fn open(client: &Client, who: &str, app: Option<String>) -> i32 {
     }
 }
 
+/// An ACP job has no tmux session of its own (R9); its actions and the
+/// worktree shell are still reachable.
+fn no_terminal(job: &Value, shell: bool, action: Option<&str>) -> Option<String> {
+    if shell || action.is_some() || job["driver"].as_str() != Some("acp") {
+        return None;
+    }
+    let name = job["name"].as_str().unwrap_or("this job");
+    Some(format!(
+        "acp_no_terminal: {name} is driven over ACP and has no terminal; open its chat in the UI"
+    ))
+}
+
 /// Attach to the agent's session (native tmux, or inside the container).
 /// Replaces this process: it owns the terminal.
 pub fn attach(client: &Client, who: &str, shell: bool, action: Option<&str>) -> i32 {
@@ -143,6 +155,10 @@ pub fn attach(client: &Client, who: &str, shell: bool, action: Option<&str>) -> 
     };
     let mut name = a["name"].as_str().unwrap_or(who).to_string();
     let dir = a["workdir"].as_str().unwrap_or(".").to_string();
+    if let Some(e) = no_terminal(&a, shell, action) {
+        eprintln!("{e}");
+        return 2;
+    }
     if let Some(id) = action {
         // Only an action the job lists, and only while it runs (R29).
         let listed = a["actions"]
@@ -263,6 +279,21 @@ pub fn terminal_handler(uninstall: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attach_is_refused_for_an_acp_job_only() {
+        let acp = serde_json::json!({"name": "j1", "driver": "acp"});
+        let term = serde_json::json!({"name": "j1", "driver": "terminal"});
+        assert!(
+            no_terminal(&acp, false, None)
+                .unwrap()
+                .contains("acp_no_terminal")
+        );
+        assert!(no_terminal(&acp, true, None).is_none());
+        assert!(no_terminal(&acp, false, Some("dev")).is_none());
+        assert!(no_terminal(&term, false, None).is_none());
+        assert!(no_terminal(&serde_json::json!({"name": "old"}), false, None).is_none());
+    }
 
     #[test]
     fn configured_apps_win_else_known_ones_on_path() {
