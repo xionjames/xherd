@@ -1,57 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import { HINT_MS, hintLabels, hintStart, hintStep } from './hints';
+import { FIXED_HINTS, HINT_MS, hintLabels, hintStart, hintStep } from './hints';
 
 describe('hintLabels', () => {
-  it('uses single letters up to 26 targets', () => {
-    expect(hintLabels(0)).toEqual([]);
-    expect(hintLabels(3)).toEqual(['a', 'b', 'c']);
-    const l = hintLabels(26);
-    expect(l).toHaveLength(26);
-    expect(l.every((x) => x.length === 1)).toBe(true);
+  const dyn = (n: number) => hintLabels(Array(n).fill(undefined));
+  it('uses single characters only: letters, then digits, none left for the fixed ones', () => {
+    expect(dyn(0)).toEqual([]);
+    const l = dyn(40);
+    const given = l.filter(Boolean) as string[];
+    expect(given).toHaveLength(36 - Object.keys(FIXED_HINTS).length);
+    expect(given.every((x) => x.length === 1)).toBe(true);
+    expect(given.slice(-3)).toEqual(['7', '8', '9']);
+    expect(l.slice(given.length).every((x) => x === undefined)).toBe(true);
   });
-  it('uses two letters above 26, capped at 676', () => {
-    const l = hintLabels(27);
-    expect(l).toHaveLength(27);
-    expect(l[0]).toBe('aa');
-    expect(l[26]).toBe('ba');
-    expect(l.every((x) => x.length === 2)).toBe(true);
-    expect(hintLabels(1000)).toHaveLength(676);
+  it('keeps the fixed letters on every page, never given to another target', () => {
+    const a = hintLabels(['#/inbox', undefined, '#/settings', undefined]);
+    const b = hintLabels(['#/inbox', undefined, undefined, undefined, '#/settings']);
+    expect(a[0]).toBe(b[0]);
+    expect(a[2]).toBe('s');
+    expect(b[4]).toBe('s');
+    expect(a.filter((x) => x === 's')).toHaveLength(1);
+    const letters = Object.values(FIXED_HINTS);
+    expect(hintLabels(Array(30).fill(undefined)).some((x) => x && letters.includes(x))).toBe(false);
   });
-  it('makes unique labels, none a prefix of another', () => {
-    for (const n of [5, 26, 27, 100, 676]) {
-      const l = hintLabels(n);
-      expect(new Set(l).size).toBe(l.length);
-      for (const a of l) for (const b of l) if (a !== b) expect(b.startsWith(a)).toBe(false);
-    }
+  it('gives a repeated fixed key to its first target only', () => {
+    expect(hintLabels(['#/', '#/'])[0]).toBe('j');
+    expect(hintLabels(['#/', '#/'])[1]).not.toBe('j');
+  });
+  it('makes unique labels', () => {
+    const l = hintLabels(['#/inbox', ...Array(50).fill(undefined)]).filter(Boolean);
+    expect(new Set(l).size).toBe(l.length);
   });
 });
 
 describe('hintStep', () => {
-  it('activates a single-letter label', () => {
-    const s = hintStart(hintLabels(3), 0);
+  const labels = ['a', 'b', 'c'];
+  it('activates a label, either case', () => {
+    const s = hintStart(labels, 0);
     expect(hintStep(s, 'b', 100)).toMatchObject({ match: 1, keep: false });
     expect(hintStep(s, 'B', 100)).toMatchObject({ match: 1, keep: false });
   });
   it('ignores a key that matches no label', () => {
-    const s = hintStart(hintLabels(3), 0);
-    const r = hintStep(s, 'z', 100);
-    expect(r).toEqual({ state: s, keep: true });
+    const s = hintStart(labels, 0);
+    expect(hintStep(s, 'z', 100)).toEqual({ state: s, keep: true });
     expect(hintStep(s, 'Shift', 100)).toEqual({ state: s, keep: true });
   });
-  it('waits for the second letter and restarts the timeout', () => {
-    const s = hintStart(hintLabels(30), 0);
-    const r = hintStep(s, 'b', 3000);
-    expect(r.keep).toBe(true);
-    expect(r.match).toBeUndefined();
-    expect(r.state.typed).toBe('b');
-    expect(r.state.until).toBe(3000 + HINT_MS);
-    // Past the first window, still inside the restarted one.
-    expect(hintStep(r.state, 'a', 3000 + HINT_MS)).toMatchObject({ match: 26, keep: false });
-    // A second letter that completes no label is ignored.
-    expect(hintStep(r.state, 'z', 3500)).toMatchObject({ keep: true, state: r.state });
-  });
   it('ends on Escape and after the timeout', () => {
-    const s = hintStart(hintLabels(3), 0);
+    const s = hintStart(labels, 0);
     expect(hintStep(s, 'Escape', 10).keep).toBe(false);
     const late = hintStep(s, 'a', HINT_MS + 1);
     expect(late.keep).toBe(false);
