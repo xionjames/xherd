@@ -1007,6 +1007,7 @@ impl Actor {
             workdir: PathBuf::from(self.job.workdir.clone().unwrap_or_else(|| ".".into())),
             env: Vec::new(),
             driver: self.job.driver,
+            resume: None,
         }
     }
 

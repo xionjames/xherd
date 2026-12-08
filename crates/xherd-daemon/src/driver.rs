@@ -19,6 +19,8 @@ pub struct JobCtx {
     pub env: Vec<(String, String)>,
     /// Which driver runs this job (`Job.driver`).
     pub driver: xherd_core::job::Driver,
+    /// The ACP session to `session/load` when starting (ACP only).
+    pub resume: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -379,6 +381,7 @@ mod tests {
             workdir: PathBuf::from("/w"),
             env: vec![],
             driver: xherd_core::job::Driver::Terminal,
+            resume: None,
         }
     }
 

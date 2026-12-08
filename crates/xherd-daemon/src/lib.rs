@@ -14,6 +14,7 @@ use xherd_flow::Pack;
 use xherd_plugin::Registry;
 use xherd_store::Store;
 
+pub mod acp;
 pub mod actions;
 pub mod actor;
 pub mod agents;
@@ -107,6 +108,9 @@ pub struct Options {
     pub catalog_curl: String,
     /// Tests only: Web Push endpoints may be `http://127.0.0.1:<port>`.
     pub push_allow_local: bool,
+    /// The ACP driver the `driver` routes to (the CLI builds both); it is
+    /// bound to the supervisor at start.
+    pub acp: Option<Arc<acp::AcpDriver>>,
 }
 
 /// Environment lookup for pack destinations (see [`Options::install_env`]).
@@ -132,6 +136,7 @@ impl Options {
             install_env: None,
             catalog_curl: "curl".into(),
             push_allow_local: false,
+            acp: None,
         }
     }
 }
@@ -519,6 +524,9 @@ impl Daemon {
             .map(|d| (d.id, d.max_live_jobs))
             .collect();
         let sup = supervisor::spawn(agents, limits, config.max_concurrent_jobs, env);
+        if let Some(acp) = &opts.acp {
+            acp.bind(Arc::new(sup.clone()));
+        }
 
         let d = Daemon {
             paths,
