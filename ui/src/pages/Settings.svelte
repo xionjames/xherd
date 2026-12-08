@@ -126,7 +126,7 @@
   {/if}
   {#if tab === 'git'}
     <GitIdentity />
-    <GitHosts note={false} />
+    <GitHosts />
   {:else if tab === 'openin'}
     <OpenIn />
   {:else if tab === 'profiles'}
