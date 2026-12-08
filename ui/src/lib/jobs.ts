@@ -1,7 +1,7 @@
 // The Jobs page (the Herd, calm version): which group a job is in, and the
 // stage track, one segment per stage of its workflow with the initials of the
 // agent that runs it.
-import type { Job, FlowInfo } from './types';
+import type { Job, FlowInfo, Role } from './types';
 import { needsYou, agentHue } from './format';
 import { flowOf, stageLabel, steps, prGate, type StepState } from './flow';
 import { agentFor } from './agents';
@@ -77,11 +77,16 @@ export function startRoute(hash: string, standalone: boolean): string | undefine
   return standalone && (hash === '' || hash === '#' || hash === '#/') ? '/inbox' : undefined;
 }
 
-/** The tab a job opens on (R6): the one that decides its gate, else the chat or
- *  terminal (Chat on a device). */
-export function defaultTab(g: Job['gate']): string {
+/** The tab a job opens on (R6): the one that decides its gate, else the one of
+ *  the current stage's role, else the chat or terminal (Chat on a device). */
+export function defaultTab(g: Job['gate'], role?: Role): string {
   if (g?.kind === 'commit') return 'changes';
   if (prGate(g)) return 'pr';
   if (g?.kind === 'docs') return 'spec';
-  return 'terminal';
+  switch (role) {
+    case 'spec': case 'design': case 'review': return 'spec';
+    case 'tasks': return 'tasks';
+    case 'ship': case 'pr': return 'pr';
+    default: return 'terminal';
+  }
 }

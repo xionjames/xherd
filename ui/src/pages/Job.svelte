@@ -74,7 +74,8 @@
   const tabs = $derived(agentTabs(agent)
     .filter((t) => !app.device || (t.id === 'terminal' ? hasChat : !['ticket', 'agent-memory'].includes(t.id)))
     .map((t) => (t.id === 'terminal' && (chatOn || app.device) ? { ...t, label: 'Chat' } : t)));
-  const fallback = $derived(defaultTab(agent.gate));
+  const stageRole = $derived(flow?.stages.find((s) => s.id === agent.stage)?.role);
+  const fallback = $derived(defaultTab(agent.gate, stageRole));
   const tabId = $derived(tabs.find((t) => t.id === route.query.get('s'))?.id ?? fallback);
   const tab = $derived(tabs.find((t) => t.id === tabId) ?? tabs[0]);
   const Panel = $derived(tab ? PANELS[tab.panel] : undefined);
