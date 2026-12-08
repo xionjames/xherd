@@ -48,7 +48,13 @@
         "user": {
           "path": "/user",
           "scopesHeader": "x-oauth-scopes",
-          "requireScope": "repo"
+          "requireScope": "repo",
+          "account": {
+            "login": "login",
+            "name": ["name"],
+            "email": ["email"],
+            "emailFallback": "{id}+{login}@users.noreply.github.com"
+          }
         },
         "repo": {
           "path": "/repos/{path}",

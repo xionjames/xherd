@@ -11,6 +11,7 @@ pub mod container;
 pub mod domain;
 pub mod exec;
 pub mod git_auth;
+pub mod gitconfig;
 pub mod guard;
 pub mod hash;
 pub mod job;

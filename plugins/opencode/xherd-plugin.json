@@ -54,6 +54,8 @@
           "tool.execute.after": "post-tool-use",
           "permission.asked": "notification",
           "question.asked": "notification",
+          "permission.replied": "post-tool-use",
+          "question.replied": "post-tool-use",
           "session.idle": "stop"
         }
       },

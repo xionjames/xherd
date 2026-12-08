@@ -48,9 +48,11 @@
 
   function startHints() {
     const found = [...document.querySelectorAll<HTMLElement>(HINT_SELECTOR)].filter(visible);
-    const labels = hintLabels(found.length);
+    // The top bar's links keep one letter on every page; a target with no character left gets none.
+    const all = hintLabels(found.map((el) => (el.closest('header.bar') && !el.classList.contains('logo') ? el.getAttribute('href') ?? undefined : undefined)));
+    targets = found.filter((_, i) => all[i]);
+    const labels = all.filter((l): l is string => !!l);
     if (!labels.length) return;
-    targets = found.slice(0, labels.length);
     hints = targets.map((el, i) => {
       const r = el.getBoundingClientRect();
       return { label: labels[i], x: Math.max(0, r.left), y: Math.max(0, r.top) };
@@ -85,8 +87,6 @@
     const r = hintStep(hs, e.key, Date.now());
     const el = r.match !== undefined ? targets[r.match] : undefined;
     if (!r.keep) endHints();
-    else if (r.state.until !== hs.until) setHints(r.state);
-    else hs = r.state;
     if (el) {
       if (el.matches('input, select, textarea')) el.focus();
       else el.click();
@@ -143,11 +143,11 @@
   const parts = (k: string) => (k.includes('+') ? [keyLabel(k, mac)] : k.split(' '));
 </script>
 
-<div class="sr" role="status" aria-live="polite">{hs ? 'Hints on: type a letter' : ''}</div>
+<div class="sr" role="status" aria-live="polite">{hs ? 'Hints on: type a letter or digit' : ''}</div>
 {#if hs}
   <div class="hints" aria-hidden="true">
     {#each hints as h (h.label)}
-      {#if h.label.startsWith(hs.typed)}<span class="hintlbl" style:left="{h.x}px" style:top="{h.y}px">{h.label}</span>{/if}
+      <span class="hintlbl" style:left="{h.x}px" style:top="{h.y}px">{h.label}</span>
     {/each}
   </div>
 {/if}

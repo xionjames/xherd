@@ -9,6 +9,7 @@
   import { showError } from '../lib/errors.svelte';
   import GitIdentity from '../components/GitIdentity.svelte';
   import GitHosts from '../components/GitHosts.svelte';
+  import GitconfigTab from '../components/GitconfigTab.svelte';
   import Backups from '../components/Backups.svelte';
   import Storage from '../components/Storage.svelte';
   import Devices from '../components/Devices.svelte';
@@ -21,12 +22,28 @@
   import Tabs from '../components/Tabs.svelte';
   import SaveBar from '../components/SaveBar.svelte';
   import Callout from '../components/Callout.svelte';
-  import type { ConfigView } from '../lib/types';
+  import type { ConfigView, GitImport } from '../lib/types';
+  import { SUBS, badge, subOf, type Status } from '../lib/gitAccess';
   import { MODE_HINT, modes, type PermissionMode } from '../lib/modes';
   import { runtimes, runtimeLabel } from '../lib/runtimes';
 
   const TABS = ['general', 'remote', 'gates', 'notifications', 'openin', 'git', 'profiles', 'backups', 'storage', 'plugins', 'about'];
   const tab = $derived(TABS.find((t) => t === route.query.get('tab')) ?? 'general');
+  // Git access: the three sub-tabs stay mounted (hidden when inactive) so an import
+  // fills both forms and each tab's badge knows its state before it is opened.
+  const sub = $derived(subOf(route.query));
+  let identity = $state<ReturnType<typeof GitIdentity>>();
+  let hosts = $state<ReturnType<typeof GitHosts>>();
+  let identityStatus = $state<Status>({ state: 'busy', label: 'Loading the identity…' });
+  let hostsStatus = $state<Status>({ state: 'busy', label: 'Loading git access…' });
+  const subItems = $derived(SUBS.map((s) => ({
+    id: s.id, label: s.label, href: href('/settings', { tab: 'git', sub: s.id }),
+    badge: s.id === 'identity' ? badge(identityStatus) : s.id === 'hosts' ? badge(hostsStatus) : undefined,
+  })));
+  function importInto(imp: GitImport, ticked: Set<string>) {
+    identity?.applyImport(imp, ticked);
+    hosts?.applyImport(imp, ticked);
+  }
   const broken = $derived(app.state?.brokenPlugins ?? []);
 
   type Form = Record<string, string | boolean>;
@@ -126,8 +143,10 @@
     </Callout>
   {/if}
   {#if tab === 'git'}
-    <GitIdentity />
-    <GitHosts note={false} />
+    <Tabs label="Git access" items={subItems} current={sub} />
+    <div class="gsub" hidden={sub !== 'identity'}><GitIdentity bind:this={identity} bind:status={identityStatus} heading={false} /></div>
+    <div class="gsub" hidden={sub !== 'hosts'}><GitHosts bind:this={hosts} bind:status={hostsStatus} heading={false} /></div>
+    <div class="gsub" hidden={sub !== 'gitconfig'}><GitconfigTab onimport={importInto} /></div>
   {:else if tab === 'openin'}
     <OpenIn />
   {:else if tab === 'profiles'}
@@ -271,6 +290,8 @@
 </div>
 
 <style>
+  .gsub { display: flex; flex-direction: column; gap: 16px; }
+  .gsub[hidden] { display: none; }
   .sources summary { cursor: pointer; }
   .sources[open] summary { margin-bottom: 12px; }
 </style>

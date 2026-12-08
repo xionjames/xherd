@@ -113,7 +113,7 @@
       <GitIdentity heading={false} bar={false} bind:this={idStep} bind:unsaved={idUnsaved} bind:ready={idReady} />
     {:else if step === 4}
       <h1>Git access</h1>
-      <p class="muted">How agents fetch and push: your SSH agent, a browser login to GitHub or GitLab, or a token. A Git provider plugin that is on already covers its host (marked "From the … plugin"); without a provider, configure access by hand. Check each host before you go on; without access agents cannot reach private repositories or push, and the same page is in Settings later.</p>
+      <p class="muted">How agents fetch and push: your SSH agent, a browser login to GitHub or GitLab, or a token. A Git provider plugin that is on already covers its host (its source reads "… plugin"); without a provider, configure access by hand. Check each host before you go on; without access agents cannot reach private repositories or push, and the same page is in Settings later.</p>
       <GitHosts heading={false} bar={false} pluginsHref="#/welcome?step=2" onlogin={loadChecks}
         bind:this={hostsStep} bind:unsaved={hostsUnsaved} />
     {:else if step === 5}

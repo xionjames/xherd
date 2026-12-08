@@ -214,6 +214,7 @@ label.f.chk.top { align-items: flex-start; }
 .tc.mark .ic { width: 16px; height: 16px; vertical-align: 0; }
 .st i .ic { width: 14px; height: 14px; }
 .tc.h { background: var(--halt-wash); color: var(--halt); }
+.tc.ok { background: var(--live-wash); color: var(--live); }
 
 /* ---- alerts ---- */
 .callout { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border: 1px solid var(--fence); border-left: 4px solid var(--ink-4); border-radius: var(--r-ctl); background: var(--pen); color: var(--ink); }

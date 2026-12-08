@@ -3579,6 +3579,84 @@ async fn usage_answers_the_user_and_refuses_a_device() {
 }
 
 #[tokio::test]
+async fn git_account_answers_the_user_and_refuses_a_device() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let session = format!("xherd_session={}", r.session);
+    let get = |uri: &str| with_cookie("GET", uri, &session);
+    let (s, v) = status_of(&r.app, get("/api/v1/git/account?host=a%0Ab")).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_host"))
+    );
+    let (s, v) = status_of(&r.app, get("/api/v1/git/account?host=nowhere.invalid")).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("no_provider"))
+    );
+    let (s, _) = status_of(&r.app, get("/api/v1/git/account")).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let device = mint_device(&r, BOX).await;
+    let (s, v) = status_of(
+        &r.app,
+        device_req("GET", "/api/v1/git/account?host=github.com", &device),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("steer_only"))
+    );
+}
+
+#[tokio::test]
+async fn git_import_maps_pasted_text_and_refuses_a_device() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let session = format!("xherd_session={}", r.session);
+    let post = |cookie: &str, body: Value| {
+        proxied("POST", "/api/v1/git/import")
+            .header("cookie", cookie)
+            .header("origin", origin())
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let text = "[user]\n\tname = Octo Cat\n\temail = octo@example.com\n\
+                [include]\n\tpath = ~/.gitconfig-work\n\
+                [url \"https://octo:s3cret@github.com/\"]\n\tinsteadOf = gh:\n";
+    let (s, v) = status_of(&r.app, post(&session, json!({"text": text}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["source"], "pasted");
+    assert_eq!(
+        v["identity"],
+        json!({"name": "Octo Cat", "email": "octo@example.com"})
+    );
+    assert_eq!(v["includesManaged"], Value::Null);
+    let skipped = v["skipped"].to_string();
+    assert!(skipped.contains("include ~/.gitconfig-work"), "{skipped}");
+    assert!(!v.to_string().contains("s3cret"), "{v}");
+
+    let big = "#".repeat(64 * 1024 + 1);
+    let (s, v) = status_of(&r.app, post(&session, json!({"text": big}))).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::PAYLOAD_TOO_LARGE, json!("too_large"))
+    );
+    let (s, _) = status_of(&r.app, post(&session, json!({"path": "/etc/passwd"}))).await;
+    assert!(s.is_client_error(), "{s}");
+
+    let device = mint_device(&r, BOX).await;
+    let (s, v) = status_of(
+        &r.app,
+        post(&format!("xherd_device={device}"), json!({"text": text})),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("steer_only"))
+    );
+}
+
+#[tokio::test]
 async fn storage_routes_answer_the_user_and_refuse_a_device() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let session = format!("xherd_session={}", r.session);

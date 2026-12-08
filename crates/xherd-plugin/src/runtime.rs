@@ -727,6 +727,8 @@ pub const OPENCODE_TRIGGERS: &[&str] = &[
     "tool.execute.after",
     "permission.asked",
     "question.asked",
+    "permission.replied",
+    "question.replied",
     "session.idle",
 ];
 
