@@ -816,7 +816,10 @@ async fn daemon_main() -> Result<bool, Box<dyn std::error::Error>> {
 
     let tmux = xherd_term::Tmux::new(cfg.tmux_server());
     let mut opts = xherd_daemon::Options::new(
-        Arc::new(xherd_daemon::TerminalDriver { tmux }),
+        Arc::new(xherd_daemon::MuxDriver {
+            terminal: Arc::new(xherd_daemon::TerminalDriver { tmux }),
+            acp: None,
+        }),
         Arc::new(xherd_daemon::SystemClock),
     );
     opts.xherd_bin = std::env::current_exe()?.to_string_lossy().into_owned();
