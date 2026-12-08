@@ -334,9 +334,11 @@ impl From<ActionError> for ApiError {
             | "runtime_unusable" | "runtime_hooks" | "unknown_pack" | "unknown_runtime"
             | "bad_model" | "model_unavailable" | "bad_agent" | "unknown_stage" | "bad_skill"
             | "bad_memory" | "unknown_skill" | "bad_fallback" | "bad_assignment"
-            | "mixed_runtime" => StatusCode::UNPROCESSABLE_ENTITY,
+            | "mixed_runtime" | "acp_unsupported" | "acp_unavailable" => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             "unknown_agent" | "no_such_skill" | "action_unknown" => StatusCode::NOT_FOUND,
-            "chat_unsupported" => StatusCode::CONFLICT,
+            "chat_unsupported" | "acp_no_terminal" => StatusCode::CONFLICT,
             "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" | "bad_cleanup" => {
                 StatusCode::BAD_REQUEST
             }
