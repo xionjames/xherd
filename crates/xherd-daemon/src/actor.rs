@@ -1476,7 +1476,24 @@ impl Actor {
         };
         let (tx, generation) = (self.tx.clone(), self.job.generation);
         let scratch = self.workdir().ok().map(|w| w.join(".xherd"));
+        let (provider, model) = self.provider_choice();
+        let (providers, id, runtime) = (
+            self.env.providers.clone(),
+            self.job.id.clone(),
+            self.runtime_name().to_string(),
+        );
         tokio::spawn(async move {
+            let prefix = providers
+                .wrap(
+                    &id,
+                    provider.as_deref(),
+                    &runtime,
+                    model.as_deref(),
+                    Vec::new(),
+                )
+                .await
+                .unwrap_or_default();
+            let r = r.launched(prefix);
             // The transcript is in the agent user's home (R-1203).
             let env = xherd_core::runner::agent_env;
             let Some(text) = r.read(&session, &env, scratch.as_deref()).await else {
@@ -4855,7 +4872,12 @@ impl Actor {
                 self.prompt_on_launch = false;
                 argv
             }
-            (Some(id), Some(r)) => match r.argv(&id, &xherd_core::runner::agent_env).await {
+            (Some(id), Some(r)) => match self
+                .provider_resumer(r)
+                .await
+                .argv(&id, &xherd_core::runner::agent_env)
+                .await
+            {
                 Some(extra) => {
                     self.resume_unconfirmed = true;
                     self.chat_resumed = true;
@@ -5182,12 +5204,38 @@ impl Actor {
     /// `launch` with the job's provider env in front (R7, R8), for a spawn
     /// of the agent's runtime; an unavailable connection refuses the spawn.
     /// The provider is the current agent's, else the job's own.
-    async fn provider_argv(&self, launch: Vec<String>) -> Result<Vec<String>, ActionError> {
-        let agent = self.job.agent();
-        let (provider, model) = match agent {
+    /// The provider connection and model of the agent that runs now, else the
+    /// job's.
+    fn provider_choice(&self) -> (Option<String>, Option<String>) {
+        match self.job.agent() {
             Some(a) => (a.provider.clone(), a.model.clone()),
             None => (self.job.provider.clone(), self.job.model.clone()),
-        };
+        }
+    }
+
+    /// `r` with its export behind the provider's launcher, so a runtime that
+    /// reads its key from the env can run it (R8). Without a provider, or when
+    /// the connection is unavailable (the spawn is refused elsewhere), the
+    /// export runs as it is.
+    async fn provider_resumer(&self, r: &crate::Resumer) -> crate::Resumer {
+        let (provider, model) = self.provider_choice();
+        let prefix = self
+            .env
+            .providers
+            .wrap(
+                &self.job.id,
+                provider.as_deref(),
+                self.runtime_name(),
+                model.as_deref(),
+                Vec::new(),
+            )
+            .await
+            .unwrap_or_default();
+        r.launched(prefix)
+    }
+
+    async fn provider_argv(&self, launch: Vec<String>) -> Result<Vec<String>, ActionError> {
+        let (provider, model) = self.provider_choice();
         self.env
             .providers
             .wrap(
@@ -6135,12 +6183,11 @@ impl Actor {
         }
         let resume = self.runtime_kit().and_then(|k| k.resume.clone());
         self.resume_session = match (&resume, &self.job.session) {
-            (Some(r), Some(id))
-                if !handed_off
-                    && !self.resume_unconfirmed
-                    && r.argv(id, &xherd_core::runner::agent_env).await.is_some() =>
-            {
-                Some(id.clone())
+            (Some(r), Some(id)) if !handed_off && !self.resume_unconfirmed => {
+                let r = self.provider_resumer(r).await;
+                r.argv(id, &xherd_core::runner::agent_env)
+                    .await
+                    .map(|_| id.clone())
             }
             _ => None,
         };

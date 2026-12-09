@@ -589,3 +589,124 @@ async fn a_changed_key_applies_at_the_next_spawn_and_stale_files_go_at_start() {
     t.d.sweep_provider_files().await;
     assert!(!dir.join("ghost.env").exists());
 }
+
+// ---- the env for TODO checks (T08, R8) ----
+
+/// A daemon whose runtime check answers `met` when the key is in its env.
+async fn check_setup() -> T {
+    let home = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let paths = Paths::at(home.path());
+    paths.ensure().unwrap();
+    let cfg = xherd_core::config::Config {
+        workspace: Some(ws.path().to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    cfg.save(&paths.config()).unwrap();
+    let fake = Arc::new(FakeDriver::default());
+    let mut o = Options::new(fake.clone(), Arc::new(SystemClock));
+    let script = r#"if env | grep -q sk-sentinel; then
+  echo 'XHERD_RESULT {"met": true, "summary": "key seen"}'
+else
+  echo 'XHERD_RESULT {"met": false, "summary": "no key"}'
+fi"#;
+    let rt = o
+        .builtin_plugins
+        .iter_mut()
+        .find(|m| m.name == "claude-code")
+        .unwrap();
+    rt.data["terminal"]["check"]["argv"] =
+        serde_json::json!(["sh", "-c", script, "sh", "{prompt}", "{system}"]);
+    let d = Daemon::start(paths, o).await.unwrap();
+    let wsp = ws.path().to_path_buf();
+    std::mem::forget(ws);
+    T {
+        home,
+        ws: wsp,
+        fake,
+        d,
+    }
+}
+
+/// Run one check of a new TODO and return its last check.
+async fn checked(t: &T) -> xherd_core::todo::LastCheck {
+    use xherd_core::todo::TodoStatus;
+    let todo =
+        t.d.create_todo(xherd_daemon::todos::TodoInput {
+            title: "t".into(),
+            note: None,
+            due: t.d.clock.now() + 3_600_000,
+            repeat_minutes: Some(10),
+            condition: Some("anything".into()),
+            model: None,
+        })
+        .await
+        .unwrap();
+    t.d.check_todo(&todo.id).await.unwrap();
+    for _ in 0..300 {
+        let list = t.d.todos().await.unwrap();
+        let cur = list.iter().find(|x| x.id == todo.id).unwrap();
+        if cur.status != TodoStatus::Checking {
+            return cur.last_check.clone().expect("a check result");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the check never ended");
+}
+
+fn check_files(t: &T) -> usize {
+    std::fs::read_dir(t.ws.join(".xherd-providers"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("check-"))
+        .count()
+}
+
+#[tokio::test]
+async fn a_check_runs_with_the_default_provider_and_leaves_no_env_file() {
+    use xherd_core::todo::CheckOutcome;
+    let t = check_setup().await;
+    let no_default = checked(&t).await;
+    assert_eq!(
+        no_default.outcome,
+        CheckOutcome::NotMet,
+        "no provider: no key"
+    );
+    connect(&t, "work").await;
+    t.d.save_config(ConfigPatch {
+        default_provider: Some("work".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let c = checked(&t).await;
+    assert_eq!(c.outcome, CheckOutcome::Met, "{c:?}");
+    assert_eq!(check_files(&t), 0, "the temporary file is removed");
+}
+
+#[tokio::test]
+async fn a_check_with_an_unavailable_default_fails_without_a_value() {
+    use xherd_core::todo::CheckOutcome;
+    let t = check_setup().await;
+    connect(&t, "work").await;
+    t.d.save_config(ConfigPatch {
+        default_provider: Some("work".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    t.d.update_provider(
+        "work",
+        ProviderInput {
+            secrets: BTreeMap::from([("apiKey".to_string(), String::new())]),
+            ..input(None)
+        },
+    )
+    .await
+    .unwrap();
+    let c = checked(&t).await;
+    assert_eq!(c.outcome, CheckOutcome::Failed, "{c:?}");
+    let summary = c.summary.unwrap();
+    assert!(summary.contains("work"), "{summary}");
+    assert!(!summary.contains(SENTINEL));
+    assert_eq!(check_files(&t), 0);
+}

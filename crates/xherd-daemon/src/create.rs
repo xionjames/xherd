@@ -1030,7 +1030,7 @@ pub fn runtime_kits(
                     trust,
                     root: worktrees.to_path_buf(),
                 }),
-                resume: t.resume.map(Resumer),
+                resume: t.resume.map(|r| Resumer(r, Vec::new())),
                 usage: t.usage,
                 prompt_args: t.prompt_args,
                 terminal: Some(terminal),
@@ -1046,9 +1046,15 @@ const EXPORT_MAX: usize = 64 * 1024 * 1024;
 /// Continue the runtime's last conversation (R-027): the launch arguments for
 /// a session id, only while the runtime still has that session's transcript.
 #[derive(Debug, Clone)]
-pub struct Resumer(pub runtime::Resume);
+pub struct Resumer(pub runtime::Resume, pub Vec<String>);
 
 impl Resumer {
+    /// The same resumer whose export runs behind `launcher` (the provider's
+    /// `sh` prefix, R8); an empty one runs it as it is.
+    pub fn launched(&self, launcher: Vec<String>) -> Self {
+        Self(self.0.clone(), launcher)
+    }
+
     pub async fn argv(
         &self,
         session: &str,
@@ -1115,7 +1121,8 @@ impl Resumer {
     /// The export command's output, run as the agent user (its sessions are
     /// in the agent's home); `None` when it fails, i.e. no such session.
     async fn export(&self, session: &str, file: &str) -> Option<String> {
-        let argv = self.0.export_argv(session, file)?;
+        let mut argv = self.1.clone();
+        argv.extend(self.0.export_argv(session, file)?);
         let mut cmd = xherd_core::exec::Cmd::new(argv)
             .timeout(std::time::Duration::from_secs(60))
             .as_agent();
@@ -1391,15 +1398,18 @@ mod tests {
         let proj = home.path().join("projects/-work-TST-1");
         std::fs::create_dir_all(&proj).unwrap();
         std::fs::write(proj.join("abc-123.jsonl"), "{}").unwrap();
-        let r = Resumer(runtime::Resume {
-            args: vec!["--resume".into(), "{session}".into()],
-            transcripts: Some(format!("{}/projects", home.path().display())),
-            file: Some("{session}.jsonl".into()),
-            depth: 1,
-            export: Vec::new(),
-            prompt_env: Default::default(),
-            prompt_args: Vec::new(),
-        });
+        let r = Resumer(
+            runtime::Resume {
+                args: vec!["--resume".into(), "{session}".into()],
+                transcripts: Some(format!("{}/projects", home.path().display())),
+                file: Some("{session}.jsonl".into()),
+                depth: 1,
+                export: Vec::new(),
+                prompt_env: Default::default(),
+                prompt_args: Vec::new(),
+            },
+            Vec::new(),
+        );
         let env = |_: &str| None;
         assert_eq!(
             r.argv("abc-123", &env).await,
@@ -1413,20 +1423,23 @@ mod tests {
     #[tokio::test]
     async fn resume_through_an_export_command() {
         // Prints the session's transcript for `s-1` only, like `opencode export`.
-        let r = Resumer(runtime::Resume {
-            args: vec!["--session".into(), "{session}".into()],
-            transcripts: None,
-            file: None,
-            depth: 1,
-            prompt_args: Vec::new(),
-            export: vec![
-                "sh".into(),
-                "-c".into(),
-                r#"test "$0" = s-1 && echo '{"info": {"tokens": {"input": 3}}}'"#.into(),
-                "{session}".into(),
-            ],
-            prompt_env: Default::default(),
-        });
+        let r = Resumer(
+            runtime::Resume {
+                args: vec!["--session".into(), "{session}".into()],
+                transcripts: None,
+                file: None,
+                depth: 1,
+                prompt_args: Vec::new(),
+                export: vec![
+                    "sh".into(),
+                    "-c".into(),
+                    r#"test "$0" = s-1 && echo '{"info": {"tokens": {"input": 3}}}'"#.into(),
+                    "{session}".into(),
+                ],
+                prompt_env: Default::default(),
+            },
+            Vec::new(),
+        );
         let env = |_: &str| None;
         assert_eq!(
             r.argv("s-1", &env).await,
@@ -1443,16 +1456,19 @@ mod tests {
 
         // An export to a file, in the scratch folder, removed after reading.
         let dir = tempfile::tempdir().unwrap();
-        let r = Resumer(runtime::Resume {
-            export: vec![
-                "sh".into(),
-                "-c".into(),
-                r#"test "$0" = s-1 && echo '{"ok": 1}' > "$1""#.into(),
-                "{session}".into(),
-                "{file}".into(),
-            ],
-            ..r.0
-        });
+        let r = Resumer(
+            runtime::Resume {
+                export: vec![
+                    "sh".into(),
+                    "-c".into(),
+                    r#"test "$0" = s-1 && echo '{"ok": 1}' > "$1""#.into(),
+                    "{session}".into(),
+                    "{file}".into(),
+                ],
+                ..r.0
+            },
+            Vec::new(),
+        );
         assert!(
             r.argv("s-1", &env).await.is_some(),
             "checked against /dev/null"
@@ -1462,6 +1478,32 @@ mod tests {
         assert_eq!(text.trim(), r#"{"ok": 1}"#);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "removed");
         assert_eq!(r.read("s-1", &env, None).await, None, "no scratch folder");
+    }
+
+    #[tokio::test]
+    async fn the_export_runs_behind_the_provider_launcher() {
+        // Succeeds only when the launcher put XP in the export's env (R8).
+        let r = Resumer(
+            runtime::Resume {
+                args: vec!["--session".into(), "{session}".into()],
+                transcripts: None,
+                file: None,
+                depth: 1,
+                prompt_args: Vec::new(),
+                export: vec![
+                    "sh".into(),
+                    "-c".into(),
+                    r#"test "$XP" = 1 && echo '{}'"#.into(),
+                    "{session}".into(),
+                ],
+                prompt_env: Default::default(),
+            },
+            Vec::new(),
+        );
+        let env = |_: &str| None;
+        assert_eq!(r.argv("s-1", &env).await, None, "no env: the export fails");
+        let r = r.launched(vec!["env".into(), "XP=1".into()]);
+        assert!(r.argv("s-1", &env).await.is_some());
     }
 
     #[test]

@@ -224,12 +224,38 @@ impl Daemon {
             CHECK_SYSTEM,
             t.model.as_deref(),
         );
-        let root = self.live_config().workspace_root();
+        let cfg = self.live_config();
+        let root = cfg.workspace_root();
+        // The default provider's env, through a temporary file removed after
+        // the run (R8). A default the runtime is not supported by is skipped;
+        // one that cannot be read fails the check.
+        let providers = self.provider_env();
+        let file_id = format!("check-{}", xherd_core::new_id());
+        let provider = cfg.default_provider.as_deref().filter(|name| {
+            !matches!(
+                providers.check(name, runtime),
+                Err(ref e) if e.code == "provider_unsupported" || e.code == "unknown_provider"
+            )
+        });
+        let argv = match providers
+            .wrap(&file_id, provider, runtime, t.model.as_deref(), argv)
+            .await
+        {
+            Ok(argv) => argv,
+            Err(e) => {
+                self.forget_provider_file(&file_id).await;
+                return fail(e.message);
+            }
+        };
         let cmd = Cmd::new(argv)
             .cwd(if root.is_dir() { root } else { ".".into() })
             .as_agent()
             .timeout(CHECK_TIMEOUT);
-        match run(cmd).await {
+        let ran = run(cmd).await;
+        if provider.is_some() {
+            self.forget_provider_file(&file_id).await;
+        }
+        match ran {
             Err(e) => fail(e.to_string()),
             Ok(o) if o.timed_out => (
                 CheckOutcome::Unclear,
