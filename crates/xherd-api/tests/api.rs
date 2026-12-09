@@ -1598,6 +1598,160 @@ async fn open_targets_has_no_files_entry_when_hidden() {
     assert!(!ids.contains(&"files".to_string()), "{ids:?}");
 }
 
+fn fake_opener(dir: &std::path::Path, code: i32) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("opener.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf %s \"$1\" > '{}'\necho boom >&2\nexit {code}\n",
+            dir.join("got").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    vec![script.to_string_lossy().into_owned()]
+}
+
+fn open_files_req(app_addr: [u8; 4]) -> (SocketAddr, Request<Body>) {
+    let req = Request::post("/api/v1/jobs/SC-2/open-files")
+        .header("host", "127.0.0.1:4740")
+        .body(Body::empty())
+        .unwrap();
+    (SocketAddr::from((app_addr, 5555)), req)
+}
+
+#[tokio::test]
+async fn open_files_opens_the_worktree_for_a_local_request() {
+    let bin = tempfile::tempdir().unwrap();
+    let opener = fake_opener(bin.path(), 0);
+    let (_dir, d, _a) = setup_opts(|o| o.file_opener = Some(opener), |_| {}).await;
+    open_targets_job(&d).await;
+    let (addr, req) = open_files_req([127, 0, 0, 1]);
+    let (s, v) = call(
+        xherd_api::router(d.clone()).layer(MockConnectInfo(addr)),
+        req,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let got = std::fs::read_to_string(bin.path().join("got")).unwrap();
+    assert_eq!(got, format!("{}/app/sc-2", d.worktrees_root()));
+}
+
+#[tokio::test]
+async fn open_files_works_while_the_entry_is_hidden() {
+    let bin = tempfile::tempdir().unwrap();
+    let opener = fake_opener(bin.path(), 0);
+    let (_dir, d, _a) = setup_opts(
+        |o| o.file_opener = Some(opener),
+        |p| {
+            let (mut cfg, _) = xherd_core::config::Config::load(&p.config()).unwrap();
+            cfg.open_in.hidden = vec!["files".into()];
+            cfg.save(&p.config()).unwrap();
+        },
+    )
+    .await;
+    open_targets_job(&d).await;
+    let (addr, req) = open_files_req([127, 0, 0, 1]);
+    let (s, v) = call(xherd_api::router(d).layer(MockConnectInfo(addr)), req).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(bin.path().join("got").exists());
+}
+
+#[tokio::test]
+async fn open_files_reports_a_failing_opener_and_a_missing_worktree() {
+    let bin = tempfile::tempdir().unwrap();
+    let opener = fake_opener(bin.path(), 3);
+    let (_dir, d, _a) = setup_opts(|o| o.file_opener = Some(opener), |_| {}).await;
+    open_targets_job(&d).await;
+    let (addr, req) = open_files_req([127, 0, 0, 1]);
+    let (s, v) = call(
+        xherd_api::router(d.clone()).layer(MockConnectInfo(addr)),
+        req,
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::INTERNAL_SERVER_ERROR, json!("open_failed"))
+    );
+    assert!(v["error"].as_str().unwrap().contains("boom"), "{v}");
+
+    // SC-1 has no worktree.
+    let req = Request::post("/api/v1/jobs/SC-1/open-files")
+        .header("host", "127.0.0.1:4740")
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = call(xherd_api::router(d).layer(MockConnectInfo(addr)), req).await;
+    assert!(s.is_client_error(), "{s}");
+    assert_eq!(v["code"], "no_workspace");
+}
+
+#[tokio::test]
+async fn open_files_is_refused_to_a_bearer_and_a_remote_request() {
+    let bin = tempfile::tempdir().unwrap();
+    let opener = fake_opener(bin.path(), 0);
+    let (_dir, d, _a) = setup_opts(|o| o.file_opener = Some(opener), |_| {}).await;
+    open_targets_job(&d).await;
+    let token = format!("Bearer {}", user_token(&d));
+    let code = |s: StatusCode, v: Value| (s, v["code"].clone());
+
+    // A bearer token from the loopback address: a credential, not proof of
+    // being on this computer.
+    let (addr, _) = open_files_req([127, 0, 0, 1]);
+    let req = Request::post("/api/v1/jobs/SC-2/open-files")
+        .header("host", "127.0.0.1:4740")
+        .header("authorization", &token)
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = call(
+        xherd_api::router(d.clone()).layer(MockConnectInfo(addr)),
+        req,
+    )
+    .await;
+    assert_eq!(code(s, v), (StatusCode::FORBIDDEN, json!("local_only")));
+    // Another address, with a credential.
+    let (addr, _) = open_files_req([10, 0, 0, 9]);
+    let req = Request::post("/api/v1/jobs/SC-2/open-files")
+        .header("host", "xherd.example.com")
+        .header("authorization", &token)
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = call(xherd_api::router(d).layer(MockConnectInfo(addr)), req).await;
+    assert_eq!(code(s, v), (StatusCode::FORBIDDEN, json!("local_only")));
+    assert!(!bin.path().join("got").exists());
+}
+
+#[tokio::test]
+async fn open_files_is_refused_to_a_paired_device() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let (s, v) = status_of(
+        &r.app,
+        device_req("POST", "/api/v1/jobs/SC-1/open-files", &device),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("steer_only"))
+    );
+}
+
+#[tokio::test]
+async fn open_files_is_native_only() {
+    let (_dir, d, _a) = setup().await;
+    open_targets_job(&d).await;
+    let mut c = d.clone();
+    c.sandbox = true;
+    // In the container only the gateway counts as local.
+    c.local_peers = Arc::new(vec!["172.17.0.1".parse().unwrap()]);
+    let (addr, req) = open_files_req([172, 17, 0, 1]);
+    let (s, v) = call(xherd_api::router(c).layer(MockConnectInfo(addr)), req).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("native_only"))
+    );
+}
+
 /// R3: the old `/agents/…` routes answer `410 moved` for a job and `404`
 /// for anything else.
 #[tokio::test]
