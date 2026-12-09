@@ -593,6 +593,25 @@ impl Daemon {
 
         let mut a = Job::new(&c.name, self.clock.now());
         a.ticket = ticket;
+        // The old job is read again here: its `pr_base` (a chain keeps the
+        // first target) or else its `base` is where this one's pull request goes.
+        let continued = match &req.continues {
+            Some(k) => {
+                let old = self
+                    .store
+                    .get_job(&k.job_id)
+                    .await
+                    .map_err(|e| refuse("store", e.to_string()))?;
+                a.continued_from = Some(k.job_id.clone());
+                a.pr_base = old.and_then(|o| o.pr_base.or(o.base));
+                Some(continue_note(&k.name, a.pr_base.as_deref()))
+            }
+            None => None,
+        };
+        let prompt = match &continued {
+            Some(note) => format!("{note}\n\n{}", c.prompt).trim_end().to_string(),
+            None => c.prompt.clone(),
+        };
         a.branch = branch.clone();
         a.autonomy = autonomy;
         a.permission_mode = Some(mode);
@@ -640,17 +659,13 @@ impl Daemon {
                 p.command(
                     rt_name,
                     start,
-                    &[
-                        ("key", a.ticket_ref()),
-                        ("prompt", &c.prompt),
-                        ("commit", ""),
-                    ],
+                    &[("key", a.ticket_ref()), ("prompt", &prompt), ("commit", "")],
                 )
                 .map_err(|e| refuse("flow", e))?
                 .trim_end()
                 .to_string()
             }
-            None => c.prompt.clone(),
+            None => prompt.clone(),
         });
         if pack.is_some() {
             a.pack = Some(pack_name.into());
@@ -674,6 +689,14 @@ impl Daemon {
             .unwrap_or_default();
         let res = async {
             self.prepare_worktree(&a).await?;
+            // The old job's memory, written as the agents' user so the new
+            // session can rewrite it before its first gate.
+            if let Some(text) = req.continues.as_ref().and_then(|k| k.memory.as_deref()) {
+                let f = workdir.join(xherd_flow::xap::SPEC_DIR).join("memory.md");
+                xherd_core::runner::write_file(&f, text.as_bytes(), Some(0o664))
+                    .await
+                    .map_err(|e| refuse("io", format!("{}: {e}", f.display())))?;
+            }
             if let Some(snap) = a.agent_mut() {
                 snap.skills = self.install_skills(&workdir, rt_name, &rt, &wanted).await?;
             }
@@ -711,11 +734,35 @@ impl Daemon {
             };
             let _ = self.store.insert_event(e).await;
         }
+        if let Some(k) = &req.continues {
+            let e = xherd_store::Event {
+                id: xherd_core::new_id(),
+                job_id: a.id.clone(),
+                kind: "created-from".into(),
+                payload: Some(serde_json::json!({"job": k.job_id, "name": k.name})),
+                at: self.clock.now(),
+            };
+            let _ = self.store.insert_event(e).await;
+        }
         if suggested {
             self.suggestion_notify(&a);
         }
         Ok(a)
     }
+}
+
+/// What the first command of a continuing job says, before the user's own
+/// prompt: where the old work is and where the pull request goes.
+fn continue_note(old: &str, target: Option<&str>) -> String {
+    let mut note = format!(
+        "This job continues the finished job {old}: its branch is checked out here, `git log` shows what was done and .xherd/spec/memory.md is its last memory."
+    );
+    if let Some(t) = target {
+        note.push_str(&format!(
+            " The pull request for this job targets {t}, not the branch you started from."
+        ));
+    }
+    note
 }
 
 impl Daemon {

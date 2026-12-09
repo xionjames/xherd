@@ -1868,3 +1868,83 @@ async fn agents_on_different_runtimes_and_unknown_stages_are_refused() {
     // nothing was left behind by the refused ones
     assert!(t.d.store.list_jobs().await.unwrap().is_empty());
 }
+
+fn continuing(t: &T, old: &Job, memory: Option<&str>) -> NewJob {
+    let mut r = req(t, "SC-9");
+    r.ticket = None;
+    r.name = "login-2".into();
+    r.base = Some(old.branch.clone());
+    r.flow = Some("auto".into());
+    r.continues = Some(xherd_core::new::Continues {
+        job_id: old.id.clone(),
+        name: old.name.clone(),
+        memory: memory.map(String::from),
+    });
+    r
+}
+
+/// A job that continues another (#266): the memory is copied, the first
+/// command names the old job and the pull request target, and the link is
+/// kept.
+#[tokio::test]
+async fn continue_copies_memory_and_links_the_old_job() {
+    let t = setup().await;
+    let mut r = req(&t, "SC-1");
+    r.name = "login".into();
+    let old = t.d.new_job(r).await.unwrap();
+    let b =
+        t.d.new_job(continuing(&t, &old, Some("## State\nold notes\n")))
+            .await
+            .unwrap();
+    assert_eq!(b.continued_from.as_deref(), Some(old.id.as_str()));
+    assert_eq!(b.base.as_deref(), Some(old.branch.as_str()));
+    assert_eq!(b.pr_base.as_deref(), Some("main"));
+    let wt = PathBuf::from(b.workdir.as_deref().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(wt.join(".xherd/spec/memory.md")).unwrap(),
+        "## State\nold notes\n"
+    );
+    let first = b.next_prompt.as_deref().unwrap();
+    assert!(first.contains("login"), "{first}");
+    assert!(first.contains("memory.md"), "{first}");
+    assert!(first.contains("main"), "{first}");
+    assert!(first.ends_with("add login"), "{first}");
+    let ev = t.d.store.events(&b.id, 20).await.unwrap();
+    let e = ev.iter().find(|e| e.kind == "created-from").unwrap();
+    assert_eq!(e.payload.as_ref().unwrap()["job"], old.id);
+}
+
+/// Continuing a continuation keeps the first pull request target.
+#[tokio::test]
+async fn continue_of_a_continuation_keeps_the_pr_target() {
+    let t = setup().await;
+    let mut r = req(&t, "SC-1");
+    r.name = "login".into();
+    let mut old = t.d.new_job(r).await.unwrap();
+    // Let the old job's actor finish saving its own state first.
+    for _ in 0..200 {
+        let ev = t.d.store.events(&old.id, 20).await.unwrap();
+        if ev.iter().any(|e| e.kind == "session-started") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    old = t.d.store.get_job(&old.id).await.unwrap().unwrap();
+    old.pr_base = Some("develop".into());
+    t.d.store.put_job(&old).await.unwrap();
+    let b = t.d.new_job(continuing(&t, &old, None)).await.unwrap();
+    assert_eq!(b.pr_base.as_deref(), Some("develop"));
+}
+
+/// No memory to copy: no file is written.
+#[tokio::test]
+async fn continue_without_memory_writes_none() {
+    let t = setup().await;
+    let mut r = req(&t, "SC-1");
+    r.name = "login".into();
+    let old = t.d.new_job(r).await.unwrap();
+    let b = t.d.new_job(continuing(&t, &old, None)).await.unwrap();
+    let wt = PathBuf::from(b.workdir.as_deref().unwrap());
+    assert!(!wt.join(".xherd/spec/memory.md").exists());
+    assert_eq!(b.continued_from.as_deref(), Some(old.id.as_str()));
+}
