@@ -14,6 +14,8 @@ const SENTINEL: &str = "sk-sentinel-5f1c9d";
 
 struct T {
     home: tempfile::TempDir,
+    ws: std::path::PathBuf,
+    fake: Arc<FakeDriver>,
     d: Daemon,
 }
 
@@ -27,10 +29,17 @@ async fn setup() -> T {
         ..Default::default()
     };
     cfg.save(&paths.config()).unwrap();
-    let o = Options::new(Arc::new(FakeDriver::default()), Arc::new(SystemClock));
+    let fake = Arc::new(FakeDriver::default());
+    let o = Options::new(fake.clone(), Arc::new(SystemClock));
     let d = Daemon::start(paths, o).await.unwrap();
+    let wsp = ws.path().to_path_buf();
     std::mem::forget(ws);
-    T { home, d }
+    T {
+        home,
+        ws: wsp,
+        fake,
+        d,
+    }
 }
 
 fn input(secret: Option<&str>) -> ProviderInput {
@@ -291,7 +300,8 @@ async fn job_setup() -> (T, tempfile::TempDir) {
         ..Default::default()
     };
     cfg.save(&paths.config()).unwrap();
-    let mut o = Options::new(Arc::new(FakeDriver::default()), Arc::new(SystemClock));
+    let fake = Arc::new(FakeDriver::default());
+    let mut o = Options::new(fake.clone(), Arc::new(SystemClock));
     let trust = home.path().join("claude.json");
     std::fs::write(&trust, "{}").unwrap();
     let rt = o
@@ -301,8 +311,17 @@ async fn job_setup() -> (T, tempfile::TempDir) {
         .unwrap();
     rt.data.get_mut("terminal").unwrap()["trust"]["file"] = trust.to_string_lossy().into();
     let d = Daemon::start(paths, o).await.unwrap();
+    let wsp = ws.path().to_path_buf();
     std::mem::forget(ws);
-    (T { home, d }, repo)
+    (
+        T {
+            home,
+            ws: wsp,
+            fake,
+            d,
+        },
+        repo,
+    )
 }
 
 fn new_req(repo: &tempfile::TempDir, name: &str) -> xherd_core::new::NewJob {
@@ -407,4 +426,166 @@ async fn an_agents_provider_goes_into_its_snapshot() {
     assert_eq!(j.agent().unwrap().provider.as_deref(), Some("work"));
     assert_eq!(j.provider, None);
     assert!(!serde_json::to_string(&j).unwrap().contains(SENTINEL));
+}
+
+// ---- the env at every spawn (T07, R7, R8, R13) ----
+
+async fn started(t: &T, name: &str) -> String {
+    let prefix = format!("start {name} ");
+    for _ in 0..300 {
+        if let Some(c) = t.fake.calls().iter().find(|c| c.starts_with(&prefix)) {
+            return c.clone();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("{name} never started: {:?}", t.fake.calls());
+}
+
+fn tree_text(dir: &std::path::Path, out: &mut String) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            tree_text(&p, out);
+        } else if let Ok(s) = std::fs::read_to_string(&p) {
+            out.push_str(&s);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_runtime_starts_through_the_launcher_and_the_key_is_only_in_the_env_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    let mut r = new_req(&repo, "j1");
+    r.provider = Some("work".into());
+    let j = t.d.new_job(r).await.unwrap();
+    let call = started(&t, "j1").await;
+    let file = t.ws.join(".xherd-providers").join(format!("{}.env", j.id));
+    assert!(call.contains(" sh -c "), "{call}");
+    assert!(call.contains(file.to_str().unwrap()), "{call}");
+    assert!(!call.contains(SENTINEL), "the key is in the argv: {call}");
+    // The file holds the key, for the owner only.
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains(SENTINEL));
+    assert!(text.contains("ANTHROPIC_BASE_URL='https://llm.example.com'"));
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // Nowhere else: worktree, job.json, API JSON, events, the data root.
+    let wd = std::path::Path::new(j.workdir.as_deref().unwrap());
+    let mut seen = String::new();
+    tree_text(&wd.join(".xherd"), &mut seen);
+    tree_text(t.home.path(), &mut seen);
+    let events = t.d.store.events(&j.id, 1000).await.unwrap();
+    for e in &events {
+        seen.push_str(&format!("{} {:?}", e.kind, e.payload));
+    }
+    let now = t.d.action(&j.id, UserAction::Get).await.unwrap();
+    seen.push_str(&serde_json::to_string(&now).unwrap());
+    let secrets = std::fs::read_to_string(Paths::at(t.home.path()).secrets()).unwrap();
+    // (secrets.json is the one place the key lives besides the env file)
+    assert!(secrets.contains(SENTINEL));
+    seen = seen.replace(&secrets, "");
+    assert!(!seen.contains(SENTINEL), "the key leaked");
+}
+
+#[tokio::test]
+async fn a_job_without_a_provider_starts_as_before_and_leaves_no_env_file() {
+    let (t, repo) = job_setup().await;
+    let j = t.d.new_job(new_req(&repo, "j1")).await.unwrap();
+    let call = started(&t, "j1").await;
+    assert!(!call.contains(" sh -c "), "{call}");
+    assert!(
+        !t.ws
+            .join(".xherd-providers")
+            .join(format!("{}.env", j.id))
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn an_unavailable_connection_refuses_the_spawn_without_a_value_in_the_error() {
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    // The key is cleared after the job's choice was checked: the spawn fails.
+    let mut r = new_req(&repo, "j1");
+    r.provider = Some("work".into());
+    t.d.update_provider(
+        "work",
+        ProviderInput {
+            secrets: BTreeMap::from([("apiKey".to_string(), String::new())]),
+            ..input(None)
+        },
+    )
+    .await
+    .unwrap();
+    let j = t.d.new_job(r).await.unwrap();
+    let mut failed = None;
+    for _ in 0..300 {
+        let ev = t.d.store.events(&j.id, 1000).await.unwrap();
+        if let Some(e) = ev.into_iter().find(|e| e.kind == "start-failed") {
+            failed = Some(e);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let e = failed.expect("the spawn was refused");
+    assert!(e.payload.unwrap().to_string().contains("work"));
+    assert!(t.fake.calls().iter().all(|c| !c.starts_with("start j1 ")));
+    assert!(
+        !t.ws
+            .join(".xherd-providers")
+            .join(format!("{}.env", j.id))
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn a_changed_key_applies_at_the_next_spawn_and_stale_files_go_at_start() {
+    let t = setup().await;
+    let dir = t.ws.join(".xherd-providers");
+    let env = t.d.provider_env();
+    connect(&t, "work").await;
+    let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let one = env
+        .wrap("jobx", Some("work"), "claude-code", None, argv(&["claude"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        &one[..3],
+        &argv(&["sh", "-c", r#"set -a; . "$1"; shift; exec "$@""#])[..]
+    );
+    assert_eq!(one.last().unwrap(), "claude");
+    assert!(
+        std::fs::read_to_string(dir.join("jobx.env"))
+            .unwrap()
+            .contains(SENTINEL)
+    );
+    t.d.update_provider(
+        "work",
+        ProviderInput {
+            secrets: BTreeMap::from([("apiKey".to_string(), "sk-second".to_string())]),
+            ..input(None)
+        },
+    )
+    .await
+    .unwrap();
+    env.wrap("jobx", Some("work"), "claude-code", None, argv(&["claude"]))
+        .await
+        .unwrap();
+    let text = std::fs::read_to_string(dir.join("jobx.env")).unwrap();
+    assert!(text.contains("sk-second") && !text.contains(SENTINEL));
+    // No connection any more: the file goes and the argv is untouched.
+    let plain = env
+        .wrap("jobx", None, "claude-code", None, argv(&["claude"]))
+        .await
+        .unwrap();
+    assert_eq!(plain, argv(&["claude"]));
+    assert!(!dir.join("jobx.env").exists());
+    // A file of no known job is swept at the next start.
+    std::fs::write(dir.join("ghost.env"), "A='b'\n").unwrap();
+    t.d.sweep_provider_files().await;
+    assert!(!dir.join("ghost.env").exists());
 }

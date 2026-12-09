@@ -4,10 +4,14 @@
 //! write-only: no view, log or error carries one.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use xherd_core::Status;
 use xherd_core::config::{Config, ProviderConnection, Secrets};
-use xherd_plugin::{Kind, provider::Provider};
+use xherd_core::paths::Paths;
+use xherd_plugin::{Kind, Registry, provider::Provider};
 
 use crate::{ActionError, Daemon};
 
@@ -70,15 +74,7 @@ fn valid_name(name: &str) -> bool {
 impl Daemon {
     /// The provider plugin `name` as a parsed manifest: installed, switched on.
     fn provider_plugin(&self, name: &str, c: &Config) -> Result<Provider, ActionError> {
-        let p = self
-            .plugins
-            .get(name)
-            .filter(|p| p.manifest.kind == Kind::Provider)
-            .ok_or_else(|| err("no_plugin", format!("no provider plugin named {name}")))?;
-        if c.disabled_plugins.iter().any(|n| n == name) {
-            return Err(err("no_plugin", format!("{name} is switched off")));
-        }
-        Provider::of(&p.manifest).map_err(|e| err("bad_manifest", e))
+        plugin_of(&self.plugins, name, c)
     }
 
     /// The installed provider plugins and what they offer (R4).
@@ -345,13 +341,114 @@ impl Daemon {
     /// The connection `name` can run `runtime`: it exists, its plugin is on
     /// and has an entry for the runtime (R5, R6). Not the values.
     pub fn check_provider_for(&self, name: &str, runtime: &str) -> Result<(), ActionError> {
+        self.provider_env().check(name, runtime)
+    }
+
+    /// The env of connection `name` for `runtime` (see `ProviderEnv::resolve`).
+    pub fn resolve_provider_env(
+        &self,
+        name: &str,
+        runtime: &str,
+        model: Option<&str>,
+    ) -> Result<Vec<(String, String)>, ActionError> {
+        self.provider_env().resolve(name, runtime, model)
+    }
+
+    /// Remove the env files of jobs that no longer run: gone from the store
+    /// or ended (R8). Called at start; a failure is only logged.
+    pub async fn sweep_provider_files(&self) {
+        let env = self.provider_env();
+        let Some(dir) = env.env_file("x").parent().map(PathBuf::from) else {
+            return;
+        };
+        let Ok(jobs) = self.store.list_jobs().await else {
+            return;
+        };
+        let live: Vec<String> = jobs
+            .into_iter()
+            .filter(|j| !matches!(j.status, Status::Done | Status::Cancelled))
+            .map(|j| j.id)
+            .collect();
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let stale = name
+                .strip_suffix(".env")
+                .is_none_or(|id| !live.iter().any(|l| l == id));
+            if stale && let Err(e) = xherd_core::runner::remove_file(&e.path(), &dir).await {
+                tracing::warn!(file = %name, error = %e, "removing a stale provider env file failed");
+            }
+        }
+    }
+
+    /// Remove a job's env file (R8): the job is being deleted.
+    pub async fn forget_provider_file(&self, job: &str) {
+        let file = self.provider_env().env_file(job);
+        let dir = file
+            .parent()
+            .expect("a file in the env folder")
+            .to_path_buf();
+        if let Err(e) = xherd_core::runner::remove_file(&file, &dir).await {
+            tracing::warn!(%job, error = %e, "removing the provider env file failed");
+        }
+    }
+
+    /// What the actors read a connection's env through (R7).
+    pub fn provider_env(&self) -> ProviderEnv {
+        ProviderEnv::new(&self.paths, &self.config, &self.secrets, &self.plugins)
+    }
+}
+
+fn plugin_of(plugins: &Registry, name: &str, c: &Config) -> Result<Provider, ActionError> {
+    let p = plugins
+        .get(name)
+        .filter(|p| p.manifest.kind == Kind::Provider)
+        .ok_or_else(|| err("no_plugin", format!("no provider plugin named {name}")))?;
+    if c.disabled_plugins.iter().any(|n| n == name) {
+        return Err(err("no_plugin", format!("{name} is switched off")));
+    }
+    Provider::of(&p.manifest).map_err(|e| err("bad_manifest", e))
+}
+
+/// Reads a connection's env from the saved config and secrets. Cheap to
+/// clone; the actors hold one, the files it reads are re-read at each call.
+#[derive(Clone)]
+pub struct ProviderEnv {
+    paths: Paths,
+    config: Arc<Config>,
+    secrets: Arc<Secrets>,
+    plugins: Arc<Registry>,
+}
+
+impl ProviderEnv {
+    pub fn new(
+        paths: &Paths,
+        config: &Arc<Config>,
+        secrets: &Arc<Secrets>,
+        plugins: &Arc<Registry>,
+    ) -> Self {
+        Self {
+            paths: paths.clone(),
+            config: config.clone(),
+            secrets: secrets.clone(),
+            plugins: plugins.clone(),
+        }
+    }
+
+    fn live_config(&self) -> Config {
+        Config::load(&self.paths.config())
+            .map(|(c, _)| c)
+            .unwrap_or_else(|_| (*self.config).clone())
+    }
+
+    /// The connection `name` can run `runtime`: it exists, its plugin is on
+    /// and has an entry for the runtime (R5, R6). Not the values.
+    pub fn check(&self, name: &str, runtime: &str) -> Result<(), ActionError> {
         let c = self.live_config();
         let conn = c
             .provider_connections
             .get(name)
             .ok_or_else(|| err("unknown_provider", format!("no connection named {name:?}")))?;
-        let p = self
-            .provider_plugin(&conn.provider, &c)
+        let p = plugin_of(&self.plugins, &conn.provider, &c)
             .map_err(|e| err("provider_unavailable", e.message))?;
         if !p.supports(runtime) {
             return Err(err(
@@ -365,20 +462,73 @@ impl Daemon {
     /// The env of connection `name` for `runtime`, read from the current
     /// config and secrets so a changed key applies at the next spawn (R7).
     /// The error never carries a value.
-    pub fn resolve_provider_env(
+    pub fn resolve(
         &self,
         name: &str,
         runtime: &str,
         model: Option<&str>,
     ) -> Result<Vec<(String, String)>, ActionError> {
-        self.check_provider_for(name, runtime)
+        self.check(name, runtime)
             .map_err(|e| err("provider_unavailable", e.message))?;
         let c = self.live_config();
         let conn = &c.provider_connections[name];
-        let p = self.provider_plugin(&conn.provider, &c)?;
+        let p = plugin_of(&self.plugins, &conn.provider, &c)?;
         let mut values = conn.values.clone();
-        values.extend(self.live_secrets().connection_secrets(name));
+        let secrets =
+            Secrets::load(&self.paths.secrets()).unwrap_or_else(|_| (*self.secrets).clone());
+        values.extend(secrets.connection_secrets(name));
         p.render_env(runtime, &values, model)
             .map_err(|e| err("provider_unavailable", format!("{name}: {e}")))
     }
+
+    /// `argv` run with the env of connection `name` (R7, R8): the env goes in
+    /// a 0600 file outside the worktree, which a `sh` launcher reads just
+    /// before it execs `argv`, so no value is in an argv or the tmux
+    /// environment. With no connection a stale file of the job is removed.
+    /// Any failure refuses the spawn and starts nothing.
+    pub async fn wrap(
+        &self,
+        job: &str,
+        connection: Option<&str>,
+        runtime: &str,
+        model: Option<&str>,
+        argv: Vec<String>,
+    ) -> Result<Vec<String>, ActionError> {
+        let file = self.env_file(job);
+        let dir = file.parent().expect("a file in the env folder");
+        let Some(name) = connection else {
+            let _ = xherd_core::runner::remove_file(&file, dir).await;
+            return Ok(argv);
+        };
+        let env = self.resolve(name, runtime, model)?;
+        let text = xherd_plugin::provider::env_file_text(&env);
+        // The error text is the io kind, never the content.
+        let io = |e: std::io::Error| err("provider_unavailable", format!("{name}: env file: {e}"));
+        xherd_core::runner::mkdir(dir, 0o700).await.map_err(io)?;
+        xherd_core::runner::write_file(&file, text.as_bytes(), Some(0o600))
+            .await
+            .map_err(io)?;
+        let mut out: Vec<String> = [
+            "sh",
+            "-c",
+            r#"set -a; . "$1"; shift; exec "$@""#,
+            "xherd-provider",
+        ]
+        .map(String::from)
+        .into();
+        out.push(file.to_string_lossy().into_owned());
+        out.extend(argv);
+        Ok(out)
+    }
+
+    /// Where a job's env file lives: outside its worktree (R8).
+    pub fn env_file(&self, job: &str) -> PathBuf {
+        self.config
+            .workspace_root()
+            .join(ENV_DIR)
+            .join(format!("{job}.env"))
+    }
 }
+
+/// The folder of the env files, under the workspace and outside any worktree.
+pub const ENV_DIR: &str = ".xherd-providers";

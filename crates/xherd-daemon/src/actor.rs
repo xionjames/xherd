@@ -749,6 +749,8 @@ impl Default for ActorSettings {
 
 #[derive(Clone)]
 pub struct Env {
+    /// Reads a provider connection's env at each spawn (R7).
+    pub providers: crate::providers::ProviderEnv,
     pub store: Store,
     pub driver: Arc<dyn Driver>,
     pub hub: Hub,
@@ -4875,6 +4877,13 @@ impl Actor {
             },
             _ => self.with_launch_prompt(argv),
         };
+        // Before the token: a refused spawn leaves nothing behind. An ACP job
+        // has no env file path (its driver starts the agent itself).
+        let argv = if acp {
+            argv
+        } else {
+            self.provider_argv(argv).await?
+        };
         self.revoke_tokens().await;
         let token = mint_token(
             &self.env.store,
@@ -5170,6 +5179,27 @@ impl Actor {
     /// wrapped in `xherd toolchain exec` when the worktree's version files ask
     /// for tools (R-652). The plan is written at every start, so version files
     /// edited since count.
+    /// `launch` with the job's provider env in front (R7, R8), for a spawn
+    /// of the agent's runtime; an unavailable connection refuses the spawn.
+    /// The provider is the current agent's, else the job's own.
+    async fn provider_argv(&self, launch: Vec<String>) -> Result<Vec<String>, ActionError> {
+        let agent = self.job.agent();
+        let (provider, model) = match agent {
+            Some(a) => (a.provider.clone(), a.model.clone()),
+            None => (self.job.provider.clone(), self.job.model.clone()),
+        };
+        self.env
+            .providers
+            .wrap(
+                &self.job.id,
+                provider.as_deref(),
+                self.runtime_name(),
+                model.as_deref(),
+                launch,
+            )
+            .await
+    }
+
     async fn session_argv(&self, launch: Vec<String>) -> Vec<String> {
         let argv = self.toolchain_argv(launch).await;
         let xherd_bin = self.env.settings.get().xherd_bin.clone();
@@ -6000,6 +6030,8 @@ impl Actor {
             .clone()
             .filter(|a| !a.is_empty())
             .ok_or_else(|| refuse("no_launch", "no runtime command to start"))?;
+        // Before the prompt is stored: a refused respawn changes nothing.
+        let argv = self.provider_argv(argv).await?;
         self.job.next_prompt = Some(cmd.to_string());
         let argv = self.with_launch_prompt(argv);
         self.env
