@@ -47,8 +47,10 @@
   let saveOpen = $state(false);
   let menu = $state(false);
   // Open in… (R-701, R-702, R-706, R-707): links that work because the
-  // workspace has the same path on this computer; the browser opens them.
-  type Target = { id: string; label: string; kind: 'url'; url?: string };
+  // workspace has the same path on this computer; the browser opens them. A
+  // `run` entry (the file manager) is a button: the daemon opens it, only for
+  // a request from this computer.
+  type Target = { id: string; label: string; kind: 'url' | 'run'; url?: string };
   let openMenu = $state(false);
   let targets = $state<Target[] | null>(null);
   async function toggleOpen() {
@@ -56,6 +58,11 @@
     if (!openMenu) return;
     try { targets = (await get<{ targets: Target[] }>(`/jobs/${agent.id}/open-targets`)).targets; }
     catch (e) { openMenu = false; showError('Could not list editors', e); }
+  }
+  async function openFiles() {
+    openMenu = false;
+    try { await post(`/jobs/${agent.id}/open-files`, {}); }
+    catch (e) { showError('Could not open the folder', e); }
   }
 
   const flow = $derived(flowOf(agent, app.state?.flows ?? []));
@@ -275,7 +282,11 @@
             <div class="pop" role="menu">
               {#if !targets}<span class="muted mpad">Loading…</span>{/if}
               {#each targets ?? [] as t (t.id)}
-                <a role="menuitem" class="btn ghost" href={t.url} onclick={() => (openMenu = false)}>{t.label}</a>
+                {#if t.kind === 'run'}
+                  <button role="menuitem" class="btn ghost" onclick={openFiles}>{t.label}</button>
+                {:else}
+                  <a role="menuitem" class="btn ghost" href={t.url} onclick={() => (openMenu = false)}>{t.label}</a>
+                {/if}
               {/each}
               <a class="hint mpad" href={href('/settings', { tab: 'openin' })} onclick={() => (openMenu = false)}>Manage these…</a>
             </div>

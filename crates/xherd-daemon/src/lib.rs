@@ -112,6 +112,10 @@ pub struct Options {
     /// The ACP driver the `driver` routes to (the CLI builds both); it is
     /// bound to the supervisor at start.
     pub acp: Option<Arc<acp::AcpDriver>>,
+    /// Tests only: the command that opens a folder in the file manager (argv
+    /// prefix, the folder is appended); `None` = `open`, `explorer` or
+    /// `xdg-open` for this OS.
+    pub file_opener: Option<Vec<String>>,
 }
 
 /// Environment lookup for pack destinations (see [`Options::install_env`]).
@@ -138,6 +142,7 @@ impl Options {
             catalog_curl: "curl".into(),
             push_allow_local: false,
             acp: None,
+            file_opener: None,
         }
     }
 }
@@ -256,6 +261,8 @@ pub struct Daemon {
     pub xherd_bin: String,
     /// Running in the xherd container (`XHERD_SANDBOX=1`).
     pub sandbox: bool,
+    /// See `Options::file_opener`.
+    pub file_opener: Option<Vec<String>>,
     /// See `Options::runtime_install`.
     pub runtime_install: bool,
     /// Automatic runtime installs by `"<plugin>:<tool>"`; no entry = idle.
@@ -546,6 +553,7 @@ impl Daemon {
             clock: opts.clock,
             xherd_bin: opts.xherd_bin,
             sandbox: opts.sandbox,
+            file_opener: opts.file_opener,
             runtime_install: opts.runtime_install,
             installs: Arc::default(),
             local_peers: Arc::new(opts.local_peers),

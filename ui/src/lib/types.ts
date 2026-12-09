@@ -635,6 +635,8 @@ export interface HandlerRecord {
 export interface OpenInView {
   links: { id: string; label: string }[];
   native: boolean;
+  /** Name of this computer's file manager (Finder, File Explorer, Files). */
+  filesLabel: string;
   handler: { shipped: number; installed: HandlerRecord | null; updateAvailable: boolean; rootChanged: boolean };
 }
 
