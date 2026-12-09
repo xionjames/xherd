@@ -178,6 +178,36 @@ pub fn pct_all(s: &str) -> String {
     pct(s, false)
 }
 
+/// The label of the file-manager entry for an OS (`std::env::consts::OS`).
+pub fn files_label(os: &str) -> &'static str {
+    match os {
+        "macos" => "Finder",
+        "windows" => "File Explorer",
+        _ => "Files",
+    }
+}
+
+/// The command that shows `dir` in the OS file manager: `open`, `explorer`
+/// or `xdg-open`. Argv only, never a shell.
+pub fn opener_argv(os: &str, dir: &str) -> Vec<String> {
+    let program = match os {
+        "macos" => "open",
+        "windows" => "explorer",
+        _ => "xdg-open",
+    };
+    vec![program.into(), dir.into()]
+}
+
+/// Whether the opener's exit code means it worked: `explorer` exits 1 even
+/// when it opened the folder.
+pub fn opener_succeeded(os: &str, code: Option<i32>) -> bool {
+    match code {
+        Some(0) => true,
+        Some(1) => os == "windows",
+        _ => false,
+    }
+}
+
 fn link(id: &str, label: &str, u: String) -> Target {
     Target {
         id: id.into(),
@@ -383,6 +413,34 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_files_entry_is_named_after_the_os() {
+        assert_eq!(files_label("macos"), "Finder");
+        assert_eq!(files_label("windows"), "File Explorer");
+        assert_eq!(files_label("linux"), "Files");
+        assert_eq!(files_label("freebsd"), "Files");
+    }
+
+    #[test]
+    fn the_opener_gets_the_folder_as_one_argument() {
+        assert_eq!(opener_argv("macos", "/w/a"), ["open", "/w/a"]);
+        assert_eq!(opener_argv("linux", "/w/a"), ["xdg-open", "/w/a"]);
+        assert_eq!(opener_argv("windows", r"C:\w\a"), ["explorer", r"C:\w\a"]);
+        let dir = "/Users/me/x herd/wt/é; rm -rf";
+        assert_eq!(opener_argv("macos", dir), ["open", dir]);
+    }
+
+    #[test]
+    fn only_explorer_may_exit_with_one() {
+        assert!(opener_succeeded("macos", Some(0)));
+        assert!(opener_succeeded("windows", Some(0)));
+        assert!(opener_succeeded("windows", Some(1)));
+        assert!(!opener_succeeded("macos", Some(1)));
+        assert!(!opener_succeeded("linux", Some(1)));
+        assert!(!opener_succeeded("windows", Some(2)));
+        assert!(!opener_succeeded("linux", None));
+    }
 
     #[test]
     fn urls_are_encoded_and_devcontainer_only_in_the_container() {
