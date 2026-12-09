@@ -325,6 +325,9 @@ mod job {
             .values_mut()
         {
             mode["env"]["FAKE_ACP_LOAD"] = "1".into();
+            // A prompt is never answered, so a job stays Running: an agent
+            // that answers at once makes Idle a legitimate state at any poll.
+            mode["env"]["FAKE_ACP_HOLD"] = "1".into();
             mode["env"]["FAKE_ACP_LOG"] = log.to_string_lossy().into();
         }
         let d = Daemon::start(paths, o).await.unwrap();
