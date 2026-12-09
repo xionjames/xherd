@@ -37,7 +37,7 @@ The CLI talks to the daemon over [HTTP](http-api.md) at `http://127.0.0.1:<port>
 | Command | Does |
 |---|---|
 | `xherd new <NAME> [PROMPT]` | Create a job: worktree, branch and `.xherd/`. The name is lowercase letters, digits and `-` (up to 41), unique; it is the tmux session and the worktree folder |
-| `xherd ls` | List jobs, with the saved agent they started from (`-` for none), the open gate or the PR URL (session ids cut to 8 characters) |
+| `xherd ls` | List jobs, with the saved agent they started from (`-` for none), the open gate or the PR URL (session ids cut to 8 characters), then `[mcp: …]` when the job's `mcpWarning` is set (its runtime cannot pre-approve MCP tools) |
 | `xherd diff <job>` | The open commit proposal's diff; at a ship gate the branch as it will be pushed; otherwise every uncommitted change |
 | `xherd approve <job> [--reason TEXT]` | Approve the open gate (documents or commit) as they are on disk now; the reason goes to the ledger |
 | `xherd changes <job> "<comment>"` | Ask the job to revise its open gate |
@@ -98,7 +98,7 @@ A saved agent is a named, versioned setup (runtime, model, autonomy, tool permis
 | `xherd agent rm <agent>` | Delete an agent with no live jobs (its jobs keep their snapshot) |
 | `xherd agent jobs <agent>` | The jobs started from it |
 | `xherd agent start <agent> [PROMPT] [--ticket T] [--repo R] [--base B] [--name N]` | Start a job with the agent on every stage. Without `--name` it is `<agent>-<ticket key lower-cased>`, else `<agent>-<n>` |
-| `xherd agent export [<agent>] [--out FILE]` | The agents as JSON (no ids, no secrets) |
+| `xherd agent export [<agent>] [--out FILE]` | The agents as JSON (no ids, no secrets), with `mcpTools` when set. `agent new`/`edit` have no flag for it: use the agent form, or edit the exported file and import it |
 | `xherd agent import FILE [--yes]` | Prints every setting of each agent in the file first, with `!` and a "look at" line for the ones that widen what a job may do or add text it reads (`permissionMode` `auto`/`all`, `autonomy` other than `ask`, `instructions`, `skills`), then asks (`--yes` skips the question). Fields an agent no longer has (`repo`, `baseBranch`, `workflow`, `stageOverrides`) are listed as ignored. All or nothing; a name that exists is refused, never replaced |
 
 `new` and `edit` flags: `--description`, `--runtime`, `--fallback-runtime` (used once, at creation, when the runtime is unusable), `--model` (for the agent's runtime), `--autonomy`, `--mode`, `--instructions` or `--instructions-file`, `--job-token-budget`, `--sensitive-path` (repeat), `--max-diff-lines`, `--skill` (repeat), `--max-live-jobs`. On `edit` a repeated flag replaces its whole list, and an empty value (`--model ""`, `--sensitive-path ""`) clears the setting.

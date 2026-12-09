@@ -23,6 +23,13 @@ xherd runs coding agents that can read, write and execute. This page says what i
 - Docker-in-Docker is not available, and the container shares one network between jobs.
 - It is a single-user tool. There are no roles, and the only remote access is the [proxy setup](#remote-access-through-a-proxy); do not expose the port itself.
 
+## MCP servers
+
+- MCP servers are not sandboxed. A job's runtime loads the ones configured for the agents' user (and a repository's `.mcp.json`), and each acts with the accounts and tokens you gave it. Natively that is your own user; in the container it is only what you connected inside it. Connect only servers you would let any job use.
+- `mcpTools` on an agent or profile runs those exact tools **without a human**, in `edits` and `auto` mode: a job, or text it read, can call them. Keep the list to tools with a bounded effect, and read the tool names in an imported agent file yourself: `xherd agent import` does not mark `mcpTools` as a widening setting.
+- What a tool returns is untrusted data like a PR comment; the prompts do not tell the job to follow it, but xherd does not wrap or filter tool results.
+- No wildcards or whole-server entries are accepted, `ask` mode ignores the list, and a profile's mode ceiling still applies. See [MCP tools](guide.md#mcp-tools).
+
 ## Approval integrity
 
 - A document is approved if and only if its current content hash has an entry in `.xherd/ledger/approvals.jsonl`. An edit changes the hash and re-opens the gate.

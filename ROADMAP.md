@@ -166,6 +166,7 @@ by theme; update it together with them.
 - [ ] Server / Kubernetes deployment; VS Code Remote-SSH entries
 - [ ] Electron desktop app (tray, notifications, built-in host companion)
 - [ ] Panel plugins; per-job containers with egress allowlists; parallel task execution inside one job
+- [x] Pre-approved MCP tools for jobs (#292): `mcpTools` on agents and profiles, written into Claude Code's settings in `edits`/`auto`; a warning for runtimes that cannot take it
 - [ ] `xherd mcp`
 
 ## Verify before relying on it

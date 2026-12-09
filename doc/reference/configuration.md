@@ -77,6 +77,7 @@ Settings → Repo profiles (stored in the database, not `config.json`; `GET/POST
 | `lintCommand` | Like `testCommand`, run before it (a linter or formatter check); leave both empty to run nothing |
 | `instructions` | Added to the job's `instructions.md` |
 | `actions` | Up to 20 saved [actions](../user/guide.md#actions) (`id`, `label`, `kind`, `run`, `cwd`, `description`). A new job copies them as already approved and lists them in `instructions.md`. The profile form's *Actions* group edits them; saving replaces the whole list. Export and import carry them |
+| `mcpTools` | Exact `mcp__<server>__<tool>` names (at most 100; no wildcard) that jobs in these repositories may use without asking, added to the running agent's own list. Written only in `edits` and `auto` mode and only for a runtime whose manifest has `data.terminal.mcpAllow` (`claude-code`); read at each session start. See [MCP tools](../user/guide.md#mcp-tools) |
 | `stagingBranch` | Stored; no flow uses it yet |
 
 Changes apply to running jobs at once, except `instructions`, which is written at a job's creation and when its autonomy changes. Deleting a profile sends its jobs back to the global settings.
