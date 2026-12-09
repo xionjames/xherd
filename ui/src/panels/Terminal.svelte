@@ -94,7 +94,11 @@
       </div>
       <span class="hint">Enter sends, Shift+Enter starts a new line.</span>
     </form>
-  {:else if !chat}
+  {:else if chat}
+    {#if agent.status === 'queued'}
+      <Callout tone="info">No session: the agent is queued. It starts when a slot is free.</Callout>
+    {/if}
+  {:else}
     <section class="term" aria-label="Terminal">
       <div class="scr c-dim">No session: the agent is {agent.status}.{agent.status === 'queued' ? ' It starts when a slot is free.' : ''}</div>
     </section>
