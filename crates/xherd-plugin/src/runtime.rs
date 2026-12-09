@@ -81,6 +81,19 @@ pub struct Terminal {
     /// runtime has no Chat view.
     #[serde(default)]
     pub chat: Option<Chat>,
+    /// How an allowed MCP tool is written in the hook file's
+    /// `permissions.allow` (R6); without it the runtime cannot be given a
+    /// job's `mcpTools` and a job that has some gets a warning (R5).
+    #[serde(default)]
+    pub mcp_allow: Option<McpAllow>,
+}
+
+/// `data.terminal.mcpAllow`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpAllow {
+    /// One `permissions.allow` entry, `{name}` once: the MCP tool's full name.
+    pub rule: String,
 }
 
 /// `data.terminal.chat`: the source of the Chat view's events (R1).
@@ -879,6 +892,23 @@ impl Terminal {
         if let Some(r) = &t.resume {
             r.check().map_err(|e| format!("runtime {}: {e}", m.name))?;
         }
+        if let Some(a) = &t.mcp_allow {
+            if a.rule.matches("{name}").count() != 1 {
+                return Err(format!(
+                    "runtime {}: mcpAllow.rule needs {{name}} exactly once",
+                    m.name
+                ));
+            }
+            if t.hooks
+                .as_ref()
+                .is_none_or(|h| h.format != HookFormat::ClaudeSettings)
+            {
+                return Err(format!(
+                    "runtime {}: mcpAllow is only for the Claude settings hook format",
+                    m.name
+                ));
+            }
+        }
         if let Some(s) = &t.skills {
             s.check().map_err(|e| format!("runtime {}: {e}", m.name))?;
         }
@@ -1125,6 +1155,64 @@ pub fn merge_hooks(
     Ok(out)
 }
 
+/// The Claude settings file's new content with the job's MCP tools allowed
+/// (R3, R4): the entries `owned_before` (what xherd wrote last time) are
+/// removed, then `rule_format` (`{name}` replaced) is added for each of
+/// `tools` unless already there. Everything else, the user's own entries
+/// included, is kept; an `allow` or `permissions` left empty is dropped.
+/// Invalid JSON is refused, as in `merge_hooks`.
+pub fn set_mcp_allow(
+    existing: Option<&str>,
+    h: &HookFile,
+    rule_format: &str,
+    owned_before: &[String],
+    tools: &[String],
+) -> Result<String, String> {
+    let mut root: Map<String, Value> = match existing.map(str::trim) {
+        None | Some("") => Map::new(),
+        Some(text) => match serde_json::from_str(text) {
+            Ok(Value::Object(m)) => m,
+            Ok(_) => return Err(format!("{} is not a JSON object", h.file)),
+            Err(e) => return Err(format!("{} is not valid JSON: {e}", h.file)),
+        },
+    };
+    let rule = |name: &String| Value::String(rule_format.replace("{name}", name));
+    let owned: Vec<Value> = owned_before.iter().map(rule).collect();
+    let mut allow: Vec<Value> = match root.get("permissions") {
+        None => Vec::new(),
+        Some(Value::Object(p)) => match p.get("allow") {
+            None => Vec::new(),
+            Some(Value::Array(a)) => a.clone(),
+            Some(_) => return Err(format!("{}: permissions.allow is not a list", h.file)),
+        },
+        Some(_) => return Err(format!("{}: \"permissions\" is not an object", h.file)),
+    };
+    allow.retain(|r| !owned.contains(r));
+    for t in tools {
+        let r = rule(t);
+        if !allow.contains(&r) {
+            allow.push(r);
+        }
+    }
+    if allow.is_empty() {
+        if let Some(Value::Object(p)) = root.get_mut("permissions") {
+            p.remove("allow");
+            if p.is_empty() {
+                root.remove("permissions");
+            }
+        }
+    } else {
+        root.entry("permissions")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .expect("checked above")
+            .insert("allow".into(), Value::Array(allow));
+    }
+    let mut out = serde_json::to_string_pretty(&Value::Object(root)).expect("json");
+    out.push('\n');
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1364,6 +1452,118 @@ mod tests {
                 .unwrap()
                 .contains("Notification")
         );
+    }
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn allow_of(text: &str) -> Value {
+        serde_json::from_str::<Value>(text).unwrap()["permissions"]["allow"].clone()
+    }
+
+    #[test]
+    fn mcp_allow_adds_the_tools_and_is_idempotent() {
+        let h = claude().hooks.unwrap();
+        let tools = names(&["mcp__canva__export", "mcp__gh__issue"]);
+        let once = set_mcp_allow(None, &h, "{name}", &[], &tools).unwrap();
+        assert_eq!(
+            allow_of(&once),
+            json!(["mcp__canva__export", "mcp__gh__issue"])
+        );
+        let twice = set_mcp_allow(Some(&once), &h, "{name}", &tools, &tools).unwrap();
+        assert_eq!(once, twice);
+        let again = set_mcp_allow(Some(&once), &h, "{name}", &[], &tools).unwrap();
+        assert_eq!(once, again);
+    }
+
+    #[test]
+    fn mcp_allow_keeps_the_users_entries_and_removes_only_what_xherd_wrote() {
+        let h = claude().hooks.unwrap();
+        let user = r#"{"hooks": {}, "permissions": {"allow": ["Bash(ls)", "mcp__mine__x", "mcp__old__y"], "deny": ["Bash(rm *)"]}}"#;
+        let out = set_mcp_allow(
+            Some(user),
+            &h,
+            "{name}",
+            &names(&["mcp__old__y"]),
+            &names(&["mcp__new__z"]),
+        )
+        .unwrap();
+        assert_eq!(
+            allow_of(&out),
+            json!(["Bash(ls)", "mcp__mine__x", "mcp__new__z"])
+        );
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["permissions"]["deny"], json!(["Bash(rm *)"]));
+        assert!(v["hooks"].is_object());
+    }
+
+    #[test]
+    fn mcp_allow_with_no_tools_drops_the_empty_allow() {
+        let h = claude().hooks.unwrap();
+        let owned = names(&["mcp__a__b"]);
+        let written = set_mcp_allow(None, &h, "{name}", &[], &owned).unwrap();
+        let out = set_mcp_allow(Some(&written), &h, "{name}", &owned, &[]).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({}));
+        // A user's list that stays non-empty is kept.
+        let user = r#"{"permissions": {"allow": ["Bash(ls)", "mcp__a__b"]}}"#;
+        let out = set_mcp_allow(Some(user), &h, "{name}", &owned, &[]).unwrap();
+        assert_eq!(allow_of(&out), json!(["Bash(ls)"]));
+    }
+
+    #[test]
+    fn mcp_allow_refuses_bad_json_and_uses_the_rule_template() {
+        let h = claude().hooks.unwrap();
+        let t = names(&["mcp__a__b"]);
+        assert!(set_mcp_allow(Some("{oops"), &h, "{name}", &[], &t).is_err());
+        assert!(set_mcp_allow(Some("[]"), &h, "{name}", &[], &t).is_err());
+        assert!(set_mcp_allow(Some(r#"{"permissions": 1}"#), &h, "{name}", &[], &t).is_err());
+        assert!(
+            set_mcp_allow(
+                Some(r#"{"permissions": {"allow": 1}}"#),
+                &h,
+                "{name}",
+                &[],
+                &t
+            )
+            .is_err()
+        );
+        let out = set_mcp_allow(None, &h, "Tool({name})", &[], &t).unwrap();
+        assert_eq!(allow_of(&out), json!(["Tool(mcp__a__b)"]));
+    }
+
+    #[test]
+    fn only_claude_code_declares_mcp_allow() {
+        assert_eq!(claude().mcp_allow.unwrap().rule, "{name}");
+        for name in ["opencode", "codex", "pi"] {
+            let m = crate::builtins()
+                .into_iter()
+                .find(|m| m.name == name)
+                .unwrap();
+            assert!(Terminal::of(&m).unwrap().mcp_allow.is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn mcp_allow_manifest_is_checked() {
+        let mut m = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "claude-code")
+            .unwrap();
+        let set = |m: &mut Manifest, v: Value| m.data.get_mut("terminal").unwrap()["mcpAllow"] = v;
+        set(&mut m, json!({"rule": "Tool()"}));
+        assert!(Terminal::of(&m).unwrap_err().contains("{name}"));
+        set(&mut m, json!({"rule": "{name}{name}"}));
+        assert!(Terminal::of(&m).unwrap_err().contains("{name}"));
+        set(&mut m, json!({"rule": "{name}", "extra": 1}));
+        assert!(Terminal::of(&m).is_err());
+        m.data
+            .get_mut("terminal")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("mcpAllow");
+        assert!(Terminal::of(&m).unwrap().mcp_allow.is_none());
     }
 
     #[test]

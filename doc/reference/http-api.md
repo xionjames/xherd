@@ -132,7 +132,7 @@ The steer routes: `GET /state` (its `config` reduced to the keys the UI needs, w
 |---|---|
 | `GET /repos` | Repositories used before and cloned ones, newest first |
 | `POST /repos/resolve` | A path or URL → branches, default base, matching profile (or `suggestedMatch`) |
-| `GET /profiles`, `POST /profiles`, `PUT /profiles/{id}`, `DELETE /profiles/{id}` | Repo profiles |
+| `GET /profiles`, `POST /profiles`, `PUT /profiles/{id}`, `DELETE /profiles/{id}` | Repo profiles (`mcpTools` as for agents) |
 | `GET /profiles/export`, `POST /profiles/import` | All profiles as JSON; import is all or nothing and replaces profiles with the same name |
 
 ### Saved agents
@@ -142,7 +142,7 @@ A saved agent is a named, versioned setup that jobs start from (runtime, models,
 | Method and path | Does |
 |---|---|
 | `GET /agents` | `{agents}`: each agent's settings plus the derived `status` (`archived`, `needs-you`, `working`, `idle`), `broken` (why jobs cannot start from it now: its pack, flow or runtime is gone or switched off; absent when fine), `liveJobs`, `lastJob` (the newest job's name) and `tokensToday` (the day's tokens of its jobs, UTC; recorded under the budget scope `agent:<id>`, shown but not enforced). `/state` carries the same list as `agents` |
-| `POST /agents` | Create (body: `name`, `runtime`, and optional `description`, `models` (runtime → model), `fallbackRuntime`, `autonomy`, `permissionMode`, `instructions`, `jobTokenBudget`, `sensitivePaths`, `maxDiffLines`, `skills`, `maxLiveJobs` (default 1)). `id`, `version` and the dates are assigned. Refusals: `bad_name`, `bad_agent`, `name_taken`, `unknown_runtime`, `runtime_unusable` (the default pack has no commands for it), `bad_fallback`, `mode_unavailable` (`all` outside the container), `autonomy_unavailable`; `PUT` also `mixed_runtime` (the change would mix runtimes in a flow that assigns the agent) |
+| `POST /agents` | Create (body: `name`, `runtime`, and optional `description`, `models` (runtime → model), `fallbackRuntime`, `autonomy`, `permissionMode`, `instructions`, `jobTokenBudget`, `sensitivePaths`, `maxDiffLines`, `skills`, `mcpTools` (exact `mcp__<server>__<tool>` names, at most 100), `maxLiveJobs` (default 1)). `id`, `version` and the dates are assigned. Refusals: `bad_name`, `bad_agent` (also a bad `mcpTools` name, named in the message), `name_taken`, `unknown_runtime`, `runtime_unusable` (the default pack has no commands for it), `bad_fallback`, `mode_unavailable` (`all` outside the container), `autonomy_unavailable`; `PUT` also `mixed_runtime` (the change would mix runtimes in a flow that assigns the agent) |
 | `GET /agents/{id}`, `PUT /agents/{id}`, `DELETE /agents/{id}` | One agent; replace its settings (the version goes up by one; the name cannot change: `name_fixed`); delete it with its versions and memory (refused with `agent_busy` while a job started from it is live, `agent_assigned` while a workflow stage names it; jobs keep their snapshot) |
 | `POST /agents/{id}/archive`, `POST /agents/{id}/unarchive` | Hide it from pickers, or bring it back. Not a new version. Archiving is refused with `agent_assigned` while a stage names it |
 | `GET /agents/{id}/versions` | `{versions}`, newest first; every version is kept |

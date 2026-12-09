@@ -1182,7 +1182,7 @@ fn ls_table(agents: &[Value]) -> String {
             current_agent_name(a),
             a["status"].as_str().unwrap_or("?").to_string(),
             session.chars().take(8).collect(),
-            gate_or_pr(a),
+            with_mcp_warning(a, gate_or_pr(a)),
         ]);
     }
     let width = |i: usize| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0);
@@ -1195,6 +1195,14 @@ fn ls_table(agents: &[Value]) -> String {
             )
         })
         .collect()
+}
+
+/// The last column followed by the job's MCP warning, when it has one (R5).
+fn with_mcp_warning(a: &Value, col: String) -> String {
+    match a["mcpWarning"].as_str() {
+        Some(w) => format!("{col}  [mcp: {w}]"),
+        None => col,
+    }
 }
 
 /// The open gate, else the pull request once there is one.
@@ -2064,5 +2072,16 @@ mod tests {
             format!("pr: {url}")
         );
         assert_eq!(gate_or_pr(&serde_json::json!({})), "-");
+    }
+
+    #[test]
+    fn ls_shows_the_mcp_warning_only_when_there_is_one() {
+        let table = ls_table(&[
+            serde_json::json!({"name": "a", "mcpWarning": "codex cannot pre-approve MCP tools"}),
+            serde_json::json!({"name": "b"}),
+        ]);
+        let lines: Vec<&str> = table.lines().collect();
+        assert!(lines[1].ends_with("-  [mcp: codex cannot pre-approve MCP tools]"));
+        assert!(!lines[2].contains("mcp"));
     }
 }

@@ -461,6 +461,65 @@ pub(crate) fn stopped_without_origin(job: &Job) -> bool {
     job.no_origin && job.gate.is_none() && matches!(job.status, Status::Idle | Status::Paused)
 }
 
+/// The sidecar that records which `permissions.allow` entries xherd wrote
+/// (R3), so the next rewrite removes those and keeps the user's own.
+const MCP_ALLOW_SIDECAR: &str = ".xherd/mcp-allow.json";
+
+/// Make the runtime's settings file allow exactly `target` (plus what the
+/// user wrote): the entries recorded in the sidecar are replaced. A name the
+/// file already allowed is not recorded, so it is not removed later.
+async fn write_mcp_allow(
+    wd: &Path,
+    h: &xherd_plugin::runtime::HookFile,
+    rule: &str,
+    target: &[String],
+) -> Result<(), String> {
+    let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
+    let side = wd.join(MCP_ALLOW_SIDECAR);
+    let before: Vec<String> = xherd_core::runner::read_file(&side)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let f = wd.join(&h.file);
+    let existing = xherd_core::runner::read_file(&f)
+        .await
+        .map_err(|e| format!("{}: {e}", f.display()))?
+        .map(text);
+    if existing.is_none() && target.is_empty() {
+        return Ok(());
+    }
+    let new = xherd_plugin::runtime::set_mcp_allow(existing.as_deref(), h, rule, &before, target)?;
+    let rule_of = |n: &String| rule.replace("{name}", n);
+    let user_rules: Vec<String> = existing
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+        .and_then(|v| v.pointer("/permissions/allow")?.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| r.as_str().map(str::to_string))
+        .filter(|r| !before.iter().any(|n| &rule_of(n) == r))
+        .collect();
+    let owned: Vec<String> = target
+        .iter()
+        .filter(|n| !user_rules.contains(&rule_of(n)))
+        .cloned()
+        .collect();
+    if existing.as_deref() != Some(new.as_str()) {
+        xherd_core::runner::write_file(&f, new.as_bytes(), None)
+            .await
+            .map_err(|e| format!("{}: {e}", f.display()))?;
+    }
+    if owned != before {
+        let json = serde_json::to_vec_pretty(&owned).expect("json");
+        xherd_core::runner::write_file(&side, &json, None)
+            .await
+            .map_err(|e| format!("{}: {e}", side.display()))?;
+    }
+    Ok(())
+}
+
 fn refuse(code: &'static str, message: impl Into<String>) -> ActionError {
     ActionError {
         code,
@@ -4918,6 +4977,7 @@ impl Actor {
         let mut ctx = self.ctx();
         ctx.env = self.session_env(port_base, Some(token));
         ctx.resume = acp_resume;
+        self.apply_mcp_allow().await;
         self.env
             .driver
             .start(&ctx, &self.session_argv(argv).await)
@@ -5194,6 +5254,56 @@ impl Actor {
             Some(extra) => argv.into_iter().chain(extra).collect(),
             None => argv,
         }
+    }
+
+    /// Write the job's pre-approved MCP tools into the runtime's settings file
+    /// (R3, R4): the union of the current agent's and the profile's `mcpTools`,
+    /// only for a runtime whose manifest has `mcpAllow` and a mode of `edits`
+    /// or `auto` (the mode is final here: after the profile ceiling). Run at
+    /// every session start, so a changed mode or agent applies from the next
+    /// one. A runtime without `mcpAllow` gets nothing written and a warning
+    /// (R5); a failure is logged and shown as the warning, never a refusal.
+    async fn apply_mcp_allow(&mut self) {
+        use xherd_core::permission::PermissionMode;
+        let Some(wd) = self.job.workdir.clone() else {
+            return;
+        };
+        let mut tools = self
+            .job
+            .agent()
+            .map(|a| a.mcp_tools.clone())
+            .unwrap_or_default();
+        if let Some(p) = self.profile().await {
+            tools.extend(p.mcp_tools);
+        }
+        tools.sort();
+        tools.dedup();
+        let support = self
+            .runtime_kit()
+            .and_then(|k| k.terminal.as_ref())
+            .and_then(|t| Some((t.mcp_allow.clone()?, t.hooks.clone()?)));
+        let Some((allow, hooks)) = support else {
+            self.job.mcp_warning = (!tools.is_empty()).then(|| {
+                format!(
+                    "{} cannot pre-approve MCP tools: mcpTools is ignored",
+                    self.runtime_name()
+                )
+            });
+            return;
+        };
+        let target = match self.job.permission_mode.unwrap_or_default() {
+            PermissionMode::Edits | PermissionMode::Auto => tools,
+            PermissionMode::Ask | PermissionMode::All => Vec::new(),
+        };
+        self.job.mcp_warning = match write_mcp_allow(Path::new(&wd), &hooks, &allow.rule, &target)
+            .await
+        {
+            Ok(()) => None,
+            Err(e) => {
+                tracing::warn!(agent = %self.job.name, error = %e, "MCP allow list not written");
+                Some(format!("MCP tools not pre-approved: {e}"))
+            }
+        };
     }
 
     /// The argv of a new session: the runtime in the agents' PATH (R-1203),
@@ -6032,6 +6142,7 @@ impl Actor {
             .ok_or_else(|| refuse("no_launch", "no runtime command to start"))?;
         self.job.next_prompt = Some(cmd.to_string());
         let argv = self.with_launch_prompt(argv);
+        self.apply_mcp_allow().await;
         self.env
             .driver
             .respawn(&self.ctx(), &self.session_argv(argv).await)

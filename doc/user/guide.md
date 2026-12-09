@@ -295,9 +295,24 @@ An **agent** is a named, versioned persona that jobs start from: runtime and mod
 
 ## Repo profiles
 
-Settings → Repo profiles holds per-repository settings, matched by the `origin` URL (`github.com/acme/*`) or by folder: the base branch, autonomy, tool permissions, runtime, a model per runtime, tripwires (`sensitivePaths`, `maxDiffLines`), a per-job token budget, a **lint command** and a **test command** run at every commit proposal (a failure holds the commit for you), instructions added to every job's `instructions.md`, and saved [actions](#actions). Profiles can be exported and imported as JSON. Field by field: [Configuration](../reference/configuration.md#repo-profiles).
+Settings → Repo profiles holds per-repository settings, matched by the `origin` URL (`github.com/acme/*`) or by folder: the base branch, autonomy, tool permissions, runtime, a model per runtime, tripwires (`sensitivePaths`, `maxDiffLines`), a per-job token budget, a **lint command** and a **test command** run at every commit proposal (a failure holds the commit for you), instructions added to every job's `instructions.md`, and saved [actions](#actions) and the [MCP tools](#mcp-tools) jobs may use without asking. Profiles can be exported and imported as JSON. Field by field: [Configuration](../reference/configuration.md#repo-profiles).
 
 When a job has its pull request or is done and no profile matches its repository, the job page offers **Draft a profile**: Settings → Repo profiles opens a new profile filled in from the job (its remote or folder, its base branch, the actions you allowed, and the `test` and `lint` actions that passed as the test and lint commands). Nothing is saved until you press Save. **Not now** hides the offer for that job only, in this browser, so the next job in the repository offers it again.
+
+## MCP tools
+
+A job's runtime loads MCP servers the way it does when you run it yourself. Natively that is the configuration of your user (for Claude Code, `~/.claude.json`) and the repository's own MCP file in the worktree (`.mcp.json`). In the container it is only what is configured for the agents' user inside the image, which starts with none: connect a server there (`xherd attach --shell`, then the runtime's own command), and it lives in `xherd-home`. xherd does not start, install or configure MCP servers, and it does not sandbox them: a connected server acts with the accounts and tokens you gave it, for every job.
+
+By default the runtime asks before each MCP tool call in `edits` and `auto` mode, so an unattended job stops at the first one. To let a job use a tool without asking, list its exact name in **MCP tools** on a saved agent or a repo profile (one `mcp__<server>__<tool>` per line; `xherd agent export`/`import` and the profile export carry it as `mcpTools`).
+
+- A job's list is the union of the list of the agent running (the stage's agent, else the job's) and the one of the matching profile. The profile's list is not a ceiling: it means "every job in this repository may use these".
+- Names are exact: letters, digits, `-` and `_`, at most 100 per list. A wildcard, a whole-server entry and a non-MCP tool (`Bash(…)`, `Write`) are refused when you save.
+- Only `edits` and `auto` modes get the list. In `ask` nothing is written (every tool still asks) and `all` needs nothing. A profile's mode ceiling still decides the mode, so a list never raises it.
+- The list is written at each session start, into the worktree's `.claude/settings.local.json`, and takes effect at the next start: a change of the list, of the agent or of the mode does not reach a session that is running. xherd removes only the entries it wrote (kept in `.xherd/mcp-allow.json`); your own entries stay.
+- A runtime that cannot take the list (`opencode`, `codex`, `pi`, the ACP driver) starts normally and writes nothing. The job page and `xherd ls` show *cannot pre-approve MCP tools*; the tools then ask, or fail, as the runtime decides.
+- When a step needs an MCP tool that is missing or refused, the agent asks you with `xherd ask`, naming the tool, and stops; it does not work around it.
+
+Not checked: the rendered file is tested, but whether a real Claude Code applies those entries in `acceptEdits` mode has not been run by hand yet, and neither have the scopes above. Try one tool on a throwaway job before relying on it.
 
 ## Limits and budgets
 

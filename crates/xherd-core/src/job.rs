@@ -362,6 +362,11 @@ pub struct Job {
     /// the job page offers to add one or to finish locally.
     #[serde(default, skip_serializing_if = "is_false")]
     pub no_origin: bool,
+    /// Why the job's `mcpTools` were not written to its runtime (the runtime
+    /// cannot take them), shown on the job page and `xherd ls` (issue #292,
+    /// R5). Set and cleared by the actor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_warning: Option<String>,
     /// Permission requests and questions that wait for the user (#202, R23):
     /// what the Inbox and the cards render without the chat socket.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -471,6 +476,7 @@ impl Job {
             actions_card_dismissed: false,
             port_base: None,
             no_origin: false,
+            mcp_warning: None,
             waiting: Vec::new(),
             review_rounds: 0,
             pr_state: None,
@@ -689,6 +695,7 @@ mod tests {
             max_diff_lines: None,
             job_token_budget: None,
             skills: vec![],
+            mcp_tools: vec![],
             memory: None,
             source: None,
         };
