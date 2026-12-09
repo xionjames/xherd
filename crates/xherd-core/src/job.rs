@@ -276,6 +276,9 @@ pub struct Job {
     /// The branch the pull request merges into, as the host last said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_base: Option<String>,
+    /// The id of the done or cancelled job this one continues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued_from: Option<String>,
     /// Ids of the PR comments already handled or ignored (R-304).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pr_comments_seen: Vec<String>,
@@ -482,6 +485,7 @@ impl Job {
             pr_reviewers: Vec::new(),
             pr_mergeable: None,
             pr_base: None,
+            continued_from: None,
         }
     }
 
@@ -586,6 +590,24 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continued_from_round_trips_and_is_omitted_when_unset() {
+        let mut j = Job::new("j", 1);
+        assert!(
+            serde_json::to_value(&j)
+                .unwrap()
+                .get("continuedFrom")
+                .is_none()
+        );
+        let back: Job = serde_json::from_value(serde_json::to_value(&j).unwrap()).unwrap();
+        assert_eq!(back.continued_from, None);
+        j.continued_from = Some("old-id".into());
+        let v = serde_json::to_value(&j).unwrap();
+        assert_eq!(v["continuedFrom"], "old-id");
+        let back: Job = serde_json::from_value(v).unwrap();
+        assert_eq!(back.continued_from.as_deref(), Some("old-id"));
+    }
 
     #[test]
     fn triage_pick_round_trips_and_is_omitted_when_unset() {
