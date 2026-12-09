@@ -63,6 +63,9 @@
           "Stop": "stop"
         }
       },
+      "mcpAllow": {
+        "rule": "{name}"
+      },
       "chat": {
         "source": "transcript",
         "format": "claude-jsonl",

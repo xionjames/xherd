@@ -168,6 +168,8 @@ export interface AgentDef {
   sensitivePaths?: string[];
   maxDiffLines?: number;
   skills?: string[];
+  /** MCP tools the job's agent may call without asking, `mcp__server__tool` (issue #292). */
+  mcpTools?: string[];
   maxLiveJobs: number;
   createdAt: number;
   updatedAt: number;
@@ -194,6 +196,8 @@ export interface Job {
   /** `<KEY>-<name>` with a ticket key, else the name. */
   branch: string;
   status: Status;
+  /** Why the job's MCP tools were not pre-approved; shown on the job page (issue #292). */
+  mcpWarning?: string;
   createdAt: number;
   statusSince: number;
   lastActivity: number;
@@ -202,6 +206,8 @@ export interface Job {
   workdir?: string;
   repo?: string;
   base?: string;
+  /** The done or cancelled job this one continues (its id). */
+  continuedFrom?: string;
   runtime?: string;
   /** The provider connection of a job without a current agent (R6): its name only. */
   provider?: string;
@@ -639,6 +645,8 @@ export interface HandlerRecord {
 export interface OpenInView {
   links: { id: string; label: string }[];
   native: boolean;
+  /** Name of this computer's file manager (Finder, File Explorer, Files). */
+  filesLabel: string;
   handler: { shipped: number; installed: HandlerRecord | null; updateAvailable: boolean; rootChanged: boolean };
 }
 

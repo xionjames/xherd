@@ -109,6 +109,7 @@ async fn setup() -> T {
             provider: None,
             new_project: None,
             by_device: None,
+            continues: None,
         })
         .await
         .unwrap();

@@ -321,20 +321,20 @@ impl Manifest {
             let runs = !self.commands.is_empty()
                 || !self.hooks.is_empty()
                 || !self.checks.is_empty()
-                || !self.requires.is_empty()
+                || (self.kind == Kind::View && !self.requires.is_empty())
                 || self.login.is_some()
                 || self.build.is_some()
                 || !self.instructions.is_empty();
             if runs {
-                return Err(format!(
-                    "a {} plugin has files only: no commands, hooks, checks, \
-                     requires, login, build or instructions",
-                    if self.kind == Kind::View {
-                        "view"
-                    } else {
-                        "flow"
-                    }
-                ));
+                return Err(if self.kind == Kind::View {
+                    "a view plugin has files only: no commands, hooks, checks, \
+                     requires, login, build or instructions"
+                        .to_string()
+                } else {
+                    "a flow plugin has files only, but for requires: no commands, hooks, \
+                     checks, login, build or instructions"
+                        .to_string()
+                });
             }
             if self.kind == Kind::View {
                 view_entry(self)?;
@@ -467,11 +467,16 @@ mod tests {
         assert!(d.assignments["feature"]["design"].human);
         assert!(!d.assignments["feature"]["plan"].human);
         assert!(flow("", r#"{"pack": "pack"}"#).is_ok());
+        let m = flow(
+            r#", "requires": [{"name": "rsvg-convert", "optional": true}]"#,
+            ok,
+        )
+        .unwrap();
+        assert_eq!(m.requires[0].name, "rsvg-convert");
         for extra in [
             r#", "commands": {"x": ["true"]}"#,
             r#", "hooks": {"x": ["true"]}"#,
             r#", "checks": [{"name": "c", "argv": ["true"]}]"#,
-            r#", "requires": [{"name": "jq"}]"#,
             r#", "login": ["true"]"#,
             r#", "build": ["true"]"#,
             r#", "instructions": {"a": "b"}"#,

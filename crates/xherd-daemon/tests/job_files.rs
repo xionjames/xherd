@@ -63,6 +63,7 @@ fn req(repo: &Path, name: &str) -> NewJob {
         provider: None,
         new_project: None,
         by_device: None,
+        continues: None,
     }
 }
 

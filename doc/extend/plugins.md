@@ -223,7 +223,7 @@ xherdView.onData(function (d) {
 
 A `flow` plugin brings a whole method: a [flow pack](flow-packs.md) (stages, gates, prompts), the saved agents that work its stages, and which agent starts on which stage. Install it like any plugin ([External plugins](#external-plugins)); after the restart, jobs can pick its pack and flows, and its agents are on the Agents page.
 
-A flow plugin is **files only**, like a view plugin: a manifest with `commands`, `hooks`, `checks`, `requires`, `login`, `build` or `instructions` is refused. Layout (the plugin is the repository root, or the folder `--path` names):
+A flow plugin is **files only** but for `requires`: a manifest with `commands`, `hooks`, `checks`, `login`, `build` or `instructions` is refused. `requires` has the same shape and rules as in other plugins (see [Tools a plugin needs](#tools-a-plugin-needs-requires)): a check `requires:<name>` in Setup and on the plugin's card, `optional`, native `instructions` per OS and a container `install`. Native xherd never installs anything on the host. Use it for a command-line tool a stage of the pack calls, so a missing one shows up before a job reaches that stage. Layout (the plugin is the repository root, or the folder `--path` names):
 
 ```text
 acme-sdd/

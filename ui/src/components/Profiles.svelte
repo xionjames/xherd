@@ -20,13 +20,13 @@
   type Profile = {
     id: string; name: string; match: string[];
     baseBranch?: string; stagingBranch?: string;
-    autonomy?: string; permissionMode?: string; runtime?: string; models?: Record<string, string>; sensitivePaths?: string[]; maxDiffLines?: number;
+    autonomy?: string; permissionMode?: string; runtime?: string; models?: Record<string, string>; sensitivePaths?: string[]; mcpTools?: string[]; maxDiffLines?: number;
     jobTokenBudget?: number; testCommand?: string; lintCommand?: string; instructions?: string;
     actions?: ActionDef[];
   };
   type Form = {
     id: string; name: string; match: string; baseBranch: string; stagingBranch: string;
-    autonomy: string; permissionMode: string; runtime: string; models: Record<string, string>; sensitivePaths: string; maxDiffLines: string; jobTokenBudget: string;
+    autonomy: string; permissionMode: string; runtime: string; models: Record<string, string>; sensitivePaths: string; mcpTools: string; maxDiffLines: string; jobTokenBudget: string;
     testCommand: string; lintCommand: string; instructions: string;
     actions: ActionDef[];
   };
@@ -42,7 +42,7 @@
   // Runtimes that can choose a model get a model field each.
   const modelRuntimes = $derived(runtimes(app.state?.plugins).filter((r) => r.chooseModel));
 
-  const blank = (): Form => ({ id: '', name: '', match: '', baseBranch: '', stagingBranch: '', autonomy: '', permissionMode: '', runtime: '', models: {}, sensitivePaths: '', maxDiffLines: '', jobTokenBudget: '', testCommand: '', lintCommand: '', instructions: '', actions: [] });
+  const blank = (): Form => ({ id: '', name: '', match: '', baseBranch: '', stagingBranch: '', autonomy: '', permissionMode: '', runtime: '', models: {}, sensitivePaths: '', mcpTools: '', maxDiffLines: '', jobTokenBudget: '', testCommand: '', lintCommand: '', instructions: '', actions: [] });
   const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
   const opt = (s: string) => (s.trim() ? s.trim() : undefined);
   const num = (s: string) => (s.trim() === '' ? undefined : Number(s));
@@ -51,7 +51,7 @@
     return {
       id: p.id, name: p.name, match: p.match.join('\n'), baseBranch: p.baseBranch ?? '', stagingBranch: p.stagingBranch ?? '',
       autonomy: p.autonomy ?? '', permissionMode: p.permissionMode ?? '', runtime: p.runtime ?? '', models: { ...(p.models ?? {}) },
-      sensitivePaths: p.sensitivePaths ? p.sensitivePaths.join('\n') : '', maxDiffLines: p.maxDiffLines?.toString() ?? '',
+      sensitivePaths: p.sensitivePaths ? p.sensitivePaths.join('\n') : '', mcpTools: (p.mcpTools ?? []).join('\n'), maxDiffLines: p.maxDiffLines?.toString() ?? '',
       jobTokenBudget: p.jobTokenBudget?.toString() ?? '', testCommand: p.testCommand ?? '', lintCommand: p.lintCommand ?? '', instructions: p.instructions ?? '',
       actions: (p.actions ?? []).map((a) => ({ ...a })),
     };
@@ -82,6 +82,7 @@
       // Entries of runtimes not shown (switched off) are kept; empty ones are dropped by the daemon.
       models: f.models,
       sensitivePaths: noSensitive ? [] : lines(f.sensitivePaths).length ? lines(f.sensitivePaths) : undefined,
+      mcpTools: lines(f.mcpTools),
       maxDiffLines: num(f.maxDiffLines), jobTokenBudget: num(f.jobTokenBudget),
       testCommand: opt(f.testCommand), lintCommand: opt(f.lintCommand), instructions: opt(f.instructions),
       // The profile is replaced as a whole: always send the list, or saving would clear it.
@@ -251,6 +252,9 @@
           <textarea class="mono" rows="3" bind:value={form.sensitivePaths} disabled={noSensitive} placeholder="global list"></textarea>
           <span class="hint">Globs, one per line; a commit touching one waits for you. Replaces the global list.</span></label>
         <label class="f chk"><input type="checkbox" bind:checked={noSensitive} /> No sensitive paths for this repository</label>
+        <label class="f">MCP tools
+          <textarea class="mono" rows="3" bind:value={form.mcpTools} placeholder="mcp__jira__get_issue"></textarea>
+          <span class="hint">One per line. These tools run without asking, added to the agent's. Nothing is written in the ask mode; a change applies at the next session start.</span></label>
       </div>
       <div class="grp">
         <header><h3>Checks before every commit</h3><span class="hint">Optional. Leave both empty to run nothing.</span></header>

@@ -87,6 +87,10 @@ pub struct Profile {
     /// (R18, R19).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<ActionDef>,
+    /// Exact `mcp__<server>__<tool>` names every job of this repository may
+    /// use without asking, added to its agent's (issue #292, R1, R2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_tools: Vec<String>,
 }
 
 /// A remote URL as `host/owner/repo`: no scheme, user, `.git` or trailing
@@ -307,6 +311,7 @@ pub fn check(p: &mut Profile, others: &[&str]) -> Result<(), String> {
             return Err(format!("actions: id {:?} is used twice", p.actions[i].id));
         }
     }
+    crate::mcp::check_tools(&p.mcp_tools)?;
     Ok(())
 }
 
@@ -364,6 +369,23 @@ mod tests {
             matches: matches.iter().map(|s| s.to_string()).collect(),
             ..Profile::default()
         }
+    }
+
+    #[test]
+    fn mcp_tools_are_checked_and_optional_on_the_wire() {
+        let mut p = prof("acme", &["github.com/acme/*"]);
+        p.mcp_tools = vec!["mcp__jira__get_issue".into()];
+        check(&mut p, &[]).unwrap();
+        p.mcp_tools = vec!["Bash(ls)".into()];
+        assert!(check(&mut p, &[]).unwrap_err().contains("Bash(ls)"));
+        let none: Profile = serde_json::from_str(r#"{"name":"a","match":["x/y"]}"#).unwrap();
+        assert!(none.mcp_tools.is_empty());
+        assert!(
+            serde_json::to_value(&none)
+                .unwrap()
+                .get("mcpTools")
+                .is_none()
+        );
     }
 
     #[test]

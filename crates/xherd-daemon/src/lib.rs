@@ -113,6 +113,10 @@ pub struct Options {
     /// The ACP driver the `driver` routes to (the CLI builds both); it is
     /// bound to the supervisor at start.
     pub acp: Option<Arc<acp::AcpDriver>>,
+    /// Tests only: the command that opens a folder in the file manager (argv
+    /// prefix, the folder is appended); `None` = `open`, `explorer` or
+    /// `xdg-open` for this OS.
+    pub file_opener: Option<Vec<String>>,
 }
 
 /// Environment lookup for pack destinations (see [`Options::install_env`]).
@@ -139,6 +143,7 @@ impl Options {
             catalog_curl: "curl".into(),
             push_allow_local: false,
             acp: None,
+            file_opener: None,
         }
     }
 }
@@ -257,6 +262,8 @@ pub struct Daemon {
     pub xherd_bin: String,
     /// Running in the xherd container (`XHERD_SANDBOX=1`).
     pub sandbox: bool,
+    /// See `Options::file_opener`.
+    pub file_opener: Option<Vec<String>>,
     /// See `Options::runtime_install`.
     pub runtime_install: bool,
     /// Automatic runtime installs by `"<plugin>:<tool>"`; no entry = idle.
@@ -549,6 +556,7 @@ impl Daemon {
             clock: opts.clock,
             xherd_bin: opts.xherd_bin,
             sandbox: opts.sandbox,
+            file_opener: opts.file_opener,
             runtime_install: opts.runtime_install,
             installs: Arc::default(),
             local_peers: Arc::new(opts.local_peers),
@@ -939,6 +947,113 @@ impl Daemon {
             },
         )
         .await
+    }
+
+    /// Start a new job that continues a done or cancelled one (#266): the old
+    /// job is not changed. The new job takes its repository, ticket, runtime,
+    /// mode, model, agent and autonomy, starts at the old branch (or the
+    /// default base) in the `auto` flow, and gets the old `memory.md`. The
+    /// warning says why the memory was not copied. The caller makes sure the
+    /// user, not an agent or a device, asks.
+    pub async fn continue_job(
+        &self,
+        who: &str,
+        req: ContinueReq,
+    ) -> Result<(Job, Option<String>), ActionError> {
+        let old = self.action(who, UserAction::Get).await?;
+        if !matches!(old.status, Status::Done | Status::Cancelled) {
+            return Err(action_error(
+                "not_allowed",
+                format!("{} is neither done nor cancelled", old.name),
+            ));
+        }
+        let repo = old.repo.clone().ok_or_else(|| {
+            action_error("no_workspace", format!("{} has no repository", old.name))
+        })?;
+        if !req.from_default_base
+            && !xherd_git::Git::new("git")
+                .branch_exists(std::path::Path::new(&repo), &old.branch)
+                .await
+        {
+            return Err(action_error(
+                "branch_missing",
+                format!("branch {} no longer exists in {repo}", old.branch),
+            ));
+        }
+        let (memory, warning) = match workdir_of(&old) {
+            Err(e) => (None, Some(format!("no memory.md copied: {}", e.message))),
+            Ok(wd) => {
+                let f = wd.join(xherd_flow::xap::SPEC_DIR).join("memory.md");
+                match xherd_core::runner::read_file(&f).await {
+                    Ok(Some(b)) if b.len() <= 64 * 1024 => match String::from_utf8(b) {
+                        Ok(s) => (Some(s), None),
+                        Err(_) => (None, Some("no memory.md copied: it is not UTF-8".into())),
+                    },
+                    Ok(Some(_)) => (None, Some("no memory.md copied: it is over 64 KiB".into())),
+                    Ok(None) | Err(_) => (
+                        None,
+                        Some(format!("no memory.md copied: {} has none", old.name)),
+                    ),
+                }
+            }
+        };
+        let name = match req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            Some(n) => n.to_string(),
+            None => {
+                let taken: std::collections::HashSet<String> = self
+                    .store
+                    .list_jobs()
+                    .await
+                    .map_err(|e| action_error("store", e.to_string()))?
+                    .into_iter()
+                    .map(|j| j.name)
+                    .collect();
+                xherd_core::new::continue_name(&old.name, |n| taken.contains(n))
+            }
+        };
+        let new = xherd_core::new::NewJob {
+            name,
+            ticket: old
+                .ticket
+                .as_ref()
+                .and_then(|t| t.key.clone().or_else(|| t.url.clone())),
+            ticket_key: None,
+            slug: None,
+            repo,
+            agent: old.default_agent.clone(),
+            agents: BTreeMap::new(),
+            base: (!req.from_default_base).then(|| old.branch.clone()),
+            flow: Some(
+                req.flow
+                    .filter(|f| !f.trim().is_empty())
+                    .unwrap_or_else(|| xherd_core::new::FLOW_AUTO.into()),
+            ),
+            pack: None,
+            prompt: req.prompt,
+            autonomy: Some(old.autonomy),
+            permission_mode: old.permission_mode,
+            runtime: old.runtime.clone(),
+            driver: Some(old.driver),
+            model: old.model.clone(),
+            provider: old.provider.clone(),
+            new_project: None,
+            by_device: None,
+            continues: Some(xherd_core::new::Continues {
+                job_id: old.id.clone(),
+                name: old.name.clone(),
+                memory,
+            }),
+        };
+        let job = self.new_job(new).await?;
+        let e = xherd_store::Event {
+            id: xherd_core::new_id(),
+            job_id: old.id.clone(),
+            kind: "user.continue".into(),
+            payload: Some(serde_json::json!({"job": job.id, "name": job.name})),
+            at: self.clock.now(),
+        };
+        let _ = self.store.insert_event(e).await;
+        Ok((job, warning))
     }
 
     /// The user picks the flow of an `auto` job (R6, R10): answers a triage
@@ -1995,6 +2110,20 @@ fn too_large(shown: &str, max: u64) -> ActionError {
         code: "too_large",
         message: format!("{shown} is larger than {} MiB", max / (1024 * 1024)),
     }
+}
+
+/// What the user chooses when continuing a done or cancelled job (#266); the
+/// rest comes from the old job.
+#[derive(Debug, Clone, Default)]
+pub struct ContinueReq {
+    /// The new job's name; default: the old name plus `-2`, `-3`…
+    pub name: Option<String>,
+    /// What to do next; triage reads it.
+    pub prompt: Option<String>,
+    /// A flow to start in, skipping triage; default `auto`.
+    pub flow: Option<String>,
+    /// Start from the repository's default base, not the old branch.
+    pub from_default_base: bool,
 }
 
 /// An image of a job as the image route serves it (R1).

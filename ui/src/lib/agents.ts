@@ -201,6 +201,7 @@ export interface AgentForm {
   instructions: string;
   jobTokenBudget: string;
   sensitivePaths: string;
+  mcpTools: string;
   maxDiffLines: string;
   maxLiveJobs: string;
 }
@@ -218,10 +219,14 @@ export function toForm(a?: AgentDef): AgentForm {
     instructions: a?.instructions ?? '',
     jobTokenBudget: a?.jobTokenBudget ? String(a.jobTokenBudget) : '',
     sensitivePaths: (a?.sensitivePaths ?? []).join('\n'),
+    mcpTools: (a?.mcpTools ?? []).join('\n'),
     maxDiffLines: a?.maxDiffLines ? String(a.maxDiffLines) : '',
     maxLiveJobs: String(a?.maxLiveJobs ?? 1),
   };
 }
+
+/** One tool name per line, blanks dropped (the `mcpTools` boxes). */
+export const toolLines = (s: string): string[] => s.split('\n').map((x) => x.trim()).filter(Boolean);
 
 /** The request body for the form; `old` keeps the models of other runtimes,
  *  the skills and the other fields the form has no box for. */
@@ -243,6 +248,7 @@ export function fromForm(f: AgentForm, old?: AgentDef): Record<string, unknown> 
     instructions: f.instructions.trim() === '' ? undefined : f.instructions,
     jobTokenBudget: num(f.jobTokenBudget),
     sensitivePaths: f.sensitivePaths.split('\n').map((s) => s.trim()).filter(Boolean),
+    mcpTools: toolLines(f.mcpTools),
     maxDiffLines: num(f.maxDiffLines),
     skills: old?.skills ?? [],
     maxLiveJobs: Number(f.maxLiveJobs) || 1,
@@ -272,6 +278,11 @@ export const canShipWithoutOrigin = (job: Pick<Job, 'noOrigin' | 'gate' | 'statu
 export const canPromote = (job: Pick<Job, 'pack' | 'flow' | 'status' | 'prUrl' | 'noOrigin' | 'worktreeRemovedAt'>): boolean =>
   job.pack === 'xherd' && job.flow === 'quick' && !job.prUrl && !job.noOrigin && job.worktreeRemovedAt == null
   && ['idle', 'waiting-input', 'paused', 'error'].includes(job.status);
+
+/** A done or cancelled job can start a new auto-flow job from its branch.
+ *  Mirrors `Daemon::continue_job`. */
+export const canContinue = (job: Pick<Job, 'status'>): boolean =>
+  job.status === 'done' || job.status === 'cancelled';
 
 /** The "Save as agent" form, pre-filled from what the job ran with (R31): the
  *  effective settings, a name and description from the repository and the flow,

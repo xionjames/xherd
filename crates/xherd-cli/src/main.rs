@@ -178,6 +178,21 @@ enum Cmd {
     Resume { job: String },
     /// Move a quick job that is waiting, with no pull request, to the feature flow at the spec stage.
     Promote { job: String },
+    /// Start a new job that continues a done or cancelled one (it starts on the old branch with the old memory.md).
+    Continue {
+        job: String,
+        /// What the new job should do (default: carry on from the old job's work).
+        prompt: Option<String>,
+        /// Name of the new job (default: the old name with a numeric suffix).
+        #[arg(long)]
+        name: Option<String>,
+        /// Flow of the new job (default: auto, which triages).
+        #[arg(long)]
+        flow: Option<String>,
+        /// Start from the repository's default base instead of the old branch.
+        #[arg(long)]
+        default_base: bool,
+    },
     /// Choose the flow of an `auto` job that is waiting (a triage question or a flow-pick gate).
     PickFlow {
         job: String,
@@ -554,6 +569,7 @@ fn main() -> ExitCode {
                 provider: None,
                 new_project,
                 by_device: None,
+                continues: None,
             },
         ),
         Cmd::Model { job, model } => {
@@ -571,6 +587,13 @@ fn main() -> ExitCode {
         }
         Cmd::Resume { job } => action(&job, "resume", None),
         Cmd::Promote { job } => action(&job, "promote", None),
+        Cmd::Continue {
+            job,
+            prompt,
+            name,
+            flow,
+            default_base,
+        } => continue_job(&job, prompt, name, flow, default_base),
         Cmd::PickFlow { job, flow, pack } => action(
             &job,
             "pick-flow",
@@ -1165,7 +1188,7 @@ fn ls_table(agents: &[Value]) -> String {
             current_agent_name(a),
             a["status"].as_str().unwrap_or("?").to_string(),
             session.chars().take(8).collect(),
-            gate_or_pr(a),
+            with_mcp_warning(a, gate_or_pr(a)),
         ]);
     }
     let width = |i: usize| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0);
@@ -1178,6 +1201,14 @@ fn ls_table(agents: &[Value]) -> String {
             )
         })
         .collect()
+}
+
+/// The last column followed by the job's MCP warning, when it has one (R5).
+fn with_mcp_warning(a: &Value, col: String) -> String {
+    match a["mcpWarning"].as_str() {
+        Some(w) => format!("{col}  [mcp: {w}]"),
+        None => col,
+    }
 }
 
 /// The open gate, else the pull request once there is one.
@@ -1317,6 +1348,41 @@ fn new_job(repo: Option<String>, mut req: xherd_core::new::NewJob) -> i32 {
         }
         Err(e) => {
             eprintln!("xherd new: {e}");
+            2
+        }
+    }
+}
+
+/// `xherd continue`: the new job on stdout, the daemon's warning (if any) on stderr.
+fn continue_job(
+    job: &str,
+    prompt: Option<String>,
+    name: Option<String>,
+    flow: Option<String>,
+    default_base: bool,
+) -> i32 {
+    let body = serde_json::json!({
+        "name": name,
+        "prompt": prompt,
+        "flow": flow,
+        "fromDefaultBase": default_base,
+    });
+    match Client::new().and_then(|c| c.call("POST", &format!("/jobs/{job}/continue"), Some(body))) {
+        Ok(v) => {
+            let a = &v["job"];
+            println!(
+                "{} {} in {}",
+                a["name"].as_str().unwrap_or("?"),
+                a["status"].as_str().unwrap_or("?"),
+                a["workdir"].as_str().unwrap_or("?")
+            );
+            if let Some(w) = v["warning"].as_str() {
+                eprintln!("warning: {w}");
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("xherd continue: {e}");
             2
         }
     }
@@ -1667,6 +1733,39 @@ mod tests {
     }
 
     #[test]
+    fn continue_parses_its_options() {
+        use clap::Parser;
+        let cli = super::Cli::try_parse_from([
+            "xherd",
+            "continue",
+            "shop",
+            "Add tests",
+            "--name",
+            "shop-next",
+            "--flow",
+            "quick",
+            "--default-base",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            super::Cmd::Continue { ref job, prompt: Some(ref p), name: Some(ref n), flow: Some(ref f), default_base: true }
+                if job == "shop" && p == "Add tests" && n == "shop-next" && f == "quick"
+        ));
+        let cli = super::Cli::try_parse_from(["xherd", "continue", "shop"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            super::Cmd::Continue {
+                prompt: None,
+                name: None,
+                flow: None,
+                default_base: false,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn multipart_body_has_one_part_per_file_and_escaped_names() {
         let body = multipart_body(
             "B",
@@ -1979,5 +2078,16 @@ mod tests {
             format!("pr: {url}")
         );
         assert_eq!(gate_or_pr(&serde_json::json!({})), "-");
+    }
+
+    #[test]
+    fn ls_shows_the_mcp_warning_only_when_there_is_one() {
+        let table = ls_table(&[
+            serde_json::json!({"name": "a", "mcpWarning": "codex cannot pre-approve MCP tools"}),
+            serde_json::json!({"name": "b"}),
+        ]);
+        let lines: Vec<&str> = table.lines().collect();
+        assert!(lines[1].ends_with("-  [mcp: codex cannot pre-approve MCP tools]"));
+        assert!(!lines[2].contains("mcp"));
     }
 }

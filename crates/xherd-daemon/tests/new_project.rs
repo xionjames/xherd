@@ -80,6 +80,7 @@ fn req(name: &str, project: &str) -> NewJob {
         provider: None,
         new_project: Some(project.into()),
         by_device: None,
+        continues: None,
     }
 }
 

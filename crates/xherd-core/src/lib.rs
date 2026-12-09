@@ -15,6 +15,7 @@ pub mod gitconfig;
 pub mod guard;
 pub mod hash;
 pub mod job;
+pub mod mcp;
 pub mod model;
 pub mod new;
 pub mod paths;

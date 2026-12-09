@@ -282,6 +282,9 @@
           <span class="hint">Added to the repository's. A commit touching one waits for you.</span>
           {@render mark(marks.sensitivePaths)}</label>
       </div>
+      <label class="f">MCP tools (one per line)
+        <textarea rows="3" class="mono" bind:value={form.mcpTools} placeholder="mcp__jira__get_issue"></textarea>
+        <span class="hint">These tools run without asking. Nothing is written in the ask mode; a change applies at the next session start.</span></label>
       {#snippet foot()}
         {#if isNew}
           <a class="btn ghost" href={href('/agents')}>Cancel</a>

@@ -81,6 +81,41 @@ pub struct NewJob {
     /// from a request: only the API handler sets it.
     #[serde(skip)]
     pub by_device: Option<String>,
+    /// The finished job this one continues. Never read from a request: only
+    /// `Daemon::continue_job` sets it.
+    #[serde(skip)]
+    pub continues: Option<Continues>,
+}
+
+/// What a new job takes from the done or cancelled job it continues.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Continues {
+    /// Id of the old job.
+    pub job_id: String,
+    /// Name of the old job.
+    pub name: String,
+    /// The old job's `memory.md`, when it could be read.
+    pub memory: Option<String>,
+}
+
+/// The name of a job that continues `old`: its stem plus `-2`, `-3`… (the
+/// first one `taken` does not refuse), kept within the name's length limit.
+pub fn continue_name(old: &str, taken: impl Fn(&str) -> bool) -> String {
+    let stem = match old.rsplit_once('-') {
+        Some((s, n)) if !s.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+            s
+        }
+        _ => old,
+    };
+    (2u32..)
+        .map(|n| {
+            let suffix = format!("-{n}");
+            let room = 41 - suffix.len();
+            let cut = &stem[..stem.len().min(room)];
+            format!("{}{suffix}", cut.trim_end_matches('-'))
+        })
+        .find(|c| !taken(c))
+        .expect("an unbounded range has a free name")
 }
 
 pub const FLOW_NONE: &str = "none";
@@ -539,7 +574,40 @@ mod tests {
             provider: None,
             new_project: None,
             by_device: None,
+            continues: None,
         }
+    }
+
+    #[test]
+    fn continue_name_adds_or_bumps_the_suffix() {
+        assert_eq!(continue_name("login", |_| false), "login-2");
+        assert_eq!(continue_name("login-2", |_| false), "login-2");
+        assert_eq!(continue_name("login-2", |n| n == "login-2"), "login-3");
+        assert_eq!(
+            continue_name("login", |n| n == "login-2" || n == "login-3"),
+            "login-4"
+        );
+        assert_eq!(continue_name("2024", |_| false), "2024-2");
+    }
+
+    #[test]
+    fn continue_name_of_a_long_stem_still_passes_the_name_check() {
+        let old = "a".repeat(41);
+        let n = continue_name(&old, |_| false);
+        assert_eq!(n.len(), 41);
+        assert!(n.ends_with("-2"));
+        check_name(&n).unwrap();
+        let hyphen = format!("{}-b", "a".repeat(38));
+        let n = continue_name(&hyphen, |c| c.len() > 41);
+        check_name(&n).unwrap();
+        assert!(!n.contains("--"));
+    }
+
+    #[test]
+    fn continues_is_never_read_from_json() {
+        let r: NewJob = serde_json::from_str(r#"{"repo":"/r"}"#).unwrap();
+        assert_eq!(r.continues, None);
+        assert!(serde_json::from_str::<NewJob>(r#"{"repo":"/r","continues":{}}"#).is_err());
     }
 
     #[test]

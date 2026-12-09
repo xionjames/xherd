@@ -1817,6 +1817,7 @@ mod tests {
             max_diff_lines: None,
             skills: vec![],
             provider: None,
+            mcp_tools: vec![],
             max_live_jobs: 1,
             created_at: 1,
             updated_at: 10 + Millis::from(version),

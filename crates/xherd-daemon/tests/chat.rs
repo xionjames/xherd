@@ -305,6 +305,24 @@ async fn leaving_the_live_states_reads_what_is_left_and_stops() {
 }
 
 #[tokio::test]
+async fn a_line_written_just_after_leaving_the_live_states_is_still_read() {
+    let t = running().await;
+    append(&t.transcript, &user("before"));
+    events(&t.d, &t.job, 1).await;
+    t.d.action("SC-1", UserAction::PauseNow).await.unwrap();
+    wait_status(&t.d, "SC-1", Status::Paused).await;
+    // Let the drain at the transition finish: it finds nothing more.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The runtime writes its last line a moment after the stop.
+    append(
+        &t.transcript,
+        &assistant(json!([{"type":"text","text":"final summary"}])),
+    );
+    let e = events(&t.d, &t.job, 2).await;
+    assert!(matches!(&e[1].body, ChatBody::Assistant { text } if text == "final summary"));
+}
+
+#[tokio::test]
 async fn a_log_past_its_cap_is_folded_and_the_newest_events_stay() {
     let t = running().await;
     let big = "x".repeat(200 * 1024);

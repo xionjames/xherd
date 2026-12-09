@@ -19,7 +19,8 @@ pub const HANDLER_VERSION: u32 = 2;
 pub struct Target {
     pub id: String,
     pub label: String,
-    /// Always `url` (a link the browser opens); kept for the UI and later kinds.
+    /// `url` (a link the browser opens) or `run` (the UI posts to the daemon,
+    /// which opens the folder on this computer).
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -178,6 +179,36 @@ pub fn pct_all(s: &str) -> String {
     pct(s, false)
 }
 
+/// The label of the file-manager entry for an OS (`std::env::consts::OS`).
+pub fn files_label(os: &str) -> &'static str {
+    match os {
+        "macos" => "Finder",
+        "windows" => "File Explorer",
+        _ => "Files",
+    }
+}
+
+/// The command that shows `dir` in the OS file manager: `open`, `explorer`
+/// or `xdg-open`. Argv only, never a shell.
+pub fn opener_argv(os: &str, dir: &str) -> Vec<String> {
+    let program = match os {
+        "macos" => "open",
+        "windows" => "explorer",
+        _ => "xdg-open",
+    };
+    vec![program.into(), dir.into()]
+}
+
+/// Whether the opener's exit code means it worked: `explorer` exits 1 even
+/// when it opened the folder.
+pub fn opener_succeeded(os: &str, code: Option<i32>) -> bool {
+    match code {
+        Some(0) => true,
+        Some(1) => os == "windows",
+        _ => false,
+    }
+}
+
 fn link(id: &str, label: &str, u: String) -> Target {
     Target {
         id: id.into(),
@@ -234,16 +265,32 @@ pub fn user_links(dir: &str, agent: &str, links: &[OpenLink]) -> Vec<Target> {
         .collect()
 }
 
-/// Every entry for an agent's worktree: editors, the terminal (only once a
-/// handler reported, R-707), the user's links, minus the hidden ids.
+/// The file-manager entry: the UI posts to `open-files` instead of following
+/// a link.
+pub fn files_target() -> Target {
+    Target {
+        id: "files".into(),
+        label: files_label(std::env::consts::OS).into(),
+        kind: "run",
+        url: None,
+    }
+}
+
+/// Every entry for an agent's worktree: editors, the file manager (`files`:
+/// a local request on a native install), the terminal (only once a handler
+/// reported, R-707), the user's links, minus the hidden ids.
 pub fn agent_targets(
     dir: &str,
     agent: &str,
     container: Option<&str>,
     cfg: &OpenIn,
     handler: bool,
+    files: bool,
 ) -> Vec<Target> {
     let mut out = url_targets(dir, container);
+    if files {
+        out.push(files_target());
+    }
     if handler {
         out.push(terminal_link(dir, cfg.terminal.as_deref()));
     }
@@ -254,8 +301,10 @@ pub fn agent_targets(
 
 impl Daemon {
     /// `GET /jobs/:id/open-targets`: what works for this agent from a
-    /// local browser (R-671), minus what Settings hides (R-706).
-    pub async fn open_targets(&self, who: &str) -> Result<Vec<Target>, ActionError> {
+    /// local browser (R-671), minus what Settings hides (R-706). `local`: the
+    /// request came from this computer; only then (and not in the container)
+    /// is the file manager listed.
+    pub async fn open_targets(&self, who: &str, local: bool) -> Result<Vec<Target>, ActionError> {
         let a = self.action(who, UserAction::Get).await?;
         let dir = crate::workdir_of(&a)?.to_string_lossy().into_owned();
         Ok(agent_targets(
@@ -264,7 +313,62 @@ impl Daemon {
             self.container().as_deref(),
             &self.live_config().open_in,
             self.handler_record().is_some(),
+            local && !self.sandbox,
         ))
+    }
+
+    /// `POST /jobs/:id/open-files` (native only): shows the job's worktree in
+    /// the OS file manager. The caller has checked that the request is local;
+    /// `openIn.hidden` does not matter, it only hides the menu entry.
+    pub async fn open_files(&self, who: &str) -> Result<(), ActionError> {
+        if self.sandbox {
+            return Err(ActionError {
+                code: "native_only",
+                message: "xherd runs in a container: open the folder from your computer".into(),
+            });
+        }
+        let a = self.action(who, UserAction::Get).await?;
+        let dir = crate::workdir_of(&a)?.to_string_lossy().into_owned();
+        let os = std::env::consts::OS;
+        let argv = match &self.file_opener {
+            Some(prefix) => prefix.iter().cloned().chain([dir]).collect(),
+            None => opener_argv(os, &dir),
+        };
+        let mut cmd = xherd_core::exec::Cmd::new(argv).timeout(std::time::Duration::from_secs(10));
+        // Not in the allowlist, but the desktop's opener reads them.
+        for k in [
+            "XDG_DATA_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CURRENT_DESKTOP",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+        ] {
+            if let Ok(v) = std::env::var(k) {
+                cmd = cmd.env(k, v);
+            }
+        }
+        let out = xherd_core::exec::run(cmd).await.map_err(|e| ActionError {
+            code: "io",
+            message: format!("could not run the file manager: {e}"),
+        })?;
+        if !out.timed_out && opener_succeeded(os, out.code) {
+            return Ok(());
+        }
+        let lines: Vec<&str> = out.stderr.lines().collect();
+        let tail = lines[lines.len().saturating_sub(20)..].join("\n");
+        let why = if out.timed_out {
+            "timed out".to_string()
+        } else {
+            match out.code {
+                Some(c) => format!("exit {c}"),
+                None => "killed".into(),
+            }
+        };
+        Err(ActionError {
+            code: "open_failed",
+            message: format!("the file manager failed ({why}): {tail}"),
+        })
     }
 
     /// The container id (its hostname), in the container only (R-702).
@@ -369,6 +473,7 @@ impl Daemon {
             .is_some_and(|r| r.root != self.worktrees_root());
         serde_json::json!({
             "links": links,
+            "filesLabel": files_label(std::env::consts::OS),
             "native": !self.sandbox,
             "handler": {
                 "shipped": HANDLER_VERSION,
@@ -383,6 +488,34 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_files_entry_is_named_after_the_os() {
+        assert_eq!(files_label("macos"), "Finder");
+        assert_eq!(files_label("windows"), "File Explorer");
+        assert_eq!(files_label("linux"), "Files");
+        assert_eq!(files_label("freebsd"), "Files");
+    }
+
+    #[test]
+    fn the_opener_gets_the_folder_as_one_argument() {
+        assert_eq!(opener_argv("macos", "/w/a"), ["open", "/w/a"]);
+        assert_eq!(opener_argv("linux", "/w/a"), ["xdg-open", "/w/a"]);
+        assert_eq!(opener_argv("windows", r"C:\w\a"), ["explorer", r"C:\w\a"]);
+        let dir = "/Users/me/x herd/wt/é; rm -rf";
+        assert_eq!(opener_argv("macos", dir), ["open", dir]);
+    }
+
+    #[test]
+    fn only_explorer_may_exit_with_one() {
+        assert!(opener_succeeded("macos", Some(0)));
+        assert!(opener_succeeded("windows", Some(0)));
+        assert!(opener_succeeded("windows", Some(1)));
+        assert!(!opener_succeeded("macos", Some(1)));
+        assert!(!opener_succeeded("linux", Some(1)));
+        assert!(!opener_succeeded("windows", Some(2)));
+        assert!(!opener_succeeded("linux", None));
+    }
 
     #[test]
     fn urls_are_encoded_and_devcontainer_only_in_the_container() {
@@ -443,17 +576,33 @@ mod tests {
             ..OpenIn::default()
         };
         assert_eq!(
-            ids(agent_targets("/w/a/b", "b", None, &cfg, false)),
+            ids(agent_targets("/w/a/b", "b", None, &cfg, false, false)),
             ["vscode", "cursor", "zed", "link:idea"]
         );
         assert_eq!(
-            ids(agent_targets("/w/a/b", "b", None, &cfg, true)),
+            ids(agent_targets("/w/a/b", "b", None, &cfg, true, false)),
             ["vscode", "cursor", "zed", "terminal", "link:idea"]
         );
         cfg.hidden = vec!["zed".into(), "terminal".into(), "link:idea".into()];
         assert_eq!(
-            ids(agent_targets("/w/a/b", "b", None, &cfg, true)),
+            ids(agent_targets("/w/a/b", "b", None, &cfg, true, false)),
             ["vscode", "cursor"]
+        );
+    }
+
+    #[test]
+    fn the_files_entry_is_a_run_entry_and_can_be_hidden() {
+        let ids = |t: Vec<Target>| t.into_iter().map(|t| t.id).collect::<Vec<_>>();
+        let mut cfg = OpenIn::default();
+        let t = agent_targets("/w/a/b", "b", None, &cfg, false, true);
+        let f = t.iter().find(|t| t.id == "files").unwrap();
+        assert_eq!((f.kind, f.url.as_deref()), ("run", None));
+        assert_eq!(f.label, files_label(std::env::consts::OS));
+        assert_eq!(ids(t), ["vscode", "cursor", "zed", "files"]);
+        cfg.hidden = vec!["files".into()];
+        assert_eq!(
+            ids(agent_targets("/w/a/b", "b", None, &cfg, false, true)),
+            ["vscode", "cursor", "zed"]
         );
     }
 

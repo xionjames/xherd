@@ -84,6 +84,7 @@ by theme; update it together with them.
 - [x] `quick` flow in the built-in pack (#232): implement, one commit gate, ship and the PR rounds, no spec or review; the user can promote it to `feature` (`xherd promote`, never an agent)
 - [x] Jobs on a new project with no repository (#215), PR title and description synced with the host (#233), unpushed commits shown and pushed from the job page, images in Markdown and Changes previews (#214)
 - [x] Flow triage (#238): flow descriptions, the `auto` flow whose triage step picks the flow (`xherd triage pick`, a `flow-pick` gate under `ask`, `xherd pick-flow` and the job page for the user), New job defaults to Auto (triage)
+- [x] Continue a done or cancelled job as a new one (#266, R-050): `xherd continue`, `POST /jobs/{id}/continue`, a button and links on the job page; the new `auto` job starts on the old branch with its `memory.md`. Left: the `.xherd/` archive of R-030, so a job whose worktree was removed continues without memory; `finish_local` merges into the old branch
 - [ ] More flow packs: PR review, research/design; multi-repo tickets
 - [x] `xherd memory propose` and the Shared memory tab (AGENTS.md, #65)
 - [x] Saved agents (#141): versioned setups jobs start from, with a skills library, agent memory and its proposals, suggestions after a finished or repeated job, and backups; "agent" now means the saved setup, a run is a job (design §18, D25)
@@ -169,6 +170,7 @@ by theme; update it together with them.
 - [ ] Server / Kubernetes deployment; VS Code Remote-SSH entries
 - [ ] Electron desktop app (tray, notifications, built-in host companion)
 - [ ] Panel plugins; per-job containers with egress allowlists; parallel task execution inside one job
+- [x] Pre-approved MCP tools for jobs (#292): `mcpTools` on agents and profiles, written into Claude Code's settings in `edits`/`auto`; a warning for runtimes that cannot take it
 - [ ] `xherd mcp`
 
 ## Verify before relying on it

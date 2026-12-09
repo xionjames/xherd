@@ -66,6 +66,10 @@ pub struct AgentDef {
     /// else the runtime's own login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    /// Exact `mcp__<server>__<tool>` names the agent's jobs may use without
+    /// asking (issue #292, R1, R2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_tools: Vec<String>,
     /// Live jobs at once (R16); at least 1.
     #[serde(default = "one")]
     pub max_live_jobs: usize,
@@ -137,6 +141,9 @@ pub struct JobAgent {
     /// job is created, never by `snapshot`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<SkillCopy>,
+    /// The agent's `mcpTools` when the job was created (issue #292).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_tools: Vec<String>,
     /// The agent's memory when the job was created (R28), never changed after.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<String>,
@@ -186,6 +193,7 @@ impl AgentDef {
             max_diff_lines: self.max_diff_lines,
             job_token_budget: self.job_token_budget,
             skills: vec![],
+            mcp_tools: self.mcp_tools.clone(),
             memory: None,
             source: self.source.clone(),
         }
@@ -271,6 +279,7 @@ pub fn check(def: &mut AgentDef) -> Result<(), Refusal> {
     if def.max_live_jobs == 0 || def.max_live_jobs > MAX_LIVE_JOBS {
         return Err(bad(format!("maxLiveJobs: 1 to {MAX_LIVE_JOBS}")));
     }
+    crate::mcp::check_tools(&def.mcp_tools).map_err(bad)?;
     Ok(())
 }
 
@@ -352,6 +361,7 @@ mod tests {
             max_diff_lines: None,
             skills: vec![],
             provider: None,
+            mcp_tools: vec![],
             max_live_jobs: 1,
             created_at: 0,
             updated_at: 0,
@@ -380,6 +390,26 @@ mod tests {
         assert_eq!(d.name, "reviewer");
         assert_eq!(d.instructions, None);
         assert_eq!(d.models["claude-code"], "opus");
+    }
+
+    #[test]
+    fn mcp_tools_are_checked_snapshotted_and_optional_on_the_wire() {
+        let mut d = def();
+        d.mcp_tools = vec!["mcp__jira__get_issue".into()];
+        check(&mut d).unwrap();
+        assert_eq!(d.snapshot().mcp_tools, d.mcp_tools);
+        d.mcp_tools = vec!["mcp__jira__*".into()];
+        assert_eq!(check(&mut d).unwrap_err().code, "bad_agent");
+        let none: AgentDef =
+            serde_json::from_value(serde_json::json!({"name": "a", "runtime": "claude-code"}))
+                .unwrap();
+        assert!(none.mcp_tools.is_empty());
+        assert!(
+            serde_json::to_value(&none)
+                .unwrap()
+                .get("mcpTools")
+                .is_none()
+        );
     }
 
     #[test]
