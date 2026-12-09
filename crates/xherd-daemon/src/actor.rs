@@ -908,6 +908,8 @@ const PERMISSIONS_MAX: usize = 16;
 const CHAT_READ_MAX: usize = 1024 * 1024;
 /// A transcript line longer than this is dropped (and counted unknown).
 const CHAT_LINE_MAX: usize = 16 * 1024 * 1024;
+/// How long the follower keeps reading after the job left the live states.
+const CHAT_SETTLE_MS: i64 = 30_000;
 
 /// Where the follower is in one session's transcript.
 struct ChatFollow {
@@ -923,6 +925,9 @@ struct ChatFollow {
     /// The session changed or the job left the live states: read to the end
     /// of the file, then switch (or stop).
     leaving: bool,
+    /// The job left the live states: the follower keeps reading on the screen
+    /// tick until this time, for a line the runtime writes after the Stop.
+    settle_until: Option<i64>,
     mapper: xherd_core::chat::Mapper,
     log: crate::chat::ChatLog,
     state: crate::chat::State,
@@ -1511,6 +1516,18 @@ impl Actor {
             };
             self.chat = Some(self.new_chat_follow(&session));
         }
+        // Settling: live again ends it; otherwise stop once the period is over.
+        let now = self.now();
+        if let Some(f) = self.chat.as_mut()
+            && let Some(until) = f.settle_until
+        {
+            if live {
+                f.settle_until = None;
+            } else if now >= until {
+                self.chat = None;
+                return;
+            }
+        }
         // A session change or the end of the live states: the followed file
         // is read to its end first (no tick or hook comes after that).
         let leaving = self.chat_leaving();
@@ -1685,6 +1702,7 @@ impl Actor {
             partial: Vec::new(),
             reading: false,
             leaving: false,
+            settle_until: None,
             mapper,
             log,
             state,
@@ -1715,7 +1733,7 @@ impl Actor {
         }
         let Some((bytes, len)) = read else {
             // No transcript to read: nothing is left to drain.
-            if self.chat_leaving() {
+            if self.chat_leaving() && !self.chat_settling() {
                 self.chat_finish();
             }
             return;
@@ -1764,9 +1782,15 @@ impl Actor {
         }
         if again {
             self.chat_poll();
-        } else if self.chat_leaving() {
+        } else if self.chat_leaving() && !self.chat_settling() {
             self.chat_finish();
         }
+    }
+
+    /// The job is out of the live states and its follower is in the settle
+    /// period: reads go on, `chat_finish` is not called again.
+    fn chat_settling(&self) -> bool {
+        !self.job.status.is_live() && self.chat.as_ref().is_some_and(|f| f.settle_until.is_some())
     }
 
     /// Questions in the bodies read (R21, R23): one that opens becomes a
@@ -1876,14 +1900,20 @@ impl Actor {
     /// notice saying why (an Ask, a runtime resume, a new session) (R4).
     fn chat_finish(&mut self) {
         use xherd_core::chat::{ChatBody, NoticeKind};
-        self.chat = None;
         let (true, Some(session)) = (self.job.status.is_live(), self.job.session.clone()) else {
+            // The job is not live: keep the follower for a settle period, since
+            // the runtime may write its last line after the Stop.
+            let until = self.now() + CHAT_SETTLE_MS;
+            if let Some(f) = self.chat.as_mut() {
+                f.settle_until.get_or_insert(until);
+            }
             // No transcript line will ever close a question now (R23).
             self.job
                 .waiting
                 .retain(|w| w.kind != xherd_core::job::WaitKind::Question);
             return;
         };
+        self.chat = None;
         let (notice, text) = if self.job.ask_hold.is_some() {
             (NoticeKind::Ask, "A question is answered in a new session")
         } else if std::mem::take(&mut self.chat_resumed) {
