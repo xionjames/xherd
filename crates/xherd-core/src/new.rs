@@ -60,6 +60,10 @@ pub struct NewJob {
     /// Runtime plugin; default: the profile's, else the setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
+    /// How the runtime is driven; default: the profile's for that runtime,
+    /// else the setting's (`defaultDrivers`), else `terminal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<crate::job::Driver>,
     /// Model for the runtime; default: the profile's for that runtime, else
     /// the setting's (`runtimeModels`), else the runtime's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -293,6 +297,20 @@ static PART: LazyLock<Regex> =
 static HOST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9.-]*$").unwrap());
 
 /// A remote URL rather than a path: `scheme://…` or scp-like `user@host:path`.
+/// The driver of a new job's `runtime`: the request, then the profile's
+/// `drivers`, then the config's `defaultDrivers`, then `terminal`.
+pub fn driver_for(
+    requested: Option<crate::job::Driver>,
+    profile: Option<&crate::profile::Profile>,
+    config: &crate::config::Config,
+    runtime: &str,
+) -> crate::job::Driver {
+    requested
+        .or(profile.and_then(|p| p.drivers.get(runtime).copied()))
+        .or(config.default_drivers.get(runtime).copied())
+        .unwrap_or_default()
+}
+
 pub fn is_url(repo: &str) -> bool {
     repo.contains("://") || SCP.is_match(repo)
 }
@@ -512,10 +530,36 @@ mod tests {
             autonomy: None,
             permission_mode: None,
             runtime: None,
+            driver: None,
             model: None,
             new_project: None,
             by_device: None,
         }
+    }
+
+    #[test]
+    fn the_driver_follows_request_profile_config_then_terminal() {
+        use crate::job::Driver::{Acp, Terminal};
+        let mut cfg = crate::config::Config::default();
+        assert_eq!(driver_for(None, None, &cfg, "opencode"), Terminal);
+        cfg.default_drivers.insert("opencode".into(), Acp);
+        assert_eq!(driver_for(None, None, &cfg, "opencode"), Acp);
+        assert_eq!(driver_for(None, None, &cfg, "codex"), Terminal);
+        let mut p = crate::profile::Profile::default();
+        p.drivers.insert("opencode".into(), Terminal);
+        assert_eq!(driver_for(None, Some(&p), &cfg, "opencode"), Terminal);
+        assert_eq!(driver_for(Some(Acp), Some(&p), &cfg, "opencode"), Acp);
+    }
+
+    #[test]
+    fn a_job_without_a_driver_loads_as_terminal_and_acp_round_trips() {
+        let mut j = Job::new("a", 0);
+        assert!(!serde_json::to_string(&j).unwrap().contains("driver"));
+        let back: Job = serde_json::from_str(&serde_json::to_string(&j).unwrap()).unwrap();
+        assert_eq!(back.driver, crate::job::Driver::Terminal);
+        j.driver = crate::job::Driver::Acp;
+        let s = serde_json::to_string(&j).unwrap();
+        assert!(s.contains(r#""driver":"acp""#));
     }
 
     #[test]

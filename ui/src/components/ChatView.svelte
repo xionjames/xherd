@@ -171,7 +171,7 @@
           {/if}
         </div>
       {:else if e.kind === 'notice'}
-        <div class="notice">{e.text}</div>
+        <div class="notice" class:needs-terminal={e.notice === 'needs-terminal'}>{e.text}</div>
       {:else if e.kind === 'permission' || e.kind === 'question'}
         <WaitingCard jobId={id} card={cardFromEvent(e)!} from="chat" />
       {/if}
@@ -215,6 +215,7 @@
   .call .sm { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .res { margin: 4px 0; padding: 8px; background: var(--term); color: var(--term-ink); border-radius: var(--r-ctl); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
   .notice { align-self: center; color: var(--ink-3); font-size: 12.5px; }
+  .notice.needs-terminal { color: var(--ink); font-weight: 600; }
   .working { color: var(--ink-3); font-size: 12.5px; }
   .earlier { align-self: center; }
   .conn { padding: 0 16px 12px; margin: 0; }

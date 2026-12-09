@@ -52,6 +52,10 @@ pub struct Profile {
     /// global `runtimeModels` entry of that runtime.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub models: std::collections::BTreeMap<String, String>,
+    /// Runtime plugin → driver of new agents; replaces the global
+    /// `defaultDrivers` entry of that runtime.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub drivers: std::collections::BTreeMap<String, crate::job::Driver>,
     /// Replace the global `sensitivePaths` (an empty list switches it off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensitive_paths: Option<Vec<String>>,

@@ -57,6 +57,40 @@ pub(crate) fn mode_launch(
     Ok(argv)
 }
 
+/// The ACP agent's launch argv for a permission mode (R4, R8): the mode's
+/// variables first through `env`, then the agent's command and the mode's
+/// arguments, as `Terminal::argv` does. No model argument: ACP has none.
+pub(crate) fn acp_launch(
+    acp: &runtime::Acp,
+    mode: PermissionMode,
+    sandbox: bool,
+) -> Result<Vec<String>, ActionError> {
+    if !mode.allowed(sandbox) {
+        return Err(refuse(
+            "mode_unavailable",
+            "permission mode all asks nothing, so it is only offered in the container",
+        ));
+    }
+    let m = acp.permission_modes.get(mode.as_str()).ok_or_else(|| {
+        refuse(
+            "mode_unavailable",
+            format!(
+                "permission mode {:?} is not supported over ACP",
+                mode.as_str()
+            ),
+        )
+    })?;
+    let env = (!m.env.is_empty()).then(|| {
+        std::iter::once("env".to_string()).chain(m.env.iter().map(|(k, v)| format!("{k}={v}")))
+    });
+    Ok(env
+        .into_iter()
+        .flatten()
+        .chain(acp.command.iter().cloned())
+        .chain(m.args.iter().cloned())
+        .collect())
+}
+
 /// A model name from a request, checked (`None` = empty).
 pub(crate) fn clean_model(m: Option<&str>) -> Result<Option<String>, ActionError> {
     xherd_core::model::clean(m.unwrap_or_default()).map_err(|e| refuse("bad_model", e))
@@ -461,9 +495,22 @@ impl Daemon {
             ));
         }
         let (autonomy, mode, model) = (eff.autonomy, eff.mode, eff.model.clone());
-        let launch = match cur {
-            Some((snap, _)) => snap.launch.clone(),
-            None => mode_launch(&rt, mode, model.as_deref(), self.sandbox)?,
+        let driver = new::driver_for(req.driver, profile.as_ref(), &self.config, rt_name);
+        let launch = if driver == xherd_core::job::Driver::Acp {
+            // The ACP agent is its own process, started by the host (R8);
+            // agents with their own launch line are not supported over it.
+            if !baked.is_empty() {
+                return Err(refuse(
+                    "acp_unsupported",
+                    "agents are not supported with the ACP driver yet",
+                ));
+            }
+            acp_launch(&self.runtime_acp(rt_name)?, mode, self.sandbox)?
+        } else {
+            match cur {
+                Some((snap, _)) => snap.launch.clone(),
+                None => mode_launch(&rt, mode, model.as_deref(), self.sandbox)?,
+            }
         };
         let agents = self
             .store
@@ -576,6 +623,7 @@ impl Daemon {
         a.repo = Some(repo.to_string_lossy().into_owned());
         a.base = Some(base);
         a.runtime = Some(rt_name.into());
+        a.driver = driver;
         a.agents = baked
             .iter()
             .map(|(id, (snap, _))| (id.clone(), snap.clone()))
@@ -734,7 +782,12 @@ impl Daemon {
             )
             .await
             .map_err(|e| refuse("push_guard", e.to_string()))?;
-        if let Some(h) = &rt.hooks {
+        // An ACP job has no hook file: the driver reports for the runtime.
+        if let Some(h) = rt
+            .hooks
+            .as_ref()
+            .filter(|_| a.driver != xherd_core::job::Driver::Acp)
+        {
             let files: Vec<(&str, &str)> = pack
                 .and_then(|p| self.pack_sources.get(&p.name))
                 .map(|s| {
@@ -866,6 +919,30 @@ impl Daemon {
             .ok_or_else(|| format!("runtime plugin {name} is not installed or is switched off"))
             .and_then(|p| Terminal::of(&p.manifest))
             .map_err(|e| refuse("runtime_unusable", e))
+    }
+
+    /// The runtime's ACP driver (`data.acp`). The container has none: the
+    /// host runs the agent and answers its requests (R8).
+    pub(crate) fn runtime_acp(&self, name: &str) -> Result<runtime::Acp, ActionError> {
+        if self.sandbox {
+            return Err(refuse(
+                "acp_unsupported",
+                "the ACP driver is not available in the container yet",
+            ));
+        }
+        self.plugins
+            .get(name)
+            .filter(|p| p.manifest.kind == xherd_plugin::Kind::Runtime)
+            .filter(|_| self.plugin_enabled(name))
+            .ok_or_else(|| format!("runtime plugin {name} is not installed or is switched off"))
+            .and_then(|p| runtime::Acp::of(&p.manifest))
+            .map_err(|e| refuse("runtime_unusable", e))?
+            .ok_or_else(|| {
+                refuse(
+                    "acp_unavailable",
+                    format!("the {name} runtime has no ACP driver"),
+                )
+            })
     }
 
     /// A worktree a backup restore recreated has no `.xherd/job.json` (it is

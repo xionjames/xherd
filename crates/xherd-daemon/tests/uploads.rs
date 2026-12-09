@@ -39,6 +39,7 @@ fn req(repo: &Path, name: &str) -> NewJob {
         autonomy: None,
         permission_mode: None,
         runtime: None,
+        driver: None,
         model: None,
         new_project: None,
         by_device: None,

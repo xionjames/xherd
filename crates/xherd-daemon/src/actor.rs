@@ -46,6 +46,9 @@ pub enum Msg {
     /// goes back on the channel, `None` when xherd does not decide (the
     /// runtime then asks in its own prompt).
     Permission(PermRequest, oneshot::Sender<Option<PermOption>>),
+    /// What the ACP driver got from the agent for the chat (R6): ignored for
+    /// a job that is not an ACP job.
+    Acp(AcpEvent),
     /// At the daemon's start: the terminal sessions that are not any job's
     /// own, so the job can kill the action sessions it does not know (R12).
     Sessions(Arc<Vec<String>>),
@@ -57,6 +60,15 @@ pub enum Msg {
     /// worktree is gone; on `Ok` the actor has revoked its tokens and stops,
     /// so it never saves the job again.
     Retire(oneshot::Sender<Result<(), ActionError>>),
+}
+
+/// What an ACP session tells the chat.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AcpEvent {
+    /// One `session/update`'s `update` object, as JSON text.
+    Update(String),
+    /// A prompt ended: the held agent message is complete.
+    PromptEnd,
 }
 
 /// What a job needs to move to another flow, resolved by the daemon (it needs
@@ -806,6 +818,7 @@ pub fn spawn(agent: Job, env: Env) -> AgentTx {
         push_applied: 0,
         chat: None,
         chat_resumed: false,
+        needs_terminal: false,
         permission_replies: BTreeMap::new(),
         question_from: BTreeMap::new(),
     };
@@ -877,6 +890,9 @@ struct Actor {
     /// The session being followed was started by a runtime resume: the notice
     /// of its switch says so (R4).
     chat_resumed: bool,
+    /// The screen shows an approval prompt that a Codex job's chat has
+    /// already told about (R3): one notice per prompt.
+    needs_terminal: bool,
     /// The hooks waiting for a permission answer, by card id (R19). In memory:
     /// a restart drops them, so the runtime asks in its own prompt.
     permission_replies: BTreeMap<String, oneshot::Sender<Option<PermOption>>>,
@@ -963,6 +979,7 @@ impl Actor {
                 }
                 Msg::Tick(t) => self.on_tick(t).await,
                 Msg::Permission(req, reply) => self.on_permission(req, reply).await,
+                Msg::Acp(ev) => self.on_acp(ev),
                 Msg::Sessions(alive) => self.kill_unknown_actions(&alive),
                 Msg::WorkDone { generation, result } => {
                     if generation != self.job.generation && !result.outlives_generation() {
@@ -989,6 +1006,8 @@ impl Actor {
             name: self.job.name.clone(),
             workdir: PathBuf::from(self.job.workdir.clone().unwrap_or_else(|| ".".into())),
             env: Vec::new(),
+            driver: self.job.driver,
+            resume: None,
         }
     }
 
@@ -1474,6 +1493,10 @@ impl Actor {
     /// `chat`; one read at a time, slow work spawned and back as
     /// `WorkResult::ChatRead`.
     fn chat_poll(&mut self) {
+        // An ACP job has no transcript file: its updates arrive as `Msg::Acp`.
+        if self.job.driver == xherd_core::job::Driver::Acp {
+            return;
+        }
         let live = self.job.status.is_live();
         let Some(resume) = self
             .runtime_kit()
@@ -1538,6 +1561,70 @@ impl Actor {
                 .is_some_and(|s| self.chat.as_ref().is_some_and(|f| f.session != s))
     }
 
+    /// How the runtime's transcript is written (R2).
+    fn chat_format(&self) -> xherd_core::chat::Format {
+        use xherd_core::chat::Format;
+        use xherd_plugin::runtime::ChatFormat;
+        if self.job.driver == xherd_core::job::Driver::Acp {
+            return Format::Acp;
+        }
+        match self
+            .runtime_kit()
+            .and_then(|k| k.terminal.as_ref())
+            .and_then(|t| t.chat.as_ref())
+            .map(|c| c.format)
+        {
+            Some(ChatFormat::CodexJsonl) => Format::Codex,
+            _ => Format::Claude,
+        }
+    }
+
+    /// An update (or the end of a prompt) from the ACP session becomes chat
+    /// events, logged and published like a transcript's (R6). The follower
+    /// has no file; it is made on the first message.
+    fn on_acp(&mut self, ev: AcpEvent) {
+        if self.job.driver != xherd_core::job::Driver::Acp {
+            return;
+        }
+        let session = self.job.session.clone().unwrap_or_else(|| "acp".into());
+        if self.chat.is_none() {
+            self.chat = Some(self.new_chat_follow(&session));
+        }
+        let Some(f) = self.chat.as_mut() else {
+            return;
+        };
+        let bodies = match ev {
+            AcpEvent::Update(update) => f.mapper.line(&update),
+            AcpEvent::PromptEnd => f.mapper.flush(),
+        };
+        if !bodies.is_empty() {
+            self.chat_emit(&session, bodies.into_iter().map(|b| (b, None)).collect());
+        }
+    }
+
+    /// An approval prompt is on a Codex job's screen: Codex has no blocking
+    /// permission hook, so the chat says the terminal is where to answer
+    /// (R3). One notice per prompt; it can come again once the prompt is gone.
+    fn chat_needs_terminal(&mut self, shown: bool) {
+        use xherd_core::chat::{ChatBody, Format, NoticeKind};
+        if !shown {
+            self.needs_terminal = false;
+            return;
+        }
+        if self.needs_terminal || self.chat_format() != Format::Codex {
+            return;
+        }
+        let Some(session) = self.chat.as_ref().map(|f| f.session.clone()) else {
+            return;
+        };
+        self.needs_terminal = true;
+        let body = ChatBody::Notice {
+            notice: NoticeKind::NeedsTerminal,
+            text: "Codex asks for approval: answer it in the terminal".into(),
+        };
+        self.chat_emit(&session, vec![(body, None)]);
+    }
+
     /// The follower of `session`, resumed from the chat log: the position is
     /// the larger of `state.json` and the end of the last logged line of the
     /// session, so a crash between the append and the state save neither
@@ -1555,7 +1642,7 @@ impl Actor {
             .and_then(|p| self.env.packs.get(p))
             .and_then(|p| p.install.get(self.runtime_name()))
             .map(|i| i.prefix.clone());
-        let mut mapper = Mapper::new(prefix);
+        let mut mapper = Mapper::with_format(prefix, self.chat_format());
         for e in &logged {
             match &e.body {
                 ChatBody::Tool {
@@ -3909,12 +3996,13 @@ impl Actor {
             .runtime
             .as_deref()
             .unwrap_or(xherd_flow::approve::DEFAULT_RUNTIME);
-        let has_chat = self
-            .env
-            .runtimes
-            .get(runtime)
-            .and_then(|k| k.terminal.as_ref())
-            .is_some_and(|t| t.chat.is_some());
+        let has_chat = self.job.driver == xherd_core::job::Driver::Acp
+            || self
+                .env
+                .runtimes
+                .get(runtime)
+                .and_then(|k| k.terminal.as_ref())
+                .is_some_and(|t| t.chat.is_some());
         let waiting = self.permission_replies.len();
         if req.tool == xherd_core::chat::QUESTION_TOOL
             || !self.job.status.is_live()
@@ -4752,7 +4840,19 @@ impl Actor {
             .filter(|a| !a.is_empty())
             .ok_or_else(|| refuse("no_launch", "no runtime command to start"))?;
         let resume = self.runtime_kit().and_then(|k| k.resume.clone());
+        // An ACP agent resumes through `session/load` (the driver's `resume`),
+        // takes no prompt on its launch line and has no resume arguments.
+        let acp = self.job.driver == xherd_core::job::Driver::Acp;
+        let acp_resume = if acp {
+            self.resume_session.take()
+        } else {
+            None
+        };
         let argv = match (self.resume_session.take(), &resume) {
+            _ if acp => {
+                self.prompt_on_launch = false;
+                argv
+            }
             (Some(id), Some(r)) => match r.argv(&id, &xherd_core::runner::agent_env).await {
                 Some(extra) => {
                     self.resume_unconfirmed = true;
@@ -4787,6 +4887,7 @@ impl Actor {
         .map_err(|e| refuse("store", e.to_string()))?;
         let mut ctx = self.ctx();
         ctx.env = self.session_env(port_base, Some(token));
+        ctx.resume = acp_resume;
         self.env
             .driver
             .start(&ctx, &self.session_argv(argv).await)
@@ -5141,10 +5242,36 @@ impl Actor {
             .send(&self.ctx(), text, enters)
             .await
             .map_err(|e| refuse("driver", e.0))?;
+        self.chat_log_prompt(text);
         self.next_delivery += 1;
         self.delivery = Some((self.next_delivery, false));
         self.watch_delivery(self.next_delivery);
         Ok(())
+    }
+
+    /// An ACP job has no transcript to read the prompts back from, so each
+    /// prompt xherd sends is logged as the person's or xherd's message (R6).
+    fn chat_log_prompt(&mut self, text: &str) {
+        use xherd_core::chat::{ChatBody, Source};
+        if self.job.driver != xherd_core::job::Driver::Acp {
+            return;
+        }
+        let session = self.job.session.clone().unwrap_or_else(|| "acp".into());
+        if self.chat.is_none() {
+            self.chat = Some(self.new_chat_follow(&session));
+        }
+        let xherd = self
+            .job
+            .pack
+            .as_deref()
+            .and_then(|p| self.env.packs.get(p))
+            .and_then(|p| p.install.get(self.runtime_name()))
+            .is_some_and(|i| !i.prefix.is_empty() && text.trim_start().starts_with(&i.prefix));
+        let body = ChatBody::User {
+            text: text.to_string(),
+            source: if xherd { Source::Xherd } else { Source::User },
+        };
+        self.chat_emit(&session, vec![(body, None)]);
     }
 
     fn watch_delivery(&self, delivery: u64) {
@@ -5968,6 +6095,12 @@ impl Actor {
         let handed_off = after_handoff_fresh
             && self.job.handoff_at.take().is_some()
             && self.env.settings.get().fresh_sessions;
+        // ACP: the saved session id goes to the driver, which tries
+        // `session/load` and falls back to a new session.
+        if self.job.driver == xherd_core::job::Driver::Acp {
+            self.resume_session = self.job.session.clone().filter(|_| !handed_off);
+            return;
+        }
         let resume = self.runtime_kit().and_then(|k| k.resume.clone());
         self.resume_session = match (&resume, &self.job.session) {
             (Some(r), Some(id))
@@ -6427,6 +6560,7 @@ impl Actor {
                     return;
                 };
                 let shown = rules.matching(&screen).is_some();
+                self.chat_needs_terminal(shown);
                 let event = match (shown, self.job.status == Status::Blocked) {
                     (true, false) => ReportEvent::Blocked,
                     (false, true) if self.job.screen_blocked => ReportEvent::Working,

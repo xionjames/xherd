@@ -66,11 +66,12 @@
   const newer = $derived(changedSince(agent, def));
   const queuedForAgent = $derived(waitsForAgent(agent, app.state?.agents ?? []));
   // The first tab is the chat when the job opens in it (the choice of this job, else Settings).
-  const chatOn = $derived(
+  // An ACP job has only the chat.
+  const chatOn = $derived(agent.driver === 'acp' ||
     viewOf(agent.id, !!app.state?.plugins.find((p) => p.name === agent.runtime)?.chat,
       (app.state?.config.ui as { jobView?: unknown } | undefined)?.jobView) === 'chat');
   // A device reaches the chat and the read-only tabs, not terminals, tickets or agent memory (R5).
-  const hasChat = $derived(!!app.state?.plugins.find((p) => p.name === agent.runtime)?.chat);
+  const hasChat = $derived(agent.driver === 'acp' || !!app.state?.plugins.find((p) => p.name === agent.runtime)?.chat);
   const tabs = $derived(agentTabs(agent)
     .filter((t) => !app.device || (t.id === 'terminal' ? hasChat : !['ticket', 'agent-memory'].includes(t.id)))
     .map((t) => (t.id === 'terminal' && (chatOn || app.device) ? { ...t, label: 'Chat' } : t)));

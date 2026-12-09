@@ -49,6 +49,15 @@ pub async fn terminal(
         Err(e) => return ApiError::from(e).into_response(),
     };
     let session = match size.session.as_deref() {
+        // An ACP job has no tmux session of its own (R9); its actions do.
+        None if !agent.driver.is_terminal() => {
+            return ApiError::new(
+                StatusCode::CONFLICT,
+                "acp_no_terminal",
+                format!("{} is driven over ACP and has no terminal", agent.name),
+            )
+            .into_response();
+        }
         None => agent.name.clone(),
         // Only the job's own actions, never an arbitrary session name.
         Some(s) => match s

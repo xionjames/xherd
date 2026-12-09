@@ -744,6 +744,33 @@ async fn terminal_websocket_attaches_to_the_session() {
     assert!(alive);
 }
 
+/// R9: an ACP job has no tmux session; its terminal websocket is refused
+/// before the upgrade, and a terminal job's route is unchanged (above).
+#[tokio::test]
+async fn an_acp_job_has_no_terminal_websocket() {
+    let (_dir, d, _a) = setup().await;
+    let mut j = Job::new("SC-2", 2);
+    j.launch = Some(vec!["rt".into()]);
+    j.driver = xherd_core::job::Driver::Acp;
+    d.create_job(j).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(xherd_api::serve(
+        d.clone(),
+        listener,
+        std::future::pending(),
+    ));
+    let url = format!("ws://127.0.0.1:{port}/api/v1/ws/term/SC-2");
+    match tokio_tungstenite::connect_async(url).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(res)) => {
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+            let body = String::from_utf8_lossy(res.body().as_deref().unwrap_or_default());
+            assert!(body.contains("acp_no_terminal"), "{body}");
+        }
+        other => panic!("expected a 409 refusal, got {:?}", other.map(|_| ())),
+    }
+}
+
 /// Settings → Git access and `xherd credential` (R-684, R-685): the token is
 /// stored but never sent back; the credential endpoint answers the local
 /// user or an agent token with the `credential` scope only.
@@ -2692,6 +2719,8 @@ async fn runtime_view_has_chat_and_slash_commands() {
     assert!(list.ends_with(&["/compact", "/clear"]), "{list:?}");
     let oc = plugins.iter().find(|p| p["name"] == "opencode").unwrap();
     assert_eq!(oc["chat"], false);
+    assert_eq!(oc["acp"], true);
+    assert_eq!(cc["acp"], false);
     assert!(oc.get("slashCommands").is_none());
 }
 

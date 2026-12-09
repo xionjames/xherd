@@ -1,0 +1,29 @@
+{"timestamp":"2026-01-01T10:00:00.000Z","ordinal":0,"type":"session_meta","payload":{"id":"s1","cwd":"/work/app"}}
+{"timestamp":"2026-01-01T10:00:00.001Z","ordinal":1,"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}
+{"timestamp":"2026-01-01T10:00:00.002Z","ordinal":2,"type":"response_item","payload":{"type":"additional_tools","id":"at_1","role":"developer","tools":[]}}
+{"timestamp":"2026-01-01T10:00:00.003Z","ordinal":3,"type":"response_item","payload":{"type":"message","id":"m0","role":"developer","content":[{"type":"input_text","text":"You are Codex."}]}}
+{"timestamp":"2026-01-01T10:00:00.004Z","ordinal":4,"type":"response_item","payload":{"type":"message","id":"m1","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /work/app\n\n<INSTRUCTIONS>\nBe brief.\n</INSTRUCTIONS>"}]}}
+{"timestamp":"2026-01-01T10:00:00.005Z","ordinal":5,"type":"response_item","payload":{"type":"message","id":"m2","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/work/app</cwd>\n</environment_context>"}]}}
+{"timestamp":"2026-01-01T10:00:00.006Z","ordinal":6,"type":"world_state","payload":{"full":true,"state":{}}}
+{"timestamp":"2026-01-01T10:00:00.007Z","ordinal":7,"type":"turn_context","payload":{"turn_id":"t1","cwd":"/work/app"}}
+{"timestamp":"2026-01-01T10:00:00.008Z","ordinal":8,"type":"response_item","payload":{"type":"message","id":"m3","role":"user","content":[{"type":"input_text","text":"$xherd-next"}]}}
+{"timestamp":"2026-01-01T10:00:00.009Z","ordinal":9,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"$xherd-next"}]}}}
+{"timestamp":"2026-01-01T10:00:01.000Z","ordinal":10,"type":"response_item","payload":{"type":"reasoning","id":"r1","summary":[]}}
+{"timestamp":"2026-01-01T10:00:02.000Z","ordinal":11,"type":"response_item","payload":{"type":"message","id":"m4","role":"assistant","content":[{"type":"output_text","text":"Starting T01."}],"phase":"commentary"}}
+{"timestamp":"2026-01-01T10:00:03.000Z","ordinal":12,"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"cargo test\"],\"workdir\":\"/work/app\"}","call_id":"call_1"}}
+{"timestamp":"2026-01-01T10:00:04.000Z","ordinal":13,"type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"{\"output\":\"test result: ok. 3 passed\",\"metadata\":{\"exit_code\":0,\"duration_seconds\":1.2}}"}}
+{"timestamp":"2026-01-01T10:00:05.000Z","ordinal":14,"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"cargo clippy\"]}","call_id":"call_2"}}
+{"timestamp":"2026-01-01T10:00:06.000Z","ordinal":15,"type":"response_item","payload":{"type":"function_call_output","call_id":"call_2","output":"{\"output\":\"error: boom\",\"metadata\":{\"exit_code\":101}}"}}
+{"timestamp":"2026-01-01T10:00:07.000Z","ordinal":16,"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch\n*** Update File: src/a.rs\n@@\n-old\n+new\n*** End Patch","call_id":"call_3"}}
+{"timestamp":"2026-01-01T10:00:08.000Z","ordinal":17,"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_3","output":"Success. Updated the following files:\nM src/a.rs"}}
+{"timestamp":"2026-01-01T10:00:09.000Z","ordinal":18,"type":"response_item","payload":{"type":"function_call","name":"update_plan","arguments":"{\"plan\":[{\"step\":\"Write the mapper\",\"status\":\"in_progress\"},{\"step\":\"Test it\",\"status\":\"pending\"},{\"step\":\"Read the design\",\"status\":\"completed\"}]}","call_id":"call_4"}}
+{"timestamp":"2026-01-01T10:00:09.500Z","ordinal":19,"type":"response_item","payload":{"type":"function_call_output","call_id":"call_4","output":"Plan updated"}}
+{"timestamp":"2026-01-01T10:00:10.000Z","ordinal":20,"type":"response_item","payload":{"type":"function_call_output","call_id":"call_gone","output":"late"}}
+{"timestamp":"2026-01-01T10:00:11.000Z","ordinal":21,"type":"response_item","payload":{"type":"message","id":"m5","role":"assistant","content":[{"type":"output_text","text":"Done."}],"phase":"final_answer"}}
+{"timestamp":"2026-01-01T10:00:11.100Z","ordinal":22,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"a1","content":[{"type":"Text","text":"Done."}]}}}
+{"timestamp":"2026-01-01T10:00:11.200Z","ordinal":23,"type":"token_usage_record","payload":{"usage":{"input_tokens":10}}}
+{"timestamp":"2026-01-01T10:00:11.300Z","ordinal":24,"type":"event_msg","payload":{"type":"token_count","info":{}}}
+{"timestamp":"2026-01-01T10:00:11.400Z","ordinal":25,"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}
+{"timestamp":"2026-01-01T10:00:12.000Z","ordinal":26,"type":"response_item","payload":{"type":"hologram"}}
+not json {
+{"timestamp":"2026-01-01T10:00:13.000Z","ordinal":27,"type":"compacted","payload":{"message":"summary"}}

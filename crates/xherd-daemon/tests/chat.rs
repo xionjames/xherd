@@ -328,3 +328,147 @@ async fn a_log_past_its_cap_is_folded_and_the_newest_events_stay() {
     ));
     assert!(e[0].seq > 1);
 }
+
+fn codex_line(text: &str, role: &str) -> String {
+    let kind = if role == "user" {
+        "input_text"
+    } else {
+        "output_text"
+    };
+    format!(
+        "{}\n",
+        json!({"timestamp": "2026-01-01T10:00:00.000Z", "type": "response_item", "payload": {
+            "type": "message", "role": role, "content": [{"type": kind, "text": text}]
+        }})
+    )
+}
+
+#[tokio::test]
+async fn a_codex_rollout_is_followed_and_an_approval_prompt_says_the_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path());
+    paths.ensure().unwrap();
+    xherd_core::config::Config::default()
+        .save(&paths.config())
+        .unwrap();
+    let sessions = dir.path().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let drv = Arc::new(FakeDriver::default());
+    let mut o = Options::new(drv.clone(), Arc::new(ManualClock::new(1_000_000)));
+    o.screen_rules = Some(xherd_term::ScreenRules::new(&["Allow command\\?"], 5).unwrap());
+    let rt = o
+        .builtin_plugins
+        .iter_mut()
+        .find(|m| m.name == "codex")
+        .unwrap();
+    rt.data["terminal"]["resume"]["transcripts"] = sessions.to_string_lossy().into();
+    let d = Daemon::start(paths, o).await.unwrap();
+    let mut j = Job::new("CX-1", 1);
+    j.workdir = Some("/tmp".into());
+    j.launch = Some(vec!["fake-runtime".into()]);
+    j.runtime = Some("codex".into());
+    let job = d.create_job(j).await.unwrap();
+    wait_status(&d, "CX-1", Status::Running).await;
+    d.report(report(
+        &job,
+        "r1",
+        ReportEvent::SessionStart,
+        1,
+        json!({"session_id": "s1"}),
+    ))
+    .await;
+    // Codex keeps rollouts in `sessions/<year>/<month>/<day>/`.
+    let day = sessions.join("2026/01/01");
+    std::fs::create_dir_all(&day).unwrap();
+    let rollout = day.join("rollout-2026-01-01T10-s1.jsonl");
+    append(&rollout, &codex_line("hello", "user"));
+    append(&rollout, &codex_line("hi there", "assistant"));
+    let e = events(&d, &job, 2).await;
+    assert!(matches!(&e[0].body, ChatBody::User { text, .. } if text == "hello"));
+    assert!(matches!(&e[1].body, ChatBody::Assistant { text } if text == "hi there"));
+
+    // The prompt on the screen: one notice, however many scans see it.
+    *drv.screen.lock().unwrap() = "Allow command?\n1. Yes".into();
+    let log = ChatLog::new(&d.paths, &job.id);
+    for _ in 0..3 {
+        d.sup.tick(TickKind::ScreenScan);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let e = events(&d, &job, 3).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let notices = log
+        .replay(0)
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.body,
+                ChatBody::Notice {
+                    notice: NoticeKind::NeedsTerminal,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!((e.len(), notices), (3, 1));
+}
+
+#[tokio::test]
+async fn acp_updates_become_logged_events_and_only_for_an_acp_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path());
+    paths.ensure().unwrap();
+    xherd_core::config::Config::default()
+        .save(&paths.config())
+        .unwrap();
+    let drv = Arc::new(FakeDriver::default());
+    let d = Daemon::start(
+        paths,
+        Options::new(drv.clone(), Arc::new(ManualClock::new(1_000_000))),
+    )
+    .await
+    .unwrap();
+    let mut j = Job::new("AC-1", 1);
+    j.workdir = Some("/tmp".into());
+    j.launch = Some(vec!["fake-runtime".into()]);
+    j.driver = xherd_core::job::Driver::Acp;
+    let acp = d.create_job(j).await.unwrap();
+    let mut j = Job::new("TM-1", 2);
+    j.workdir = Some("/tmp".into());
+    j.launch = Some(vec!["fake-runtime".into()]);
+    let term = d.create_job(j).await.unwrap();
+
+    let update = |v: Value| AcpEvent::Update(v.to_string());
+    for job in [&acp, &term] {
+        for ev in [
+            update(
+                json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Starting "}}),
+            ),
+            update(
+                json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "T01."}}),
+            ),
+            update(
+                json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "cargo test", "kind": "execute", "status": "in_progress"}),
+            ),
+            update(
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}),
+            ),
+            AcpEvent::PromptEnd,
+        ] {
+            d.sup.acp_update(&job.id, ev);
+        }
+    }
+    let log = ChatLog::new(&d.paths, &acp.id);
+    for _ in 0..400 {
+        if log.replay(0).len() >= 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let e = log.replay(0);
+    assert!(matches!(&e[0].body, ChatBody::Assistant { text } if text == "Starting T01."));
+    assert!(
+        matches!(&e[1].body, ChatBody::Tool { id, status: ToolStatus::Running, .. } if id == "t1")
+    );
+    assert!(matches!(&e[2].body, ChatBody::Tool { id, status: ToolStatus::Ok, .. } if id == "t1"));
+    assert!(ChatLog::new(&d.paths, &term.id).replay(0).is_empty());
+}

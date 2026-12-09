@@ -1,7 +1,9 @@
 //! How xherd talks to a runtime session (design §4.1). v1 has the terminal
-//! driver (tmux); the ACP driver comes later behind the same trait.
+//! driver (tmux); the ACP driver comes behind the same trait, and `MuxDriver`
+//! routes each job to one of them by its `Job.driver`.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use xherd_term::{PaneStatus, Tmux};
@@ -15,6 +17,10 @@ pub struct JobCtx {
     pub workdir: PathBuf,
     /// Session environment (`XHERD_*`).
     pub env: Vec<(String, String)>,
+    /// Which driver runs this job (`Job.driver`).
+    pub driver: xherd_core::job::Driver,
+    /// The ACP session to `session/load` when starting (ACP only).
+    pub resume: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -174,6 +180,78 @@ impl Driver for TerminalDriver {
     }
 }
 
+/// Routes a job to the terminal or the ACP driver by `JobCtx.driver`. Action
+/// sessions are always tmux sessions, so they go to the terminal driver.
+pub struct MuxDriver {
+    pub terminal: Arc<dyn Driver>,
+    pub acp: Option<Arc<dyn Driver>>,
+}
+
+impl MuxDriver {
+    fn pick(&self, a: &JobCtx) -> Result<&dyn Driver> {
+        match a.driver {
+            xherd_core::job::Driver::Terminal => Ok(self.terminal.as_ref()),
+            xherd_core::job::Driver::Acp => self
+                .acp
+                .as_deref()
+                .ok_or_else(|| DriverError("the acp driver is not available".into())),
+        }
+    }
+}
+
+#[async_trait]
+impl Driver for MuxDriver {
+    async fn start(&self, a: &JobCtx, argv: &[String]) -> Result<()> {
+        self.pick(a)?.start(a, argv).await
+    }
+    async fn respawn(&self, a: &JobCtx, argv: &[String]) -> Result<()> {
+        self.pick(a)?.respawn(a, argv).await
+    }
+    async fn send(&self, a: &JobCtx, text: &str, enters: u32) -> Result<()> {
+        self.pick(a)?.send(a, text, enters).await
+    }
+    async fn interrupt(&self, a: &JobCtx) -> Result<()> {
+        self.pick(a)?.interrupt(a).await
+    }
+    async fn send_keys(&self, a: &JobCtx, keys: &[String]) -> Result<()> {
+        self.pick(a)?.send_keys(a, keys).await
+    }
+    async fn stop(&self, a: &JobCtx) -> Result<()> {
+        self.pick(a)?.stop(a).await
+    }
+    async fn sessions(&self) -> Result<Vec<String>> {
+        let mut all = self.terminal.sessions().await?;
+        if let Some(acp) = &self.acp {
+            all.extend(acp.sessions().await?);
+        }
+        Ok(all)
+    }
+    async fn capture(&self, a: &JobCtx, lines: u32) -> Result<String> {
+        self.pick(a)?.capture(a, lines).await
+    }
+    async fn start_action(
+        &self,
+        a: &JobCtx,
+        session: &str,
+        argv: &[String],
+        history: u32,
+    ) -> Result<()> {
+        self.terminal.start_action(a, session, argv, history).await
+    }
+    async fn action_status(&self, session: &str) -> Result<Option<PaneStatus>> {
+        self.terminal.action_status(session).await
+    }
+    async fn action_history(&self, session: &str, max_bytes: usize) -> Result<String> {
+        self.terminal.action_history(session, max_bytes).await
+    }
+    async fn interrupt_session(&self, session: &str) -> Result<()> {
+        self.terminal.interrupt_session(session).await
+    }
+    async fn stop_session(&self, session: &str) -> Result<()> {
+        self.terminal.stop_session(session).await
+    }
+}
+
 /// Records calls; used by actor tests and by `xherd flow test` later.
 #[derive(Default)]
 pub struct FakeDriver {
@@ -302,7 +380,37 @@ mod tests {
             name: "xherd-a".into(),
             workdir: PathBuf::from("/w"),
             env: vec![],
+            driver: xherd_core::job::Driver::Terminal,
+            resume: None,
         }
+    }
+
+    #[tokio::test]
+    async fn mux_routes_by_the_job_driver() {
+        let (t, p) = (
+            Arc::new(FakeDriver::default()),
+            Arc::new(FakeDriver::default()),
+        );
+        let mux = MuxDriver {
+            terminal: t.clone(),
+            acp: Some(p.clone()),
+        };
+        let mut acp = ctx();
+        acp.driver = xherd_core::job::Driver::Acp;
+        mux.send(&ctx(), "hi", 1).await.unwrap();
+        mux.send(&acp, "yo", 1).await.unwrap();
+        mux.start_action(&acp, "xherd-a-act-web", &[], 10)
+            .await
+            .unwrap();
+        assert_eq!(t.calls().len(), 2);
+        assert!(t.calls()[0].starts_with("send xherd-a \"hi\""));
+        assert!(t.calls()[1].starts_with("start-action"));
+        assert_eq!(p.calls(), vec!["send xherd-a \"yo\" 1".to_string()]);
+        let none = MuxDriver {
+            terminal: t,
+            acp: None,
+        };
+        assert!(none.send(&acp, "x", 1).await.is_err());
     }
 
     #[tokio::test]

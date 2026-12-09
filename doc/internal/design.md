@@ -192,7 +192,7 @@ trait Driver {
 | Driver | Start | Send | Status | View |
 |---|---|---|---|---|
 | `terminal` (v1) | `tmux new-session -d -s <name> -c <dir> -e XHERD_*=… <argv>` | `send-keys -l` + Enter (extra Enters per runtime) | runtime hooks, `report`, XAP, screen rules | xterm.js over PTY |
-| `acp` (post-v1) | spawn the runtime's ACP agent with stdio pipes, as the ACP client | `session/prompt` | ACP session updates + XAP | transcript; permission requests as buttons |
+| `acp` (#231) | spawn the runtime's ACP agent with stdio pipes, as the ACP client | `session/prompt` | ACP session updates + XAP | transcript; permission requests as buttons |
 
 Terminal runtime specifics (data in the runtime plugin's `data.terminal`):
 
@@ -203,10 +203,11 @@ Terminal runtime specifics (data in the runtime plugin's `data.terminal`):
 
 ACP specifics:
 
-- **Survive daemon restarts**: the ACP process is started inside a tmux window through a small relay (`xherd acp-relay`) that connects its stdio to a Unix socket; the daemon reconnects to the socket after a restart. Without the relay, the session is resumed with ACP `session/load` where the adapter supports it (**verify** per adapter), else a fresh session.
-- **Permissions**: `session/request_permission` → `blocked` with the tool call shown; the answer goes back on the same request.
-- **Client capabilities**: xherd offers no file-system or terminal capabilities to the job in v1; the job uses its own tools in the worktree, as with the terminal driver.
-- **Take over in terminal**: stop the ACP process and resume the same runtime session with the terminal driver where the runtime shares session ids between its CLI and its SDK (**verify** for Claude Code).
+- **Built (#231, opencode)**: `AcpDriver` (`xherd-daemon/src/acp.rs`) spawns `data.acp.command` in the worktree with the job's environment (process group, killed on stop) and speaks JSON-RPC over its stdio; `MuxDriver` picks it or the terminal driver by `JobCtx.driver`. `initialize` offers no client capabilities; `fs/*` and `terminal/*` requests are refused (-32601). The driver synthesizes the reports the hooks give a terminal job (`session-start`, `user-prompt-submit`, `post-tool-use`, `stop` at the end of `session/prompt`), so the actor's state machine is unchanged, and sends `session/update` to the chat through `Msg::Acp` (`chat::Mapper` for ACP). `interrupt` is `session/cancel`; `send_keys` is refused and `capture` is empty, so screen rules and the screen tick do nothing for it.
+- **Restarts and resume**: no relay was built. The agent process dies with the daemon; the saved `Job.session` is passed as `JobCtx.resume` and the driver tries `session/load` (when `loadSession` is offered; replayed updates are dropped), else `session/new`. The same holds after a pause and when the permission mode is rebuilt.
+- **Permissions**: `session/request_permission` becomes a `PermRequest` and a `Waiting` card as for Claude Code (§4.3), answered with the chosen `optionId` (cancelled when none, on timeout or on a restart). The mode (`ask|edits|auto|all`) is `data.acp.permissionModes` env/args; `all` only in the sandbox.
+- **Driver choice and limits**: `Job.driver` is set at creation (`new::driver_for`: request, profile `drivers`, config `defaultDrivers`, `terminal`). Refused: the container (`acp_unsupported`; the daemon cannot spawn the agent as the agents' user there yet), baked agents, a runtime without `data.acp` (`acp_unavailable`). An ACP job writes no runtime hook file (the push guard stays), ignores the model, has no live TUI and no take-over by hand, and its terminal websocket answers `acp_no_terminal` (409).
+- **Not built**: the `xherd acp-relay` tmux relay, "Take over in terminal", `GET /ws/acp/:id` (the chat uses `/ws/chat`), Settings for `defaultDrivers`, a generic `acp` runtime.
 
 ### 4.2 Runners
 
@@ -821,7 +822,7 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [ ] Budgets per profile and a cost estimate (token budgets are global since M4)
   - [ ] `never` autonomy
 - [ ] **Later**
-  - [ ] ACP driver
+  - [x] ACP driver for opencode (#231, §4.1): `data.acp`, `Job.driver`, chat with permission cards, host only. Open: relay, take-over, generic ACP runtimes
   - [x] Chat view (terminal driver, #202, §4.3): transcript follower, event log, `/ws/chat`, permission hook round trip, question cards, Appearance settings. Checked against a real Claude Code
   - [ ] Server/Kubernetes
   - [ ] Electron app

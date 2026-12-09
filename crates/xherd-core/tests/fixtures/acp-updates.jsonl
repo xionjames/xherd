@@ -1,0 +1,14 @@
+{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"replayed prompt"}}
+{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"thinking"}}
+{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Starting "}}
+{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"T01."}}
+{"sessionUpdate":"tool_call","toolCallId":"t1","title":"cargo test","kind":"execute","status":"in_progress","rawInput":{"command":"cargo test"}}
+{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"test result: ok. 3 passed"}}]}
+{"sessionUpdate":"tool_call_update","toolCallId":"gone","status":"completed"}
+{"sessionUpdate":"tool_call","toolCallId":"t2","title":"Edit src/a.rs","kind":"edit","status":"pending","locations":[{"path":"src/a.rs"}]}
+{"sessionUpdate":"tool_call_update","toolCallId":"t2","status":"failed","rawOutput":"no such file"}
+{"sessionUpdate":"available_commands_update","availableCommands":[]}
+{"sessionUpdate":"plan","entries":[{"content":"Write the mapper","priority":"high","status":"in_progress"},{"content":"Test it","priority":"medium","status":"pending"},{"content":"Read the design","priority":"low","status":"completed"}]}
+{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}
+{"sessionUpdate":"something_new","x":1}
+not json

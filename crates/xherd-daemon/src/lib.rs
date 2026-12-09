@@ -14,6 +14,7 @@ use xherd_flow::Pack;
 use xherd_plugin::Registry;
 use xherd_store::Store;
 
+pub mod acp;
 pub mod actions;
 pub mod actor;
 pub mod agents;
@@ -52,9 +53,11 @@ pub mod uploads;
 pub mod usage;
 pub mod worklog;
 
-pub use actor::{ActionError, ActorSettings, PermRequest, ReportResult, TickKind, UserAction};
+pub use actor::{
+    AcpEvent, ActionError, ActorSettings, PermRequest, ReportResult, TickKind, UserAction,
+};
 pub use create::{Resumer, RuntimeKit, TrustWriter};
-pub use driver::{Driver, FakeDriver, JobCtx, TerminalDriver};
+pub use driver::{Driver, FakeDriver, JobCtx, MuxDriver, TerminalDriver};
 pub use supervisor::SupervisorHandle;
 pub use support::{Change, Clock, Hub, ManualClock, SCOPE_CREDENTIAL, SystemClock, hash_token};
 
@@ -106,6 +109,9 @@ pub struct Options {
     pub catalog_curl: String,
     /// Tests only: Web Push endpoints may be `http://127.0.0.1:<port>`.
     pub push_allow_local: bool,
+    /// The ACP driver the `driver` routes to (the CLI builds both); it is
+    /// bound to the supervisor at start.
+    pub acp: Option<Arc<acp::AcpDriver>>,
 }
 
 /// Environment lookup for pack destinations (see [`Options::install_env`]).
@@ -131,6 +137,7 @@ impl Options {
             install_env: None,
             catalog_curl: "curl".into(),
             push_allow_local: false,
+            acp: None,
         }
     }
 }
@@ -518,6 +525,9 @@ impl Daemon {
             .map(|d| (d.id, d.max_live_jobs))
             .collect();
         let sup = supervisor::spawn(agents, limits, config.max_concurrent_jobs, env);
+        if let Some(acp) = &opts.acp {
+            acp.bind(Arc::new(sup.clone()));
+        }
 
         let d = Daemon {
             paths,
@@ -681,11 +691,12 @@ impl Daemon {
             .runtime
             .as_deref()
             .unwrap_or(xherd_flow::approve::DEFAULT_RUNTIME);
-        let has_chat = self
-            .runtimes
-            .get(runtime)
-            .and_then(|k| k.terminal.as_ref())
-            .is_some_and(|t| t.chat.is_some());
+        let has_chat = job.driver == xherd_core::job::Driver::Acp
+            || self
+                .runtimes
+                .get(runtime)
+                .and_then(|k| k.terminal.as_ref())
+                .is_some_and(|t| t.chat.is_some());
         if !has_chat {
             return Err(ActionError {
                 code: "chat_unsupported",
@@ -1282,6 +1293,9 @@ impl Daemon {
                 code: "runtime_unusable",
                 message: e,
             })?;
+        if a.driver == xherd_core::job::Driver::Acp {
+            return create::acp_launch(&self.runtime_acp(name)?, mode, self.sandbox);
+        }
         create::mode_launch(&rt, mode, model, self.sandbox)
     }
 

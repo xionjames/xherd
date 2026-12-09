@@ -104,6 +104,10 @@ pub struct Config {
     /// default. Live.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub runtime_models: std::collections::BTreeMap<String, String>,
+    /// Runtime plugin → driver of new agents (`terminal` when absent); a
+    /// profile's `drivers` or the request overrides it. Read at creation.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub default_drivers: std::collections::BTreeMap<String, crate::job::Driver>,
     /// Settings → Open in (R-706, R-707).
     pub open_in: OpenIn,
     /// Consecutive automatic approvals after which the next gate waits for a
@@ -214,6 +218,7 @@ impl Default for Config {
             permission_mode: Default::default(),
             default_runtime: DEFAULT_RUNTIME.into(),
             runtime_models: Default::default(),
+            default_drivers: Default::default(),
             open_in: OpenIn::default(),
             max_auto_approvals_in_row: 10,
             job_token_budget: 0,

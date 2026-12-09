@@ -199,6 +199,8 @@ export interface Job {
   repo?: string;
   base?: string;
   runtime?: string;
+  /** `acp`: the chat is the only view (no terminal); absent = `terminal`. */
+  driver?: 'terminal' | 'acp';
   pack?: string;
   flow?: string;
   /** The flow triage chose for an `auto` job, and why (by the agent or the user). */
@@ -313,6 +315,8 @@ export interface PluginInfo {
   chooseModel?: boolean;
   /** A runtime with a chat view (#202), and its slash commands by pack name. */
   chat?: boolean;
+  /** A runtime that can be driven over ACP (`data.acp`): the job has a chat and no terminal. */
+  acp?: boolean;
   slashCommands?: Record<string, string[]>;
   /** A Herd view plugin: its page, served at `/api/v1/plugins/{name}/view/{entry}`. */
   view?: { entry: string };
@@ -698,7 +702,7 @@ export type ChatBody =
   | { kind: 'tool'; id: string; name: string; summary: string; status: ToolStatus; result?: string; path?: string }
   | { kind: 'plan'; items: PlanItem[] }
   | { kind: 'status'; state: 'working' | 'idle' | 'blocked' }
-  | { kind: 'notice'; notice: 'new-session' | 'resume' | 'ask' | 'compaction'; text: string }
+  | { kind: 'notice'; notice: 'new-session' | 'resume' | 'ask' | 'compaction' | 'needs-terminal'; text: string }
   | ({ kind: 'permission'; id: string; tool: string; summary: string; options: PermOption[]; state: Resolution })
   | ({ kind: 'question'; id: string; questions: ChatQuestion[]; answerable: boolean; state: Resolution })
   | { kind: 'unknown'; raw: string };

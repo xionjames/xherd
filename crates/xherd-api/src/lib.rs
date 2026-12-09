@@ -336,9 +336,11 @@ impl From<ActionError> for ApiError {
             | "runtime_unusable" | "runtime_hooks" | "unknown_pack" | "unknown_runtime"
             | "bad_model" | "model_unavailable" | "bad_agent" | "unknown_stage" | "bad_skill"
             | "bad_memory" | "unknown_skill" | "bad_fallback" | "bad_assignment"
-            | "mixed_runtime" => StatusCode::UNPROCESSABLE_ENTITY,
+            | "mixed_runtime" | "acp_unsupported" | "acp_unavailable" => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             "unknown_agent" | "no_such_skill" | "action_unknown" => StatusCode::NOT_FOUND,
-            "chat_unsupported" => StatusCode::CONFLICT,
+            "chat_unsupported" | "acp_no_terminal" => StatusCode::CONFLICT,
             "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" | "bad_host"
             | "bad_cleanup" => StatusCode::BAD_REQUEST,
             "plugin_install_off" | "steer_only" | "device_limit" => StatusCode::FORBIDDEN,
@@ -887,6 +889,9 @@ async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
                 let chat = xherd_plugin::runtime::Terminal::of(&p.manifest)
                     .is_ok_and(|t| t.chat.is_some());
                 info["chat"] = json!(chat);
+                // The runtime can be driven over ACP (`data.acp`): New job offers the driver.
+                info["acp"] =
+                    json!(xherd_plugin::runtime::Acp::of(&p.manifest).is_ok_and(|a| a.is_some()));
                 if chat {
                     info["slashCommands"] = slash_commands(&d, p.name());
                 }
