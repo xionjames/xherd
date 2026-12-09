@@ -10,10 +10,12 @@ export class ApiError extends Error {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  // A FormData goes as it is, with no content type: the browser adds the multipart boundary.
+  const form = body instanceof FormData;
   const res = await fetch(`/api/v1${path}`, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined || form ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : form ? body : JSON.stringify(body),
   });
   const text = await res.text();
   const data = text ? JSON.parse(text) : {};
@@ -25,7 +27,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const get = <T>(path: string) => call<T>('GET', path);
 export const post = <T>(path: string, body?: unknown) => call<T>('POST', path, body ?? {});
-export const put = <T>(path: string, body: unknown) => call<T>('PUT', path, body);
+/** POSTs a multipart body (the create routes with attached files, R1); refusals are `ApiError`s like `post`. */
+export const postForm = <T>(path: string, form: FormData) => call<T>('POST', path, form);
+export const put =<T>(path: string, body: unknown) => call<T>('PUT', path, body);
 export const del = <T>(path: string) => call<T>('DELETE', path);
 
 // Installing plugins from a git URL (the CLI's `xherd plugin`). Install and
