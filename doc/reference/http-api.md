@@ -152,6 +152,20 @@ A saved agent is a named, versioned setup that jobs start from (runtime, models,
 
 Every write publishes `{"type": "agents"}` on `/ws`; the UI refetches `/agents`.
 
+### Model providers
+
+Connections to a [provider plugin](../extend/plugins.md#model-provider-plugins-kind-provider) (a name, the provider and its values). Every route takes the local user: a paired device gets 403 `steer_only` and a job token 401.
+
+| Method and path | Does |
+|---|---|
+| `GET /providers` | `{providers}`: each connection as `{name, provider, values, secrets, status, usedBy}`. `secrets` is `{field: {set: bool}}`, never a value; `status` is `ok`, `missing-values` (a required value is missing) or `provider-unavailable` (the plugin is gone or off); `usedBy` names the agents and profiles that use it |
+| `GET /providers/presets` | `{presets}`: one per provider plugin that is on, `{name, label, description, fields, runtimes}` where `runtimes` maps each runtime to `{env, modelEnv, models, notes}`. Fills the Add form |
+| `POST /providers` | Create: `{name, provider, values?, secrets?}`. Returns the connection. `name_taken` 409; `unknown_provider` 404; `bad_provider` and `no_plugin` 422 |
+| `PUT /providers/{name}` | Replace the values: `{provider, values?, secrets?}`. A secret left out keeps the stored one; `""` clears it. `provider_in_use` when the new provider does not support the runtime of an agent that uses the connection |
+| `DELETE /providers/{name}` | `{ok: true}`. Refused with `provider_in_use` (409, with the users) while an agent or profile names it, or it is `defaultProvider` |
+
+An agent (`POST /agents`, `PUT /agents/{id}`) and a repo profile take an optional `provider`, a connection name; a job takes it from the request, the agent, the profile or `defaultProvider`, and carries only the name (`provider` on the job and on each `agents` entry). Refusals: `unknown_provider`, `provider_unsupported` (the agent's runtime has no entry in the provider), `provider_unavailable` (the connection is gone or a required value is missing; the job does not start). Secret values are stored in `secrets.json` and never appear in a response, an event or a log.
+
 ### Workflows and stage assignments
 
 Which saved agent runs which stage of a workflow (a pack's flow). A job created afterwards keeps a snapshot of the agents its stages resolve to: the request's overrides (`agents`: stage → agent in `POST /jobs`), the assignment, the job's default agent (`agent`), else the stage before.

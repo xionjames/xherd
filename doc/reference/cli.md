@@ -103,6 +103,22 @@ A saved agent is a named, versioned setup (runtime, model, autonomy, tool permis
 
 `new` and `edit` flags: `--description`, `--runtime`, `--fallback-runtime` (used once, at creation, when the runtime is unusable), `--model` (for the agent's runtime), `--autonomy`, `--mode`, `--instructions` or `--instructions-file`, `--job-token-budget`, `--sensitive-path` (repeat), `--max-diff-lines`, `--skill` (repeat), `--max-live-jobs`. On `edit` a repeated flag replaces its whole list, and an empty value (`--model ""`, `--sensitive-path ""`) clears the setting.
 
+## Model providers
+
+A connection tells a runtime to send its model requests somewhere else than its own login (see [Model providers](../user/guide.md#model-providers)). They are saved by the daemon through `/api/v1/providers`; the local user only.
+
+| Command | Does |
+|---|---|
+| `xherd provider add <name> --provider <plugin> [--value FIELD=VALUE]… [--secret FIELD]…` | Save a connection (`name`: letters, digits, `.`, `_`, `-`). `--provider` is a provider plugin (`openrouter`, `custom-provider`…). `--value` repeats for each plain field. Each `--secret FIELD` reads one line from stdin, in the order the flags are given (a prompt on a terminal, which does not hide what you type): a secret is never a flag, so it stays out of shell history and `ps` |
+| `xherd provider ls` | Connections with their provider, values, whether each secret is set (never the value), status and the agents that use them |
+| `xherd provider rm <name>` | Delete a connection; refused with `provider_in_use` while an agent, a profile or `defaultProvider` names it |
+
+```sh
+printf '%s\n' "$KEY" | xherd provider add work --provider openrouter --secret apiKey
+```
+
+Editing a connection and choosing a provider for an agent are done in the UI or the API for now (`xherd agent new` has no provider flag).
+
 ## Workflows and agents
 
 A workflow's stages can be given to saved agents (an architect for the spec and design, a coder for the implementation, a reviewer for the review). `<flow>` is `feature`, or `pack/flow` for a flow of another pack.

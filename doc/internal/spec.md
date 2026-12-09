@@ -768,6 +768,26 @@ Memory has three levels: `memory.md` (one job, carried between its steps), the s
 |---|---|
 | R-708 | Files reach a job's agent terminal and come back. `POST /api/v1/jobs/{id}/files` (user only) stores each uploaded file in `<workdir>/.xherd/uploads/` and answers the absolute paths in upload order; names are cleaned to `[A-Za-z0-9._-]` (no folders, no leading `.`, at most 100 bytes), a taken name is numbered, a file is never overwritten and a symlink at the name never followed. `uploadMaxBytes` (25 MiB, at most 30 MiB), `uploadMaxJobBytes` (250 MiB) and `uploadMaxFiles` (200) are live config keys (Settings → General); a request over a limit is refused with `too_large` and keeps nothing. With a runner (R-1203) the files are written as the agents' user. A job without a worktree is refused (`no_workspace`, `worktree_removed`; a folder job uses its folder). `GET /api/v1/jobs/{id}/files?path=` downloads a regular file under the workdir (`bad_path`, `no_such_file` otherwise). In the agent terminal only, dropping or pasting files or an image uploads them with a progress chip and types their shell-quoted paths without Enter, and an absolute path under the workdir is a link that downloads it. `xherd upload` and `xherd download` do the same from the CLI; backups skip `.xherd/uploads/`. |
 
+### 16.8 Model providers (#267, phase 1)
+
+| ID | Requirement |
+|---|---|
+| R-1501 | A plugin kind `provider` whose manifest declares `data.fields` (id, label, `secret`, `required`, `default`) and `data.runtimes.<runtime>` (`env` with `{field}` placeholders, `modelEnv`, `models`, `notes`). A provider supports exactly the runtimes it has an entry for. Manifests are validated: unknown placeholders and unsafe env names (`PATH`, `HOME`, `XHERD_*`) are refused. |
+| R-1502 | Built-in providers `custom-provider` (base URL and key) and `openrouter`, each for `claude-code` and `opencode`. |
+| R-1503 | Named connections (provider + values) can be created, edited and deleted. Secret values are stored only in `secrets.json` (0600): never in the database, `config.json`, manifests, logs or events. |
+| R-1504 | Secrets are write-only: every API, CLI and websocket output says set / not set. Editing connections is for the local user; devices and agents are refused. |
+| R-1505 | `AgentDef.provider` is an optional connection name; empty = the runtime's own login. An unknown connection, or a provider with no entry for the agent's runtime, is refused. |
+| R-1506 | `resolve::effective` resolves the provider (request > agent > profile > `defaultProvider`); the job snapshots the connection name only. A default that does not support the runtime is ignored, an explicit choice is refused (`provider_unsupported`). Values are read at each spawn. |
+| R-1507 | The runtime gets the provider's env through a 0600 file outside the worktree that a launcher sources (not the tmux environment, not argv); the agent's model is set through `modelEnv`. The secret appears in no argv, worktree file, `.xherd/` file, launch record, event, log or API response. |
+| R-1508 | The same env applies at every spawn of the job's runtime: start, respawn, resume, export and TODO checks (which use `defaultProvider`). |
+| R-1509 | The agent form's model suggestions come from the provider when one is chosen (any name can be typed) and its notes show inline. |
+| R-1510 | Settings → Model providers: connections with status, add from a preset, a form generated from `fields`, masked write-only secrets, delete refused while used (`provider_in_use`). |
+| R-1511 | The agent form offers Model provider between Runtime and Model; the job page shows the connection's name. |
+| R-1512 | User-facing name "Model provider"; kind, field, CLI and API stay `provider`: `xherd provider add\|ls\|rm`, `GET/POST /providers`, `GET /providers/presets`, `PUT/DELETE /providers/{name}`. |
+| R-1513 | A job whose connection was deleted or lacks a required value does not start: `provider_unavailable`, no process. |
+
+Phase 2 (not built): Codex and Bedrock/Ollama presets and config-file mapping, the container's host alias and network allowlist. Phase 3: *Test connection*, model-list commands, `xherd doctor` checks and `xherd provider test`.
+
 ## 17. User interface
 
 ### 17.1 Principles

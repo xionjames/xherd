@@ -1,6 +1,6 @@
 # Configuration
 
-xherd keeps its settings in `config.json` in the data root (`XHERD_HOME`, else `$XDG_DATA_HOME/xherd`, else `~/.local/share/xherd`; in the container, `/var/lib/xherd-daemon/data`). Secrets (git tokens, plugin secrets) are in `secrets.json`, mode `0600`, never in `config.json`.
+xherd keeps its settings in `config.json` in the data root (`XHERD_HOME`, else `$XDG_DATA_HOME/xherd`, else `~/.local/share/xherd`; in the container, `/var/lib/xherd-daemon/data`). Secrets (git tokens, plugin secrets, model provider keys) are in `secrets.json`, mode `0600`, never in `config.json`.
 
 Most settings are edited in the web UI (Settings) and saved to the file. A change saved through the UI or `PUT /api/v1/config` **applies at once** for every setting except `port`, `bind`, `maxConcurrentAgents`, `workspace`, `tmuxSocket` and `pluginSettings`, which are read at daemon start (the UI says "restart needed" when those differ). Live: the timeouts and limits (`idleAlertMinutes`, `gateParkMinutes`, `pauseTimeoutSec`, `freshSessions`, `maxSessionMinutes`, `prPollMinutes`, `maxReviewLoops`, `maxAutoApprovalsInRow`, the budgets, `maxDiffLines`, `sensitivePaths`, `uploadMaxBytes`, `uploadMaxJobBytes`, `uploadMaxFiles`, `permissionWaitSec`), `ui`, `autonomy`, `permissionMode`, `defaultRuntime`, `runtimeModels`, `openIn`, `toolchainDefaults`, `eventRetentionDays`, `ntfyServer`/`ntfyTopic`, `mutedNotifications`, `desktopNotifications`, `suggestAgents`, `welcomed`, `disabledPlugins` (the host, trust writer and toolchain plugins skip a disabled plugin), the commit identity and git access. A hand edit of `config.json` still needs a restart.
 
@@ -38,6 +38,8 @@ Files are written atomically. Keys this version does not know are kept when savi
 | `defaultRuntime` | `claude-code` | Runtime plugin of new jobs (`claude-code`, `opencode`, `codex`, `pi`); also runs TODO condition checks. Must be a runtime plugin that is switched on |
 | `defaultDrivers` | `{}` | Runtime plugin → driver of new jobs (`terminal` or `acp`), e.g. `{"opencode": "acp"}`. No entry = `terminal`. Only a runtime that declares `data.acp` can take `acp`; the job's request or the repo profile's `drivers` entry wins. Read when the job is created and kept in the job. Not editable in Settings yet: set it in `config.json` (restart needed) |
 | `runtimeModels` | `{}` | Runtime plugin → model of new jobs, e.g. `{"claude-code": "sonnet", "opencode": "opencode/big-pickle"}`; edited as *Default model* in each runtime's options (Settings → Plugins). No entry = the runtime's own default. Model names are letters, digits and `. _ : / @ - [ ]`; the runtime must take a model (`modelArgs` in its manifest) |
+| `providerConnections` | `{}` | [Model provider](../user/guide.md#model-providers) connections by name: `{"work": {"provider": "openrouter", "values": {"baseUrl": "…"}}}`. Plain values only: secret fields are in `secrets.json` under `providerConnections`, never here. Edited in Settings → Model providers or with `xherd provider`; applies at once |
+| `defaultProvider` | unset | Connection used by TODO condition checks and by a job whose request, agent and repo profile name none, when it supports the job's runtime (one that does not is ignored). Unset = each runtime's own login. Applies at once |
 | `ui` | `{"jobView": "chat"}` | Settings → General → Appearance: `jobView` is `chat` or `terminal`, what a job's page opens in for a runtime with a chat view (each job remembers its own choice in the browser). A new config starts with `chat`; a config from an earlier version keeps `terminal` |
 | `permissionWaitSec` | `900` | Seconds a permission request waits for your answer in xherd (30 to 3600) before the runtime asks in the terminal. Applies at once |
 | `maxAutoApprovalsInRow` | `10` | After this many automatic approvals in a row the next gate waits for you; `0` = no limit |
@@ -70,6 +72,7 @@ Settings → Repo profiles (stored in the database, not `config.json`; `GET/POST
 | `permissionMode` | The most permissive tool permissions allowed here, the same way |
 | `runtime` | Runtime plugin of new jobs (`opencode`, `codex`…) |
 | `models` | Runtime plugin → model of new jobs; replaces that runtime's `runtimeModels` entry |
+| `provider` | A [model provider](../user/guide.md#model-providers) connection for new jobs here; a default, not a ceiling: the request and the agent win over it, and it replaces `defaultProvider`. Ignored for a job whose runtime the provider does not support |
 | `drivers` | Runtime plugin → driver of new jobs (`terminal` or `acp`); replaces that runtime's `defaultDrivers` entry |
 | `sensitivePaths`, `maxDiffLines` | Replace the global values; an empty list switches the sensitive-path hold off |
 | `agentTokenBudget` | Replaces the global per-job budget (0 = off); the daily budget stays global |
