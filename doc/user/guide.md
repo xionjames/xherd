@@ -321,7 +321,9 @@ Settings → Notifications → *Which ones* mutes kinds everywhere. Automatic ap
 
 ## Opening the code
 
-**Open worktree in…** on the job page opens the worktree in VS Code, Cursor or Zed (and Dev Containers when xherd runs in Docker), in a terminal on your computer, or through your own links. Every entry is a link your browser opens; worktrees have the same path on your computer and in the container, so they open your local apps on your local files.
+**Open worktree in…** on the job page opens the worktree in VS Code, Cursor or Zed (and Dev Containers when xherd runs in Docker), in a terminal on your computer, or through your own links. Every entry is a link your browser opens, except the file manager; worktrees have the same path on your computer and in the container, so they open your local apps on your local files.
+
+**Finder** (File Explorer on Windows, Files on Linux) shows the worktree in your file manager. It is a button, not a link: the daemon opens the folder itself, so it appears only when xherd runs natively and you use it from that same computer. It is absent in Docker and from a remote, proxied or paired-device browser. Hide it in Settings → Open in like any other entry.
 
 **Terminal** opens your own terminal app with the worktree as its folder, so you can build and run the app there. It needs a one-time setup on each computer, in Settings → Open in → *Terminal on this computer*: natively the **Install** button (or `xherd terminal-handler install`); in Docker the `curl … | sh` command shown there, run in a terminal on your computer (no `xherd` needed on it). That registers the `xherd-term://` link for you and keeps nothing running; the entry shows in the menu once the install has told xherd. Choose the terminal app there too (otherwise your desktop's default). Your browser asks before opening each link; Chrome's "Always allow" removes the prompt for that site. When Settings says *Update*, run the install again. On macOS this is not checked on a real Mac yet.
 
