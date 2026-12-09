@@ -18,6 +18,7 @@ mod guard;
 mod init;
 mod open_in;
 mod plugin;
+mod provider;
 mod report;
 mod toolchain;
 mod xap;
@@ -134,6 +135,9 @@ enum Cmd {
     /// Saved agents: a named, versioned setup that jobs start from.
     #[command(subcommand)]
     Agent(agent::AgentCmd),
+    /// Model provider connections (a gateway and its key an agent's runtime can use).
+    #[command(subcommand)]
+    Provider(provider::ProviderCmd),
     /// Which saved agent runs which stage of a workflow.
     #[command(subcommand)]
     Flow(flow::FlowCmd),
@@ -504,6 +508,7 @@ fn main() -> ExitCode {
         Cmd::Pair { host } => pair(host),
         Cmd::Ls => ls(),
         Cmd::Agent(c) => agent::run(c, json),
+        Cmd::Provider(c) => provider::run(c, json),
         Cmd::Flow(c) => flow::run(c, json),
         Cmd::Plugin(c) => plugin::run(c, json),
         Cmd::Install {
