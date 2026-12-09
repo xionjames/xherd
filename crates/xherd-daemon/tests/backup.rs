@@ -101,6 +101,7 @@ async fn backup_and_restore_on_another_machine() {
         sensitive_paths: vec![],
         max_diff_lines: None,
         skills: vec!["lint".into()],
+        provider: None,
         max_live_jobs: 1,
         created_at: 1,
         updated_at: 10,

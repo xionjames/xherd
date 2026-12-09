@@ -661,6 +661,7 @@ mod tests {
             autonomy: None,
             permission_mode: None,
             model: None,
+            provider: None,
             launch: vec![],
             instructions: None,
             sensitive_paths: vec![],

@@ -108,6 +108,15 @@ pub struct Config {
     /// profile's `drivers` or the request overrides it. Read at creation.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub default_drivers: std::collections::BTreeMap<String, crate::job::Driver>,
+    /// Model provider connections by name (R3): the provider plugin and the
+    /// non-secret values of its fields. Secrets are in `secrets.json`
+    /// (`PROVIDER_SECRETS`). Live.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub provider_connections: std::collections::BTreeMap<String, ProviderConnection>,
+    /// Connection used by agents that name none (R6); `None` = the runtime's
+    /// own login. Live.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_provider: Option<String>,
     /// Settings → Open in (R-706, R-707).
     pub open_in: OpenIn,
     /// Consecutive automatic approvals after which the next gate waits for a
@@ -219,6 +228,8 @@ impl Default for Config {
             default_runtime: DEFAULT_RUNTIME.into(),
             runtime_models: Default::default(),
             default_drivers: Default::default(),
+            provider_connections: Default::default(),
+            default_provider: None,
             open_in: OpenIn::default(),
             max_auto_approvals_in_row: 10,
             job_token_budget: 0,
@@ -466,6 +477,8 @@ impl Config {
         self.permission_mode = s.permission_mode;
         self.default_runtime = s.default_runtime;
         self.runtime_models = s.runtime_models;
+        self.provider_connections = s.provider_connections;
+        self.default_provider = s.default_provider;
         self.open_in = s.open_in;
         self.max_auto_approvals_in_row = s.max_auto_approvals_in_row;
         self.job_token_budget = s.job_token_budget;
@@ -637,6 +650,21 @@ pub fn normalize_host(raw: &str) -> Result<String, String> {
     }
 }
 
+/// A named model provider connection (R3): which provider plugin it uses and
+/// the non-secret values of that provider's fields. Secret fields are never
+/// here; they are in `secrets.json` under `PROVIDER_SECRETS`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderConnection {
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub values: std::collections::BTreeMap<String, String>,
+}
+
+/// Key of the provider connections' secrets in `secrets.json`
+/// (connection name → field → value). Distinct from the plugin names.
+pub const PROVIDER_SECRETS: &str = "providerConnections";
+
 /// Key of git host tokens in `secrets.json` (host → token).
 pub const GIT_SECRETS: &str = "git";
 
@@ -678,22 +706,131 @@ impl Secrets {
             .map(str::to_string)
     }
 
+    /// The secret values of a provider connection (field → value).
+    pub fn connection_secrets(&self, name: &str) -> std::collections::BTreeMap<String, String> {
+        self.for_plugin(PROVIDER_SECRETS)
+            .get(name)
+            .and_then(Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Replaces a connection's secrets; an empty map removes the entry.
+    pub fn set_connection_secrets(
+        &mut self,
+        name: &str,
+        secrets: &std::collections::BTreeMap<String, String>,
+    ) {
+        let mut all = self.for_plugin(PROVIDER_SECRETS);
+        if secrets.is_empty() {
+            all.remove(name);
+        } else {
+            all.insert(
+                name.into(),
+                serde_json::to_value(secrets).unwrap_or_default(),
+            );
+        }
+        if all.is_empty() {
+            self.0.remove(PROVIDER_SECRETS);
+        } else {
+            self.0.insert(PROVIDER_SECRETS.into(), Value::Object(all));
+        }
+    }
+
     /// Every secret value, for redaction of captured output.
     pub fn values(&self) -> Vec<String> {
-        self.0
-            .values()
-            .filter_map(Value::as_object)
+        let mut out: Vec<String> = self
+            .0
+            .iter()
+            .filter(|(k, _)| k.as_str() != PROVIDER_SECRETS)
+            .filter_map(|(_, v)| v.as_object())
             .flat_map(|m| m.values())
             .filter_map(Value::as_str)
             .filter(|s| s.len() >= 4)
             .map(str::to_string)
-            .collect()
+            .collect();
+        // One level deeper: connection name → field → value.
+        out.extend(
+            self.for_plugin(PROVIDER_SECRETS)
+                .values()
+                .filter_map(Value::as_object)
+                .flat_map(|m| m.values())
+                .filter_map(Value::as_str)
+                .filter(|s| s.len() >= 4)
+                .map(str::to_string),
+        );
+        out
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_connections_default_empty_and_live() {
+        let mut c = Config::default();
+        let v = serde_json::to_value(&c).unwrap();
+        assert!(v.get("providerConnections").is_none() && v.get("defaultProvider").is_none());
+        let mut conn = ProviderConnection {
+            provider: "custom-provider".into(),
+            ..Default::default()
+        };
+        conn.values
+            .insert("baseUrl".into(), "https://x.test".into());
+        let saved = Config {
+            provider_connections: [("work".to_string(), conn)].into(),
+            default_provider: Some("work".into()),
+            ..Config::default()
+        };
+        c.apply_live_from(&saved);
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!(
+            v["providerConnections"]["work"]["provider"],
+            "custom-provider"
+        );
+        assert_eq!(
+            v["providerConnections"]["work"]["values"]["baseUrl"],
+            "https://x.test"
+        );
+        assert_eq!(v["defaultProvider"], "work");
+        let back: Config = serde_json::from_value(v).unwrap();
+        assert_eq!(back.provider_connections, c.provider_connections);
+    }
+
+    #[test]
+    fn connection_secrets_round_trip_in_a_0600_file_and_are_redacted() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("secrets.json");
+        let mut s = Secrets::default();
+        s.0.insert("github".into(), serde_json::json!({"token": "gh-token-1"}));
+        let key: std::collections::BTreeMap<_, _> =
+            [("apiKey".to_string(), "sk-sentinel-123".to_string())].into();
+        s.set_connection_secrets("work", &key);
+        s.save(&f).unwrap();
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let back = Secrets::load(&f).unwrap();
+        assert_eq!(back.connection_secrets("work"), key);
+        assert!(back.connection_secrets("other").is_empty());
+        // Distinct from plugin sections.
+        assert_eq!(back.for_plugin("github")["token"], "gh-token-1");
+        let v = back.values();
+        assert!(
+            v.contains(&"sk-sentinel-123".to_string()) && v.contains(&"gh-token-1".to_string())
+        );
+        let mut back = back;
+        back.set_connection_secrets("work", &Default::default());
+        assert!(back.0.get(PROVIDER_SECRETS).is_none());
+        assert!(!back.values().contains(&"sk-sentinel-123".to_string()));
+    }
 
     #[test]
     fn trusted_hosts_default_empty_and_live() {

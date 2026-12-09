@@ -56,6 +56,10 @@ pub struct Profile {
     /// `defaultDrivers` entry of that runtime.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub drivers: std::collections::BTreeMap<String, crate::job::Driver>,
+    /// Provider connection of new agents that name none; replaces the global
+    /// `defaultProvider`. A default, not a ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     /// Replace the global `sensitivePaths` (an empty list switches it off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensitive_paths: Option<Vec<String>>,
@@ -343,6 +347,15 @@ pub fn draft(job: &crate::Job, pattern: &str) -> Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_provider_round_trips_and_is_skipped_when_none() {
+        let mut p = Profile::default();
+        assert!(serde_json::to_value(&p).unwrap().get("provider").is_none());
+        p.provider = Some("work".into());
+        let back: Profile = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+        assert_eq!(back.provider.as_deref(), Some("work"));
+    }
 
     fn prof(name: &str, matches: &[&str]) -> Profile {
         Profile {
