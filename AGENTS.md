@@ -134,6 +134,8 @@ Test rules: set `workspace` in `config.json` or tests write to the real `~/xherd
 
 ## Runtimes and plugins
 
+- Model providers (`provider` plugin kind: `custom-provider`, `openrouter`; code in `xherd-plugin/src/provider.rs` and `xherd-daemon/src/providers.rs`): named connections keep values in `config.json` `providerConnections` and secrets in `secrets.json` (write-only in every API/CLI output; routes take `User`). The key reaches the runtime only through a 0600 env file under `<workspace>/.xherd-providers/` sourced by a `sh` launcher (`ProviderEnv::wrap`, `Actor::provider_argv`): never put a value in argv, tmux env, `.xherd/`, `job.json` or events. Tests use a sentinel secret and grep for it. ACP jobs ignore the provider.
+
 - A job's runtime is chosen at creation (request, profile, then config `defaultRuntime`) and kept in `Job.runtime`. A runtime manifest's `data.terminal` declares launch argv, permission modes (`ask|edits|auto|all`, each with explicit flags; `all` only in the sandbox), hook file format and event map, `trust`, `resume`, `usage`, `modelArgs`, `models`, `check`, `skills`, `promptArgs`.
 - Models: precedence `NewJob.model`, profile `models[<runtime>]`, config `runtimeModels[<runtime>]`; names are checked by `xherd_core::model::clean`.
 - Check runs (TODO conditions) are headless and must keep their `check` argv read-only.
