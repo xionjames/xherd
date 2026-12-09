@@ -347,6 +347,25 @@ const srv = http.createServer((q, r) => {
       });
       return;
     }
+    if ((k === '/jobs' || /^\/agents\/[^/]+\/jobs$/.test(k)) && q.method === 'POST') {
+      // Create: JSON, or multipart (a `job` JSON part plus `files` parts, whose bytes are dropped); same answer for both.
+      const parts = []; q.on('data', (c) => parts.push(c));
+      q.on('end', () => {
+        const raw = Buffer.concat(parts); let body = {};
+        try {
+          if (/multipart\//.test(q.headers['content-type'] ?? '')) {
+            const part = raw.toString('latin1').match(/name="job"[^]*?\r\n\r\n([^]*?)\r\n--/);
+            body = part ? JSON.parse(Buffer.from(part[1], 'latin1').toString('utf8')) : {};
+          } else body = JSON.parse(raw.toString('utf8') || '{}');
+        } catch { r.statusCode = 400; return json(r, { error: { code: 'usage', message: 'the job part is not JSON' } }); }
+        const name = String(body.name || `job-${JOBS.length + 1}`);
+        if (jobById[name]) { r.statusCode = 409; return json(r, { error: { code: 'exists', message: `a job named ${name} exists` } }); }
+        const created = job({ name, ticket: body.ticket || 'DEMO-1', repo: 'web-store', flow: FLOWS[body.flow] ? body.flow : 'feature', stage: null, status: 'queued', ago: 0 });
+        JOBS.unshift(created); jobById[name] = created;
+        json(r, { job: created });
+      });
+      return;
+    }
     if ((m = k.match(/^\/jobs\/([^/]+)$/))) return json(r, { ...(jobById[m[1]] ?? {}), events });
     if (/^\/jobs\/[^/]+\/(viewed|open-targets|findings|memory|agent-memory|ticket|ticket-status)$/.test(k)) return json(r, { viewed: {}, targets: [], findings: [], current: '', proposed: null, text: '' });
     return json(r, {});
