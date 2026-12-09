@@ -22,7 +22,7 @@ use xherd_daemon::support::{
     DEVICE_IDLE_DAYS, SCOPE_HOOKS, SCOPE_XAP, SESSION_DAYS, TOKEN_AGENT, TOKEN_DEVICE, TOKEN_JOB,
     TOKEN_SESSION, TOKEN_USER,
 };
-use xherd_daemon::{ActionError, Daemon, PermRequest, UserAction, hash_token};
+use xherd_daemon::{ActionError, ContinueReq, Daemon, PermRequest, UserAction, hash_token};
 
 mod chat;
 mod term;
@@ -133,6 +133,7 @@ pub fn router(d: Daemon) -> Router {
             post(permission_answer),
         )
         .route("/api/v1/jobs/{id}/questions/{qid}", post(question_answer))
+        .route("/api/v1/jobs/{id}/continue", post(continue_job))
         .route("/api/v1/jobs/{id}/{action}", post(agent_action))
         .route("/api/v1/open-in", get(open_in_view))
         .route(
@@ -981,6 +982,43 @@ async fn new_job(
     req.by_device = device_name(&d, &steer).await?;
     let agent = d.new_job(req).await?;
     Ok((StatusCode::CREATED, Json(json!({"job": agent}))))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ContinueBody {
+    name: Option<String>,
+    prompt: Option<String>,
+    flow: Option<String>,
+    #[serde(default)]
+    from_default_base: bool,
+}
+
+/// `POST /api/v1/jobs/{id}/continue` (#266): a new job that continues a done
+/// or cancelled one. The user only: `User` refuses agents and paired devices.
+async fn continue_job(
+    _: User,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+    body: Option<Json<ContinueBody>>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let b = body.map(|Json(b)| b).unwrap_or_default();
+    let (job, warning) = d
+        .continue_job(
+            &id,
+            ContinueReq {
+                name: b.name,
+                prompt: b.prompt,
+                flow: b.flow,
+                from_default_base: b.from_default_base,
+            },
+        )
+        .await?;
+    let mut out = json!({"job": job});
+    if let Some(w) = warning {
+        out["warning"] = json!(w);
+    }
+    Ok((StatusCode::CREATED, Json(out)))
 }
 
 /// Repositories the New agent screen offers (earlier agents', xherd's clones).
