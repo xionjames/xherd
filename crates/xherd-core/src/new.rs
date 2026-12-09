@@ -73,6 +73,17 @@ pub struct NewJob {
     /// from a request: only the API handler sets it.
     #[serde(skip)]
     pub by_device: Option<String>,
+    /// Files the user attached to the new job. Never read from or written to
+    /// JSON: the API handler fills it from the multipart parts.
+    #[serde(skip)]
+    pub files: Vec<NewFile>,
+}
+
+/// One file attached to a new job: a plain file name and its content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
 }
 
 pub const FLOW_NONE: &str = "none";
@@ -515,7 +526,24 @@ mod tests {
             model: None,
             new_project: None,
             by_device: None,
+            files: Vec::new(),
         }
+    }
+
+    #[test]
+    fn files_stay_out_of_json_and_do_not_replace_the_prompt() {
+        let mut r = req("x");
+        r.flow = Some("none".into());
+        r.files = vec![NewFile {
+            name: "a.txt".into(),
+            bytes: b"hi".to_vec(),
+        }];
+        assert_eq!(check(&r).unwrap_err().code, "prompt_required");
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(!json.contains("files"), "{json}");
+        let back: NewJob = serde_json::from_str(&json).unwrap();
+        assert!(back.files.is_empty());
+        assert!(serde_json::from_str::<NewJob>(r#"{"files":[]}"#).is_err());
     }
 
     #[test]

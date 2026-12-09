@@ -107,6 +107,7 @@ async fn setup() -> T {
             model: None,
             new_project: None,
             by_device: None,
+            files: Vec::new(),
         })
         .await
         .unwrap();

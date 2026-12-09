@@ -543,6 +543,7 @@ fn main() -> ExitCode {
                 model,
                 new_project,
                 by_device: None,
+                files: Vec::new(),
             },
         ),
         Cmd::Model { job, model } => {
