@@ -5298,3 +5298,137 @@ async fn root_file_serves_the_app_files_without_credentials() {
         );
     }
 }
+
+// ---- model providers (#267, T09) --------------------------------------------------
+
+#[tokio::test]
+async fn provider_routes_keep_secrets_write_only() {
+    let (dir, d, _a) = setup().await;
+    let app = xherd_api::router(d).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+    const KEY: &str = "sk-SENTINEL-267";
+
+    let (s, v) = call(app.clone(), send("GET", "/api/v1/providers/presets", None)).await;
+    assert_eq!(s, StatusCode::OK);
+    let names: Vec<_> = v["presets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(names.contains(&"openrouter".to_string()), "{names:?}");
+
+    let new = json!({"name": "or", "provider": "openrouter", "secrets": {"apiKey": KEY}});
+    let (s, v) = call(
+        app.clone(),
+        send("POST", "/api/v1/providers", Some(new.clone())),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["secrets"]["apiKey"]["set"], json!(true));
+    let (s, v) = call(app.clone(), send("POST", "/api/v1/providers", Some(new))).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("name_taken"))
+    );
+
+    // The key is on disk, in no response.
+    assert!(
+        std::fs::read_to_string(dir.path().join("secrets.json"))
+            .unwrap()
+            .contains(KEY)
+    );
+    assert!(
+        !std::fs::read_to_string(dir.path().join("config.json"))
+            .unwrap()
+            .contains(KEY)
+    );
+    let (s, v) = call(app.clone(), send("GET", "/api/v1/providers", None)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["providers"][0]["name"], json!("or"));
+    assert!(!v.to_string().contains(KEY));
+
+    // An update that omits the secret keeps it; an empty one clears it.
+    let upd = json!({"provider": "openrouter", "values": {"baseUrl": "https://example.test/api"}});
+    let (s, v) = call(app.clone(), send("PUT", "/api/v1/providers/or", Some(upd))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["secrets"]["apiKey"]["set"], json!(true));
+    assert_eq!(v["values"]["baseUrl"], json!("https://example.test/api"));
+    assert!(
+        std::fs::read_to_string(dir.path().join("secrets.json"))
+            .unwrap()
+            .contains(KEY)
+    );
+    let clear = json!({"provider": "openrouter", "secrets": {"apiKey": ""}});
+    let (_, v) = call(
+        app.clone(),
+        send("PUT", "/api/v1/providers/or", Some(clear)),
+    )
+    .await;
+    assert_eq!(v["secrets"]["apiKey"]["set"], json!(false));
+    assert!(
+        !std::fs::read_to_string(dir.path().join("secrets.json"))
+            .unwrap()
+            .contains(KEY)
+    );
+
+    // Unknown names and plugins, then delete.
+    let upd = json!({"provider": "openrouter"});
+    let (s, _) = call(
+        app.clone(),
+        send("PUT", "/api/v1/providers/nope", Some(upd)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let bad = json!({"name": "x", "provider": "no-such-plugin"});
+    let (s, _) = call(app.clone(), send("POST", "/api/v1/providers", Some(bad))).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, _) = call(app.clone(), send("DELETE", "/api/v1/providers/or", None)).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = call(app, send("DELETE", "/api/v1/providers/or", None)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn provider_routes_refuse_agents_and_devices() {
+    let (_dir, d, _a) = setup().await;
+    let local =
+        xherd_api::router(d.clone()).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+    let agent_t = mint_token(&d.store, TOKEN_AGENT, Some("x"), &["hooks"], 1)
+        .await
+        .unwrap();
+    for (m, u) in [
+        ("GET", "/api/v1/providers"),
+        ("GET", "/api/v1/providers/presets"),
+        ("DELETE", "/api/v1/providers/or"),
+    ] {
+        let req = Request::builder()
+            .method(m)
+            .uri(u)
+            .header("host", "127.0.0.1:4740")
+            .header("authorization", format!("Bearer {agent_t}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            call(local.clone(), req).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{m} {u}"
+        );
+    }
+
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    for (m, u) in [
+        ("GET", "/api/v1/providers"),
+        ("GET", "/api/v1/providers/presets"),
+        ("POST", "/api/v1/providers"),
+        ("PUT", "/api/v1/providers/or"),
+        ("DELETE", "/api/v1/providers/or"),
+    ] {
+        let (s, v) = status_of(&r.app, device_req(m, u, &device)).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only")),
+            "{m} {u}"
+        );
+    }
+}

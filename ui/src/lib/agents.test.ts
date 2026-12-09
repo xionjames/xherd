@@ -173,6 +173,13 @@ describe('the edit form', () => {
     expect(body.models).toEqual({ opencode: 'big' });
   });
 
+  it('the model provider is sent by name and cleared when emptied', () => {
+    const a = def({ provider: 'work' });
+    expect(toForm(a).provider).toBe('work');
+    expect(fromForm(toForm(a), a).provider).toBe('work');
+    expect(fromForm({ ...toForm(a), provider: '' }, a).provider).toBeUndefined();
+  });
+
   it('numbers become numbers and a bad live-jobs count falls back to 1', () => {
     const f = { ...toForm(), jobTokenBudget: '5000', maxDiffLines: '200', maxLiveJobs: 'x' };
     expect(fromForm(f)).toMatchObject({ jobTokenBudget: 5000, maxDiffLines: 200, maxLiveJobs: 1 });

@@ -541,6 +541,7 @@ impl Daemon {
                 tracing::warn!(job = %job.name, path = %dir.display(), error = %e, "removing a deleted job's logs failed");
             }
         }
+        self.forget_provider_file(&job.id).await;
         let _ = self.hub.send(Change::JobDeleted { job_id: job.id });
         Ok(())
     }

@@ -94,6 +94,7 @@ export interface FieldDiff { field: string; label: string; from: string; to: str
 const FIELDS: [keyof AgentDef, string][] = [
   ['description', 'Description'],
   ['runtime', 'Runtime'],
+  ['provider', 'Model provider'],
   ['models', 'Models'],
   ['fallbackRuntime', 'Fallback runtime'],
   ['autonomy', 'Autonomy'],
@@ -192,6 +193,7 @@ export interface AgentForm {
   name: string;
   description: string;
   runtime: string;
+  provider: string;
   model: string;
   fallbackRuntime: string;
   autonomy: string;
@@ -209,7 +211,8 @@ export function toForm(a?: AgentDef): AgentForm {
     name: a?.name ?? '',
     description: a?.description ?? '',
     runtime: a?.runtime ?? '',
-    model: a ? (a.models?.[a.runtime] ?? '') : '',
+    provider: a?.provider ?? '',
+    model: a ?(a.models?.[a.runtime] ?? '') : '',
     fallbackRuntime: a?.fallbackRuntime ?? '',
     autonomy: a?.autonomy ?? '',
     permissionMode: a?.permissionMode ?? '',
@@ -237,6 +240,7 @@ export function fromForm(f: AgentForm, old?: AgentDef): Record<string, unknown> 
     name: f.name.trim(),
     description: f.description.trim(),
     runtime: f.runtime,
+    provider: text(f.provider),
     models,
     fallbackRuntime: text(f.fallbackRuntime),
     autonomy: text(f.autonomy),
@@ -290,6 +294,7 @@ export function fillFromJob(job: Job): AgentForm {
   form.name = slugify(`${repoDir || 'agent'}-${flow}`);
   form.description = repoDir ? `${flow === 'none' ? 'Work' : `${flow} work`} on ${repoDir}` : '';
   form.runtime = job.runtime ?? 'claude-code';
+  form.provider = job.provider ?? '';
   form.model = job.model ?? '';
   form.autonomy = job.autonomy && job.autonomy !== 'never' ? job.autonomy : '';
   form.permissionMode = job.permissionMode ?? '';

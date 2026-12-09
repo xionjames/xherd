@@ -1,0 +1,37 @@
+{
+  "name": "openrouter",
+  "kind": "provider",
+  "version": "0.1.0",
+  "label": "OpenRouter",
+  "description": "Run an agent on models served by OpenRouter, with one API key.",
+  "data": {
+    "fields": [
+      { "id": "apiKey", "label": "API key", "secret": true, "required": true },
+      { "id": "baseUrl", "label": "Base URL", "default": "https://openrouter.ai/api" }
+    ],
+    "runtimes": {
+      "claude-code": {
+        "env": {
+          "ANTHROPIC_BASE_URL": "{baseUrl}",
+          "ANTHROPIC_AUTH_TOKEN": "{apiKey}",
+          "ANTHROPIC_API_KEY": ""
+        },
+        "modelEnv": [
+          "ANTHROPIC_DEFAULT_SONNET_MODEL",
+          "ANTHROPIC_DEFAULT_OPUS_MODEL",
+          "ANTHROPIC_DEFAULT_HAIKU_MODEL"
+        ],
+        "models": [],
+        "notes": "Claude Code needs a model with tool use. Name it as OpenRouter does (for example anthropic/claude-sonnet-4.5); it is used for every Claude Code model slot."
+      },
+      "opencode": {
+        "env": {
+          "OPENROUTER_API_KEY": "{apiKey}"
+        },
+        "modelEnv": [],
+        "models": [],
+        "notes": "opencode reads the key from OPENROUTER_API_KEY. Name the model as openrouter/<vendor>/<model>."
+      }
+    }
+  }
+}

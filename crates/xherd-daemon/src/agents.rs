@@ -282,6 +282,10 @@ impl Daemon {
                 "permission mode all asks nothing, so it is only offered in the container",
             ));
         }
+        if let Some(p) = def.provider.as_deref().filter(|p| !p.is_empty()) {
+            self.check_provider_for(p, &def.runtime)
+                .map_err(|e| err(e.code, format!("provider: {}", e.message)))?;
+        }
         for s in &def.skills {
             if !self.has_skill(s) {
                 return Err(err(

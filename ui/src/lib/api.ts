@@ -1,7 +1,7 @@
 // HTTP calls to the daemon. Local browsers are trusted by address (design §7.2),
 // so no token is sent.
 
-import type { InstalledPlugin, Job, PluginCatalog, PluginPreview, PluginsList, PluginUpdatePreview, UploadResult } from './types';
+import type { ProviderConnection, ProviderPreset, InstalledPlugin, Job, PluginCatalog, PluginPreview, PluginsList, PluginUpdatePreview, UploadResult } from './types';
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -27,6 +27,15 @@ export const get = <T>(path: string) => call<T>('GET', path);
 export const post = <T>(path: string, body?: unknown) => call<T>('POST', path, body ?? {});
 export const put = <T>(path: string, body: unknown) => call<T>('PUT', path, body);
 export const del = <T>(path: string) => call<T>('DELETE', path);
+
+// Model providers (R10, R12). A secret is sent only when typed; an omitted one is kept and "" clears it.
+export const providers = () => get<{ providers: ProviderConnection[] }>('/providers').then((r) => r.providers);
+export const providerPresets = () => get<{ presets: ProviderPreset[] }>('/providers/presets').then((r) => r.presets);
+export const providerCreate = (name: string, provider: string, values: Record<string, string>, secrets: Record<string, string>) =>
+  post<ProviderConnection>('/providers', { name, provider, values, secrets });
+export const providerUpdate = (name: string, provider: string, values: Record<string, string>, secrets: Record<string, string>) =>
+  put<ProviderConnection>(`/providers/${encodeURIComponent(name)}`, { provider, values, secrets });
+export const providerDelete = (name: string) => del<{ ok: boolean }>(`/providers/${encodeURIComponent(name)}`);
 
 // Installing plugins from a git URL (the CLI's `xherd plugin`). Install and
 // update send back the digest the user saw in the preview.

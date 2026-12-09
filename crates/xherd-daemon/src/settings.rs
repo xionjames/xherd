@@ -47,6 +47,8 @@ pub struct ConfigPatch {
     pub default_runtime: Option<String>,
     /// Runtime → model (replaces the map; an empty model removes the entry).
     pub runtime_models: Option<std::collections::BTreeMap<String, String>>,
+    /// Connection for agents that name none (R6); empty string = none.
+    pub default_provider: Option<String>,
     pub open_in: Option<xherd_core::config::OpenIn>,
     pub max_auto_approvals_in_row: Option<u32>,
     #[serde(alias = "agentTokenBudget")]
@@ -286,6 +288,16 @@ pub fn apply(c: &mut Config, p: ConfigPatch) -> Result<(), ActionError> {
     if let Some(m) = p.runtime_models {
         c.runtime_models =
             xherd_core::model::clean_map(m).map_err(|e| bad(format!("runtimeModels: {e}")))?;
+    }
+    if let Some(n) = p.default_provider {
+        let n = n.trim();
+        if n.is_empty() {
+            c.default_provider = None;
+        } else if c.provider_connections.contains_key(n) {
+            c.default_provider = Some(n.to_string());
+        } else {
+            return Err(bad(format!("defaultProvider: no connection named {n:?}")));
+        }
     }
     if let Some(o) = p.open_in {
         c.open_in = check_open_in(o, &c.open_in)?;

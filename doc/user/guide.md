@@ -18,7 +18,7 @@ You give xherd work: a sentence describing a change, or a ticket from your track
 | **TODOs** | Reminders and condition checks (below) |
 | **Time** | Job time and your time per day and ticket, cycle time, review rounds and rework |
 | **Usage** | Token usage over the last 7, 30 or 90 days (UTC): the period total, daily average and today against `dailyTokenBudget`, a bar per day with the budget as a dashed line (days over it are named in each bar's tooltip and counted), and the top ten jobs and saved agents with their share; a job still present also shows its lifetime total. Per-job history starts with the version that added this page, so older days count in the totals only. `#/usage`, not on a paired device |
-| **Settings** | General, Remote access, Gates & autonomy, Notifications, Open in, Git access, Repo profiles, Backups, Plugins, About |
+| **Settings** | General, Remote access, Gates & autonomy, Notifications, Open in, Git access, Model providers, Repo profiles, Backups, Plugins, About |
 | **Setup checks** | What must be in place before jobs can run, each failing check with its fix |
 
 The Jobs list can be grouped by status, agent or flow (*Group*, `?group=agent|flow`) and filtered by the counters (`?f=needs|running|waiting|done`, the same in the By stage layout). The jump box in the bar (⌘K or `/`, see [Keyboard shortcuts](#keyboard-shortcuts)) jumps to a job by name or ticket, or to a saved agent by name. The bell in the bar keeps the latest notifications.
@@ -292,6 +292,16 @@ An **agent** is a named, versioned persona that jobs start from: runtime and mod
 - **Memory** (the agent page's Memory tab, up to 4 000 characters) is what every job from the agent should know. A job gets the text as it is when it starts, as an *Agent memory* section of its instructions after the agent's own; changing it later does not reach jobs already started.
 - **Agent memory proposals**: at the review a job of an agent may propose a new memory; you accept it (editable) or dismiss it on the job's *Agent memory* tab. Nothing is written without you.
 - **Save a setup as an agent**: a job with no agent offers it (a band on its page and one *suggestion* notification, never a pop-up) when it is done, when you **Mark done** a job with no workflow (*⋯ → Mark done*, `xherd done`: such a job has no PR to merge, so nothing else ends it), or when you start the same setup (repository, runtime, model, workflow, autonomy, tool permissions) a third time within 30 days. Not after a cancel or a failure. *Save as agent…* opens a form filled with what the job ran with, a name and description from the repository and workflow, and instructions the job drafted at the ship step from what you had to tell it (ticket and PR text are never used for this). Save creates the agent (version 1) and attaches the job, which keeps its own settings. *Not now* is remembered for that job; *Don't suggest* turns off Settings → Gates & autonomy → *Suggest saving a job's setup as an agent*. *Save as agent…* is always in the job's ⋯ menu, for any job without an agent.
+
+## Model providers
+
+By default a runtime sends its requests to its own vendor with your own login. A **model provider** sends them somewhere else: OpenRouter, a company gateway, a local server. It is for Claude Code and opencode; Codex is not supported yet.
+
+- **Settings → Model providers** lists your *connections*, each with a status (complete, missing a required value, or its plugin is missing). *Add from* a preset (`OpenRouter`, `Custom endpoint`) opens a form built from the provider's fields; a connection has a name that cannot change later. Secret fields are password inputs and write-only: a stored one shows *stored · type to replace*, only a value you type is sent, and *Forget the stored value* clears it. `xherd provider add|ls|rm` does the same from a terminal.
+- **Delete** is refused while an agent, a repo profile or the default names the connection; the message lists them.
+- **Use one**: the agent form has *Model provider* between Runtime and Model, listing the connections whose provider supports the agent's runtime plus *Default: the runtime's own login*. A provider's models replace the runtime's suggestions (any name can still be typed) and its notes for the runtime show under the select. A repo profile's `provider`, and `defaultProvider` in `config.json` (also used by TODO condition checks), are defaults for jobs whose agent names none. The job page shows *via* the connection's name.
+- **When it applies**: a job remembers the connection's name, not its values. Every spawn of its runtime reads the current values (start, respawn at approval, resume), so a changed key reaches a running job at its next spawn. If the connection was deleted or lacks a required value the job does not start and says `provider_unavailable`.
+- **Where the key goes**: into the runtime's environment, so the agent can read it. See [Security](security.md#secrets).
 
 ## Repo profiles
 

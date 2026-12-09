@@ -17,7 +17,9 @@
   import { showError } from '../lib/errors.svelte';
   import { MODE_HINT, modes } from '../lib/modes';
   import { runtimes, runtimeLabel } from '../lib/runtimes';
-  import { canChooseModel, validModel } from '../lib/models';
+  import { canChooseModel, compatibleProviders, providerRuntime, validModel } from '../lib/models';
+  import { providers, providerPresets } from '../lib/api';
+  import type { ProviderConnection, ProviderPreset } from '../lib/types';
   import { agoText } from '../lib/format';
   import { STATUS_LABEL, fromForm, profileMarks, toForm, usesAgent, versionDiff, type AgentForm, type ProfileLimits } from '../lib/agents';
   import type { AgentDef } from '../lib/types';
@@ -56,6 +58,19 @@
   const rts = $derived(runtimes(app.state?.plugins));
   const canModel = $derived(canChooseModel(app.state?.plugins, form.runtime));
   const modelOk = $derived(validModel(form.model));
+
+  // ---- model provider (R9, R11) -----------------------------------------------
+  // Only connections whose plugin supports the runtime are offered; a failed
+  // load (a device cannot read them) leaves just the runtime's own login.
+  let conns = $state<ProviderConnection[]>([]);
+  let presets = $state<ProviderPreset[]>([]);
+  $effect(() => {
+    Promise.all([providers(), providerPresets()]).then(([c, p]) => { conns = c; presets = p; }, () => {});
+  });
+  const compat = $derived(compatibleProviders(conns, presets, form.runtime));
+  const chosen = $derived(form.provider ? providerRuntime(conns, presets, form.provider, form.runtime) : undefined);
+  // A saved provider that cannot serve the runtime now is kept visible, not silently dropped.
+  const providerGone = $derived(!!form.provider && !chosen);
   const nameOk = $derived(/^[a-z0-9][a-z0-9-]{0,40}$/.test(form.name));
   const ready = $derived((!isNew || nameOk) && modelOk && form.runtime !== '' && Number(form.maxLiveJobs) >= 1);
 
@@ -215,12 +230,20 @@
             {#each rts as r (r.name)}<option value={r.name}>{runtimeLabel(r)}</option>{/each}
             {#if form.runtime && !rts.some((r) => r.name === form.runtime)}<option value={form.runtime}>{form.runtime} (off)</option>{/if}
           </select></label>
-        {#if canModel}
-          <label class="f">Model
-            <ModelInput runtime={form.runtime} bind:value={form.model} />
-            {#if !modelOk}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>{/if}</label>
-        {/if}
+        <label class="f">Model provider
+          <select bind:value={form.provider}>
+            <option value="">Default: the runtime's own login</option>
+            {#each compat as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
+            {#if providerGone}<option value={form.provider}>{form.provider} (not available)</option>{/if}
+          </select>
+          {#if providerGone}<span class="hint err">{form.provider} is not a connection that supports {form.runtime}: jobs cannot start with it.</span>
+          {:else if chosen?.notes}<span class="hint">{chosen.notes}</span>{/if}</label>
       </div>
+      {#if canModel}
+        <label class="f">Model
+          <ModelInput runtime={form.runtime} bind:value={form.model} suggestions={chosen?.models} />
+          {#if !modelOk}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>{/if}</label>
+      {/if}
       <label class="f">Fallback runtime
         <select bind:value={form.fallbackRuntime}>
           <option value="">none</option>

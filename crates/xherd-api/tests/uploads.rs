@@ -106,6 +106,7 @@ async fn setup() -> T {
             runtime: None,
             driver: None,
             model: None,
+            provider: None,
             new_project: None,
             by_device: None,
             continues: None,

@@ -36,6 +36,7 @@ mod plugin_dirs;
 pub mod plugin_install;
 pub mod pr_round;
 pub mod profiles;
+pub mod providers;
 pub mod push;
 pub mod repos;
 pub mod runtime_install;
@@ -507,7 +508,9 @@ impl Daemon {
                 }
             })
             .collect::<Vec<_>>();
+        let (config, secrets, plugins) = (Arc::new(config), Arc::new(secrets), Arc::new(plugins));
         let env = actor::Env {
+            providers: providers::ProviderEnv::new(&paths, &config, &secrets, &plugins),
             store: store.clone(),
             driver: opts.driver.clone(),
             hub: hub.clone(),
@@ -538,10 +541,10 @@ impl Daemon {
 
         let d = Daemon {
             paths,
-            config: Arc::new(config),
-            secrets: Arc::new(secrets),
+            config,
+            secrets,
             store,
-            plugins: Arc::new(plugins),
+            plugins,
             packs,
             pack_sources: Arc::new(pack_sources),
             pack_errors: Arc::new(pack_errors),
@@ -619,6 +622,7 @@ impl Daemon {
             );
         }
         create::remove_project_leftovers(&d.config.workspace_root()).await;
+        d.sweep_provider_files().await;
         d.reconcile_with(true).await;
         if let Err(e) = d.write_gitconfig() {
             tracing::warn!(error = %e.message, "managed git config not written");
@@ -1031,6 +1035,7 @@ impl Daemon {
             runtime: old.runtime.clone(),
             driver: Some(old.driver),
             model: old.model.clone(),
+            provider: old.provider.clone(),
             new_project: None,
             by_device: None,
             continues: Some(xherd_core::new::Continues {
@@ -1172,6 +1177,7 @@ impl Daemon {
             mode: None,
             base: job.base.clone(),
             flow: Some(flow_name.to_string()),
+            provider: None,
         };
         let mut agents = BTreeMap::new();
         for id in per_stage.iter().flatten() {

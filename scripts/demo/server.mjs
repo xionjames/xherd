@@ -32,7 +32,7 @@ const AG = [
   ['triager', 'Reproduces a bug and finds the root cause before any fix', 'claude-code', 'sonnet', 'working', 1, 1, 'BIL-77', 96000],
   ['docs-writer', 'Keeps the docs and the changelog in step with the code', 'opencode', '', 'working', 1, 1, 'WS-160', 33000],
 ].map(([name, description, runtime, model, status, liveJobs, maxLiveJobs, lastJob, tokensToday], i) => ({
-  id: `ag${i + 1}`, name, description, version: 2 + (i % 3), runtime, models: model ? { [runtime]: model } : {}, status, liveJobs, maxLiveJobs, lastJob, tokensToday, skills: [],
+  id: `ag${i + 1}`, name, description, version: 2 + (i % 3), runtime, models: model ? { [runtime]: model } : {}, provider: name === 'builder' ? 'openrouter' : undefined, status, liveJobs, maxLiveJobs, lastJob, tokensToday, skills: [],
 }));
 const byName = Object.fromEntries(AG.map((a) => [a.name, a]));
 const ASSIGN = {
@@ -49,7 +49,7 @@ const T = (id, title, status, extra = {}) => ({ id, title, status, depends: [], 
 function job(o) {
   const stages = FLOWS[o.flow]; const idx = o.stage ? stages.findIndex((s) => s.id === o.stage) : -1;
   const agents = {}; const stageAgents = {};
-  stages.forEach((s, i) => { const a = byName[ASSIGN[o.flow][i]]; agents[a.id] = { id: a.id, name: a.name, version: a.version, runtime: a.runtime }; stageAgents[s.id] = { agent: a.id, human: false }; });
+  stages.forEach((s, i) => { const a = byName[ASSIGN[o.flow][i]]; agents[a.id] = { id: a.id, name: a.name, version: a.version, runtime: a.runtime, provider: a.provider }; stageAgents[s.id] = { agent: a.id, human: false }; });
   const cur = idx >= 0 ? byName[ASSIGN[o.flow][idx]] : byName[ASSIGN[o.flow][0]];
   const [ticketKey] = [o.ticket];
   return {
@@ -267,6 +267,21 @@ function startCleanup({ worktrees = [], delete: del = [], folders = [] }) {
   step(0);
   return cleanupRun;
 }
+// Model providers (mock): presets as the plugins declare them; a connection's secret is only ever { set }.
+const providerPresets = [
+  { name: 'custom-provider', label: 'Custom provider', description: 'Any endpoint that speaks the runtime\'s API: a base URL and a key.', fields: [{ id: 'base_url', label: 'Base URL', secret: false, required: true, default: null }, { id: 'api_key', label: 'API key', secret: true, required: true, default: null }], runtimes: { 'claude-code': { env: {}, modelEnv: [], models: [], notes: 'The endpoint must accept the Anthropic API.' }, opencode: { env: {}, modelEnv: [], models: [], notes: '' } } },
+  { name: 'openrouter', label: 'OpenRouter', description: 'Models from many labs through one key.', fields: [{ id: 'api_key', label: 'API key', secret: true, required: true, default: null }], runtimes: { 'claude-code': { env: {}, modelEnv: [], models: ['anthropic/claude-sonnet-4'], notes: '' } } },
+];
+const providerView = (name, provider, values = {}, secrets = {}) => {
+  const p = providerPresets.find((x) => x.name === provider);
+  const set = Object.fromEntries((p?.fields ?? []).filter((f) => f.secret).map((f) => [f.id, { set: !!secrets[f.id] }]));
+  const missing = (p?.fields ?? []).some((f) => f.required && (f.secret ? !set[f.id].set : !values[f.id]));
+  return { name, provider, values, secrets: set, status: p ? (missing ? 'missing-values' : 'ok') : 'provider-unavailable', usedBy: [] };
+};
+const providerConns = [
+  { ...providerView('openrouter', 'openrouter', {}, { api_key: 'x' }), usedBy: ['agent:reviewer'] },
+  providerView('lab-gateway', 'custom-provider', { base_url: 'https://llm.example.com' }, {}),
+];
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' };
 const json = (r, o) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(o)); };
 
@@ -299,6 +314,18 @@ const srv = http.createServer((q, r) => {
     if (k === '/storage/cleanup') return json(r, { cleanup: cleanupRun });
     // A browser with the device cookie (set by hand or by a capture script) is a paired phone.
     if (k === '/session') return json(r, /xherd_device=/.test(q.headers.cookie ?? '') ? { session: false, device: true, name: 'Pixel 9' } : { session: false, device: false });
+    if (k === '/providers/presets') return json(r, { presets: providerPresets });
+    if (k === '/providers' && q.method === 'POST') return readJson(q, (b) => { const c = providerView(b.name, b.provider, b.values, b.secrets); providerConns.push(c); json(r, c); });
+    if (k === '/providers') return json(r, { providers: providerConns });
+    if ((m = k.match(/^\/providers\/([^/]+)$/))) {
+      const i = providerConns.findIndex((c) => c.name === decodeURIComponent(m[1]));
+      if (q.method === 'DELETE') {
+        if (i >= 0 && providerConns[i].usedBy.length) { r.statusCode = 409; return json(r, { code: 'provider_in_use', error: `${providerConns[i].name} is used by ${providerConns[i].usedBy.join(', ')}` }); }
+        if (i >= 0) providerConns.splice(i, 1);
+        return json(r, { ok: true });
+      }
+      if (q.method === 'PUT') return readJson(q, (b) => { const old = providerConns[i]; const c = providerView(old.name, b.provider, b.values, { ...Object.fromEntries(Object.entries(old.secrets).filter(([, v]) => v.set).map(([f]) => [f, 'x'])), ...b.secrets }); c.usedBy = old.usedBy; providerConns[i] = c; json(r, c); });
+    }
     if (k === '/plugins') return json(r, pluginsList());
     if (k === '/plugins/catalog') {
       const text = (url.searchParams.get('q') ?? '').toLowerCase();

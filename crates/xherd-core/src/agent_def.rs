@@ -62,6 +62,10 @@ pub struct AgentDef {
     /// Names in the skills library (phase 3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
+    /// A provider connection (R5); `None` = the profile's or the default one,
+    /// else the runtime's own login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     /// Exact `mcp__<server>__<tool>` names the agent's jobs may use without
     /// asking (issue #292, R1, R2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -119,6 +123,10 @@ pub struct JobAgent {
     pub permission_mode: Option<PermissionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The provider connection the job resolved (R6): its name only, never
+    /// values; they are read at each spawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub launch: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -178,6 +186,7 @@ impl AgentDef {
             autonomy: None,
             permission_mode: None,
             model: None,
+            provider: None,
             launch: vec![],
             instructions: self.instructions.clone(),
             sensitive_paths: self.sensitive_paths.clone(),
@@ -351,6 +360,7 @@ mod tests {
             sensitive_paths: vec![],
             max_diff_lines: None,
             skills: vec![],
+            provider: None,
             mcp_tools: vec![],
             max_live_jobs: 1,
             created_at: 0,
@@ -545,6 +555,30 @@ mod tests {
         assert_eq!((s.runtime.as_str(), s.fell_back), ("claude-code", false));
         let back: JobAgent = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn provider_is_skipped_when_none_and_old_json_loads() {
+        let d = def();
+        let v = serde_json::to_value(&d).unwrap();
+        assert!(v.get("provider").is_none());
+        assert!(
+            !serde_json::to_string(&d.snapshot())
+                .unwrap()
+                .contains("provider")
+        );
+        let mut d2 = d.clone();
+        d2.provider = Some("work".into());
+        let back: AgentDef = serde_json::from_value(serde_json::to_value(&d2).unwrap()).unwrap();
+        assert_eq!(back.provider.as_deref(), Some("work"));
+        let mut s = d.snapshot();
+        s.provider = Some("work".into());
+        let s: JobAgent = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(s.provider.as_deref(), Some("work"));
+        let old: JobAgent =
+            serde_json::from_value(serde_json::json!({"id": "a", "name": "a", "version": 1}))
+                .unwrap();
+        assert!(old.provider.is_none());
     }
 
     #[test]

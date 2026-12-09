@@ -808,6 +808,8 @@ impl Default for ActorSettings {
 
 #[derive(Clone)]
 pub struct Env {
+    /// Reads a provider connection's env at each spawn (R7).
+    pub providers: crate::providers::ProviderEnv,
     pub store: Store,
     pub driver: Arc<dyn Driver>,
     pub hub: Hub,
@@ -1538,7 +1540,24 @@ impl Actor {
         };
         let (tx, generation) = (self.tx.clone(), self.job.generation);
         let scratch = self.workdir().ok().map(|w| w.join(".xherd"));
+        let (provider, model) = self.provider_choice();
+        let (providers, id, runtime) = (
+            self.env.providers.clone(),
+            self.job.id.clone(),
+            self.runtime_name().to_string(),
+        );
         tokio::spawn(async move {
+            let prefix = providers
+                .wrap(
+                    &id,
+                    provider.as_deref(),
+                    &runtime,
+                    model.as_deref(),
+                    Vec::new(),
+                )
+                .await
+                .unwrap_or_default();
+            let r = r.launched(prefix);
             // The transcript is in the agent user's home (R-1203).
             let env = xherd_core::runner::agent_env;
             let Some(text) = r.read(&session, &env, scratch.as_deref()).await else {
@@ -4942,7 +4961,12 @@ impl Actor {
                 self.prompt_on_launch = false;
                 argv
             }
-            (Some(id), Some(r)) => match r.argv(&id, &xherd_core::runner::agent_env).await {
+            (Some(id), Some(r)) => match self
+                .provider_resumer(r)
+                .await
+                .argv(&id, &xherd_core::runner::agent_env)
+                .await
+            {
                 Some(extra) => {
                     self.resume_unconfirmed = true;
                     self.chat_resumed = true;
@@ -4963,6 +4987,13 @@ impl Actor {
                 None => self.with_launch_prompt(argv),
             },
             _ => self.with_launch_prompt(argv),
+        };
+        // Before the token: a refused spawn leaves nothing behind. An ACP job
+        // has no env file path (its driver starts the agent itself).
+        let argv = if acp {
+            argv
+        } else {
+            self.provider_argv(argv).await?
         };
         self.revoke_tokens().await;
         let token = mint_token(
@@ -5310,6 +5341,53 @@ impl Actor {
     /// wrapped in `xherd toolchain exec` when the worktree's version files ask
     /// for tools (R-652). The plan is written at every start, so version files
     /// edited since count.
+    /// `launch` with the job's provider env in front (R7, R8), for a spawn
+    /// of the agent's runtime; an unavailable connection refuses the spawn.
+    /// The provider is the current agent's, else the job's own.
+    /// The provider connection and model of the agent that runs now, else the
+    /// job's.
+    fn provider_choice(&self) -> (Option<String>, Option<String>) {
+        match self.job.agent() {
+            Some(a) => (a.provider.clone(), a.model.clone()),
+            None => (self.job.provider.clone(), self.job.model.clone()),
+        }
+    }
+
+    /// `r` with its export behind the provider's launcher, so a runtime that
+    /// reads its key from the env can run it (R8). Without a provider, or when
+    /// the connection is unavailable (the spawn is refused elsewhere), the
+    /// export runs as it is.
+    async fn provider_resumer(&self, r: &crate::Resumer) -> crate::Resumer {
+        let (provider, model) = self.provider_choice();
+        let prefix = self
+            .env
+            .providers
+            .wrap(
+                &self.job.id,
+                provider.as_deref(),
+                self.runtime_name(),
+                model.as_deref(),
+                Vec::new(),
+            )
+            .await
+            .unwrap_or_default();
+        r.launched(prefix)
+    }
+
+    async fn provider_argv(&self, launch: Vec<String>) -> Result<Vec<String>, ActionError> {
+        let (provider, model) = self.provider_choice();
+        self.env
+            .providers
+            .wrap(
+                &self.job.id,
+                provider.as_deref(),
+                self.runtime_name(),
+                model.as_deref(),
+                launch,
+            )
+            .await
+    }
+
     async fn session_argv(&self, launch: Vec<String>) -> Vec<String> {
         let argv = self.toolchain_argv(launch).await;
         let xherd_bin = self.env.settings.get().xherd_bin.clone();
@@ -6140,6 +6218,8 @@ impl Actor {
             .clone()
             .filter(|a| !a.is_empty())
             .ok_or_else(|| refuse("no_launch", "no runtime command to start"))?;
+        // Before the prompt is stored: a refused respawn changes nothing.
+        let argv = self.provider_argv(argv).await?;
         self.job.next_prompt = Some(cmd.to_string());
         let argv = self.with_launch_prompt(argv);
         self.apply_mcp_allow().await;
@@ -6244,12 +6324,11 @@ impl Actor {
         }
         let resume = self.runtime_kit().and_then(|k| k.resume.clone());
         self.resume_session = match (&resume, &self.job.session) {
-            (Some(r), Some(id))
-                if !handed_off
-                    && !self.resume_unconfirmed
-                    && r.argv(id, &xherd_core::runner::agent_env).await.is_some() =>
-            {
-                Some(id.clone())
+            (Some(r), Some(id)) if !handed_off && !self.resume_unconfirmed => {
+                let r = self.provider_resumer(r).await;
+                r.argv(id, &xherd_core::runner::agent_env)
+                    .await
+                    .map(|_| id.clone())
             }
             _ => None,
         };

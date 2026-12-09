@@ -132,6 +132,8 @@ export interface JobAgent {
   autonomy?: string;
   permissionMode?: string;
   model?: string;
+  /** The provider connection the job resolved (R6): its name only. */
+  provider?: string;
   launch?: string[];
   /** What became of each skill the agent lists, set at creation (R26, R27). */
   skills?: SkillCopy[];
@@ -157,6 +159,8 @@ export interface AgentDef {
   models?: Record<string, string>;
   /** Used once, at job creation, when `runtime` is switched off (R36). */
   fallbackRuntime?: string;
+  /** A model provider connection by name (R5); absent = the profile's or default one, else the runtime's own login. */
+  provider?: string;
   autonomy?: 'ask' | 'important' | 'never';
   permissionMode?: import('./modes').PermissionMode;
   instructions?: string;
@@ -205,6 +209,8 @@ export interface Job {
   /** The done or cancelled job this one continues (its id). */
   continuedFrom?: string;
   runtime?: string;
+  /** The provider connection of a job without a current agent (R6): its name only. */
+  provider?: string;
   /** `acp`: the chat is the only view (no terminal); absent = `terminal`. */
   driver?: 'terminal' | 'acp';
   pack?: string;
@@ -781,4 +787,18 @@ export interface StorageReport {
   data: { root: string; database: Size; backups: Size; chat: Size; actionLogs: Size; other: Size };
   repos: { path: string; size: Size };
   cleanup: CleanupRun | null;
+}
+
+/** Model providers (R10): a plugin's fields and what it does for each runtime. Secrets come back as `{ set }` only (R4). */
+export interface ProviderField { id: string; label: string; secret: boolean; required: boolean; default: string | null }
+export interface ProviderRuntime { env: Record<string, string>; modelEnv: string[]; models: string[]; notes: string }
+export interface ProviderPreset { name: string; label: string; description: string; fields: ProviderField[]; runtimes: Record<string, ProviderRuntime> }
+export type ProviderStatus = 'ok' | 'missing-values' | 'provider-unavailable';
+export interface ProviderConnection {
+  name: string;
+  provider: string;
+  values: Record<string, string>;
+  secrets: Record<string, { set: boolean }>;
+  status: ProviderStatus;
+  usedBy: string[];
 }

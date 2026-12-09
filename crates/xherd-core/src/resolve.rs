@@ -35,6 +35,8 @@ pub struct Requested {
     pub mode: Option<PermissionMode>,
     pub base: Option<String>,
     pub flow: Option<String>,
+    /// A provider connection's name (R6).
+    pub provider: Option<String>,
 }
 
 /// A value the profile's ceiling lowered (R12a), for the creation answer and
@@ -58,6 +60,12 @@ pub struct Effective {
     pub mode: PermissionMode,
     pub base: Option<String>,
     pub flow: String,
+    /// The connection the job was explicitly given: request > agent >
+    /// profile (R6). `None` = none chosen; the caller then applies
+    /// `Config.default_provider` only when it supports the runtime, and checks
+    /// support of an explicit one (an explicit choice that cannot run is
+    /// refused, a default is ignored). `effective` only picks the name.
+    pub provider: Option<String>,
     pub lowered: Vec<Lowered>,
 }
 
@@ -96,6 +104,10 @@ pub fn effective(
     let flow = non_empty(&r.flow)
         .cloned()
         .unwrap_or_else(|| DEFAULT_FLOW.into());
+    let provider = non_empty(&r.provider)
+        .or(a.and_then(|a| non_empty(&a.provider)))
+        .or(p.and_then(|p| non_empty(&p.provider)))
+        .cloned();
 
     let want_autonomy = r
         .autonomy
@@ -133,6 +145,7 @@ pub fn effective(
         mode,
         base,
         flow,
+        provider,
         lowered,
     }
 }
@@ -301,6 +314,7 @@ mod tests {
             sensitive_paths: vec![],
             max_diff_lines: None,
             skills: vec![],
+            provider: None,
             mcp_tools: vec![],
             max_live_jobs: 1,
             created_at: 0,
@@ -376,6 +390,35 @@ mod tests {
         assert_eq!(e.model.as_deref(), Some("r-model"));
         assert_eq!(e.base.as_deref(), Some("r-base"));
         assert_eq!(e.flow, "none");
+    }
+
+    #[test]
+    fn the_provider_goes_request_agent_profile_and_is_none_otherwise() {
+        let d = defaults();
+        let e = effective(&d, None, None, &Requested::default());
+        assert_eq!(e.provider, None);
+        let mut p = profile();
+        p.provider = Some("p-conn".into());
+        let e = effective(&d, Some(&p), None, &Requested::default());
+        assert_eq!(e.provider.as_deref(), Some("p-conn"));
+        let mut a = agent();
+        a.provider = Some("a-conn".into());
+        let e = effective(&d, Some(&p), Some(&a), &Requested::default());
+        assert_eq!(e.provider.as_deref(), Some("a-conn"));
+        let r = Requested {
+            provider: Some("r-conn".into()),
+            ..Requested::default()
+        };
+        let e = effective(&d, Some(&p), Some(&a), &r);
+        assert_eq!(e.provider.as_deref(), Some("r-conn"));
+        // empty strings count as not given
+        a.provider = Some(" ".into());
+        let r = Requested {
+            provider: Some(String::new()),
+            ..Requested::default()
+        };
+        let e = effective(&d, Some(&p), Some(&a), &r);
+        assert_eq!(e.provider.as_deref(), Some("p-conn"));
     }
 
     #[test]

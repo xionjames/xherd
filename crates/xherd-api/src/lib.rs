@@ -184,6 +184,15 @@ pub fn router(d: Daemon) -> Router {
             "/api/v1/profiles/{id}",
             axum::routing::put(profile_update).delete(profile_delete),
         )
+        .route(
+            "/api/v1/providers",
+            get(providers_list).post(provider_create),
+        )
+        .route("/api/v1/providers/presets", get(provider_presets))
+        .route(
+            "/api/v1/providers/{name}",
+            axum::routing::put(provider_update).delete(provider_delete),
+        )
         .route("/api/v1/todos", get(todos_list).post(todo_create))
         .route(
             "/api/v1/todos/{id}",
@@ -344,7 +353,10 @@ impl From<ActionError> for ApiError {
             | "mixed_runtime" | "acp_unsupported" | "acp_unavailable" => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
-            "unknown_agent" | "no_such_skill" | "action_unknown" => StatusCode::NOT_FOUND,
+            "bad_provider" | "no_plugin" => StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown_agent" | "no_such_skill" | "action_unknown" | "unknown_provider" => {
+                StatusCode::NOT_FOUND
+            }
             "chat_unsupported" | "acp_no_terminal" => StatusCode::CONFLICT,
             "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" | "bad_host"
             | "bad_cleanup" => StatusCode::BAD_REQUEST,
@@ -1461,6 +1473,58 @@ async fn profile_delete(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     d.delete_profile(&id).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+// Model provider connections (R4, R12). Views carry only whether each secret
+// is set; the routes take `User`, so devices and agents are refused.
+async fn providers_list(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"providers": d.connections().await?})))
+}
+
+async fn provider_presets(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({"presets": d.provider_presets()})))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProviderNew {
+    name: String,
+    provider: String,
+    #[serde(default)]
+    values: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    secrets: std::collections::BTreeMap<String, String>,
+}
+
+async fn provider_create(
+    _: User,
+    State(d): State<Daemon>,
+    Json(n): Json<ProviderNew>,
+) -> ApiResult<Json<Value>> {
+    let input = xherd_daemon::providers::ProviderInput {
+        provider: n.provider,
+        values: n.values,
+        secrets: n.secrets,
+    };
+    Ok(Json(json!(d.create_provider(&n.name, input).await?)))
+}
+
+async fn provider_update(
+    _: User,
+    State(d): State<Daemon>,
+    Path(name): Path<String>,
+    Json(i): Json<xherd_daemon::providers::ProviderInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(json!(d.update_provider(&name, i).await?)))
+}
+
+async fn provider_delete(
+    _: User,
+    State(d): State<Daemon>,
+    Path(name): Path<String>,
+) -> ApiResult<Json<Value>> {
+    d.delete_provider(&name).await?;
     Ok(Json(json!({"ok": true})))
 }
 
