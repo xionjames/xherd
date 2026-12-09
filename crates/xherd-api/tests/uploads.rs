@@ -266,3 +266,55 @@ async fn download_refuses_missing_and_outside_paths() {
     let (s, _, _) = call(t.app(), get_file("up", "/etc/hosts")).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+// ---- the limits in GET /state (T04, R6, R7) ----
+
+#[tokio::test]
+async fn state_serves_the_saved_upload_limits_to_the_user_and_to_a_device() {
+    use xherd_daemon::support::{SCOPE_STEER, TOKEN_DEVICE, mint_token};
+    const BOX: &str = "box.tail1234.ts.net";
+    let t = setup().await;
+    t.d.save_config(ConfigPatch {
+        trusted_hosts: Some(vec![BOX.into()]),
+        upload_max_bytes: Some(2048),
+        upload_max_job_bytes: Some(4096),
+        upload_max_files: Some(3),
+        ..Default::default()
+    })
+    .unwrap();
+    let limits = |v: &Value| {
+        json!([
+            v["config"]["uploadMaxBytes"],
+            v["config"]["uploadMaxJobBytes"],
+            v["config"]["uploadMaxFiles"]
+        ])
+    };
+
+    let req = Request::get("/api/v1/state")
+        .header("host", "127.0.0.1:4740")
+        .body(Body::empty())
+        .unwrap();
+    let (s, _, b) = call(t.app(), req).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(limits(&json_of(&b)), json!([2048, 4096, 3]));
+
+    let device = mint_token(
+        &t.d.store,
+        TOKEN_DEVICE,
+        Some(BOX),
+        &[SCOPE_STEER],
+        t.d.clock.now(),
+    )
+    .await
+    .unwrap();
+    let req = Request::get("/api/v1/state")
+        .header("host", BOX)
+        .header("x-forwarded-for", "100.64.0.7")
+        .header("cookie", format!("xherd_device={device}"))
+        .header("origin", format!("https://{BOX}"))
+        .body(Body::empty())
+        .unwrap();
+    let (s, _, b) = call(t.app(), req).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    assert_eq!(limits(&json_of(&b)), json!([2048, 4096, 3]));
+}
