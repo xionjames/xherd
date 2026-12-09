@@ -25,6 +25,9 @@ pub enum Kind {
     Panel,
     /// A Herd view: static files shown in a sandboxed frame (`data.view`).
     View,
+    /// A model provider: fields and the env a runtime gets (`data.fields`,
+    /// `data.runtimes`, R1).
+    Provider,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -338,6 +341,9 @@ impl Manifest {
             } else {
                 flow_data(self)?;
             }
+        }
+        if self.kind == Kind::Provider {
+            crate::provider::Provider::of(self)?;
         }
         let argvs = self
             .commands

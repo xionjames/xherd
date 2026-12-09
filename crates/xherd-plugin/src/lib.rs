@@ -17,6 +17,7 @@ pub mod gitlab;
 pub mod host;
 pub mod issues;
 pub mod manifest;
+pub mod provider;
 pub mod runtime;
 pub mod source;
 pub mod toolchain;
