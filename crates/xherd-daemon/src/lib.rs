@@ -36,6 +36,7 @@ mod plugin_dirs;
 pub mod plugin_install;
 pub mod pr_round;
 pub mod profiles;
+pub mod providers;
 pub mod push;
 pub mod repos;
 pub mod runtime_install;
