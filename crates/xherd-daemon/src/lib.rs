@@ -1058,6 +1058,7 @@ impl Daemon {
             mode: None,
             base: job.base.clone(),
             flow: Some(flow_name.to_string()),
+            provider: None,
         };
         let mut agents = BTreeMap::new();
         for id in per_stage.iter().flatten() {

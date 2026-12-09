@@ -422,6 +422,7 @@ impl Daemon {
             mode: req.permission_mode,
             base: req.base.clone(),
             flow: Some(c.flow.clone()),
+            provider: None, // T06 passes the request's provider
         };
         let plain = xherd_core::resolve::effective(
             &defaults,
