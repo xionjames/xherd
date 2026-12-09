@@ -189,6 +189,25 @@ impl Daemon {
         Ok(def)
     }
 
+    /// The connection a job runs on (R6): an explicit choice (request, agent
+    /// or profile) must exist and support the runtime, else it is refused; the
+    /// `defaultProvider` is used only when it supports the runtime, and
+    /// otherwise ignored. Only the name is kept; values are read at spawn.
+    pub fn resolve_provider(
+        &self,
+        explicit: Option<&str>,
+        runtime: &str,
+    ) -> Result<Option<String>, ActionError> {
+        if let Some(name) = explicit {
+            self.check_provider_for(name, runtime)?;
+            return Ok(Some(name.to_string()));
+        }
+        Ok(self
+            .live_config()
+            .default_provider
+            .filter(|n| self.check_provider_for(n, runtime).is_ok()))
+    }
+
     /// One agent of a job, resolved once and kept (R37, R40): the runtime
     /// (the request's, else its own, else its fallback), autonomy, mode,
     /// model and the launch line. `new_job` and promote share it.
@@ -233,6 +252,7 @@ impl Daemon {
         snap.autonomy = Some(eff.autonomy);
         snap.permission_mode = Some(eff.mode);
         snap.model = eff.model.clone();
+        snap.provider = self.resolve_provider(eff.provider.as_deref(), &eff.runtime)?;
         snap.launch = mode_launch(&term, eff.mode, eff.model.as_deref(), self.sandbox)?;
         // The skills it lists, not copied yet: the first stage's agent gets
         // them at creation, the others when the job switches to them (R39).
@@ -422,7 +442,7 @@ impl Daemon {
             mode: req.permission_mode,
             base: req.base.clone(),
             flow: Some(c.flow.clone()),
-            provider: None, // T06 passes the request's provider
+            provider: req.provider.clone(),
         };
         let plain = xherd_core::resolve::effective(
             &defaults,
@@ -496,6 +516,11 @@ impl Daemon {
             ));
         }
         let (autonomy, mode, model) = (eff.autonomy, eff.mode, eff.model.clone());
+        // A job without a current agent keeps the provider itself (R6).
+        let provider = match cur {
+            Some(_) => None,
+            None => self.resolve_provider(eff.provider.as_deref(), rt_name)?,
+        };
         let driver = new::driver_for(req.driver, profile.as_ref(), &self.config, rt_name);
         let launch = if driver == xherd_core::job::Driver::Acp {
             // The ACP agent is its own process, started by the host (R8);
@@ -598,6 +623,7 @@ impl Daemon {
         a.autonomy = autonomy;
         a.permission_mode = Some(mode);
         a.model = model;
+        a.provider = provider;
         a.profile = profile.as_ref().map(|p| p.id.clone());
         // R19: a snapshot of the profile's actions, approved; later edits of
         // the profile do not change this job.

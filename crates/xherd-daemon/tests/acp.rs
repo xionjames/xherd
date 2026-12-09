@@ -359,6 +359,7 @@ mod job {
             runtime: Some(runtime.into()),
             driver,
             model: None,
+            provider: None,
             new_project: None,
             by_device: None,
         }

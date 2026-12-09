@@ -546,6 +546,7 @@ fn main() -> ExitCode {
                 runtime,
                 driver,
                 model,
+                provider: None,
                 new_project,
                 by_device: None,
             },

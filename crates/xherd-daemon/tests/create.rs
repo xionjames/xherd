@@ -103,6 +103,7 @@ fn req(t: &T, key: &str) -> NewJob {
         runtime: None,
         driver: None,
         model: None,
+        provider: None,
         new_project: None,
         by_device: None,
     }
@@ -906,6 +907,7 @@ async fn refuses_without_a_runtime_plugin() {
         runtime: None,
         driver: None,
         model: None,
+        provider: None,
         new_project: None,
         by_device: None,
     };

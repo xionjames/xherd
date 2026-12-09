@@ -258,3 +258,153 @@ async fn presets_list_the_installed_provider_plugins() {
     assert!(names.contains(&"custom-provider".to_string()));
     assert!(names.contains(&"openrouter".to_string()));
 }
+
+// ---- the provider of a new job (T06, R5, R6) ----
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let o = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@t")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@t")
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+}
+
+/// A daemon that can create jobs in a temp repo; the trust file is a fixture.
+async fn job_setup() -> (T, tempfile::TempDir) {
+    let home = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-q", "-b", "main"]);
+    git(
+        repo.path(),
+        &["commit", "-q", "--allow-empty", "-m", "base"],
+    );
+    let paths = Paths::at(home.path());
+    paths.ensure().unwrap();
+    let cfg = xherd_core::config::Config {
+        workspace: Some(ws.path().to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    cfg.save(&paths.config()).unwrap();
+    let mut o = Options::new(Arc::new(FakeDriver::default()), Arc::new(SystemClock));
+    let trust = home.path().join("claude.json");
+    std::fs::write(&trust, "{}").unwrap();
+    let rt = o
+        .builtin_plugins
+        .iter_mut()
+        .find(|m| m.name == "claude-code")
+        .unwrap();
+    rt.data.get_mut("terminal").unwrap()["trust"]["file"] = trust.to_string_lossy().into();
+    let d = Daemon::start(paths, o).await.unwrap();
+    std::mem::forget(ws);
+    (T { home, d }, repo)
+}
+
+fn new_req(repo: &tempfile::TempDir, name: &str) -> xherd_core::new::NewJob {
+    serde_json::from_value(serde_json::json!({
+        "name": name,
+        "repo": repo.path().to_string_lossy(),
+        "prompt": "go",
+        "flow": "none",
+    }))
+    .unwrap()
+}
+
+async fn connect(t: &T, name: &str) {
+    t.d.create_provider(name, input(Some(SENTINEL)))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_job_keeps_the_requested_provider_by_name_only() {
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    let mut r = new_req(&repo, "j1");
+    r.provider = Some("work".into());
+    let j = t.d.new_job(r).await.unwrap();
+    assert_eq!(j.provider.as_deref(), Some("work"));
+    assert_eq!(j.runtime.as_deref(), Some("claude-code"));
+    let all = serde_json::to_string(&j).unwrap();
+    assert!(!all.contains(SENTINEL));
+    let job_json = std::fs::read_to_string(
+        std::path::Path::new(j.workdir.as_deref().unwrap()).join(".xherd/job.json"),
+    )
+    .unwrap();
+    assert!(!job_json.contains(SENTINEL));
+    assert!(!j.launch.unwrap().join(" ").contains(SENTINEL));
+}
+
+#[tokio::test]
+async fn the_default_applies_when_nothing_is_chosen() {
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    t.d.save_config(ConfigPatch {
+        default_provider: Some("work".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let j = t.d.new_job(new_req(&repo, "j1")).await.unwrap();
+    assert_eq!(j.provider.as_deref(), Some("work"));
+    // an explicit choice beats the default
+    connect(&t, "other").await;
+    let mut r = new_req(&repo, "j2");
+    r.provider = Some("other".into());
+    assert_eq!(
+        t.d.new_job(r).await.unwrap().provider.as_deref(),
+        Some("other")
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_or_unsupported_choice_is_refused_and_an_unsupported_default_ignored() {
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    let mut r = new_req(&repo, "j1");
+    r.provider = Some("ghost".into());
+    assert_eq!(t.d.new_job(r).await.unwrap_err().code, "unknown_provider");
+    // the connection supports claude-code and opencode, not codex
+    assert_eq!(
+        t.d.check_provider_for("work", "codex").unwrap_err().code,
+        "provider_unsupported"
+    );
+    assert_eq!(t.d.resolve_provider(None, "codex").unwrap(), None);
+    t.d.save_config(ConfigPatch {
+        default_provider: Some("work".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(t.d.resolve_provider(None, "codex").unwrap(), None);
+    assert_eq!(
+        t.d.resolve_provider(Some("work"), "codex")
+            .unwrap_err()
+            .code,
+        "provider_unsupported"
+    );
+    assert_eq!(
+        t.d.resolve_provider(None, "claude-code")
+            .unwrap()
+            .as_deref(),
+        Some("work")
+    );
+}
+
+#[tokio::test]
+async fn an_agents_provider_goes_into_its_snapshot() {
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    t.d.create_agent(agent("writer", "claude-code", Some("work")))
+        .await
+        .unwrap();
+    let mut r = new_req(&repo, "j1");
+    r.agent = Some("writer".into());
+    let j = t.d.new_agent_job("writer", r).await.unwrap();
+    assert_eq!(j.agent().unwrap().provider.as_deref(), Some("work"));
+    assert_eq!(j.provider, None);
+    assert!(!serde_json::to_string(&j).unwrap().contains(SENTINEL));
+}

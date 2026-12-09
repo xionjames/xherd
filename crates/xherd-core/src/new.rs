@@ -68,6 +68,10 @@ pub struct NewJob {
     /// the setting's (`runtimeModels`), else the runtime's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Provider connection (R6); default: the agent's, the profile's, else
+    /// `defaultProvider`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     /// A new project instead of an existing repository: xherd creates a git
     /// repository at `<workspace>/projects/<project>`. `""` takes the job's
     /// name as the project's name. Excludes `repo` and `base`.
@@ -532,6 +536,7 @@ mod tests {
             runtime: None,
             driver: None,
             model: None,
+            provider: None,
             new_project: None,
             by_device: None,
         }

@@ -1071,6 +1071,7 @@ fn new_on(a: &Acme, name: &str, pack: Option<&str>, flow: Option<&str>) -> xherd
         runtime: None,
         driver: None,
         model: None,
+        provider: None,
         new_project: None,
         by_device: None,
     }

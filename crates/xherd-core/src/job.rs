@@ -301,6 +301,10 @@ pub struct Job {
     /// runtime's own default. `launch` already carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The provider connection a job without a current agent runs on (R6):
+    /// its name only, resolved at creation; values are read at each spawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     /// The saved agent this job started from, as it was then (#141): editing
     /// the agent never changes a job that exists.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -452,6 +456,7 @@ impl Job {
             autonomy: Autonomy::Ask,
             permission_mode: None,
             model: None,
+            provider: None,
             agents: BTreeMap::new(),
             stage_agents: BTreeMap::new(),
             fresh_checks: BTreeSet::new(),
