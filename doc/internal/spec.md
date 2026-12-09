@@ -211,6 +211,7 @@ Statuses: `queued`, `running`, `waiting-input`, `blocked`, `idle`, `parked`, `pa
 | R-030 | **Remove worktree** (done or cancelled jobs only): archive `.xherd/` to `<data>/archive/<repo>/<job>/`, `git worktree remove`, keep the branch. |
 | R-031 | **Delete**: remove the job's records (not the branch). |
 | R-032 | **Pause all** (UI and `xherd pause --all`): a kill switch that pauses every live job at once (§13). |
+| R-050 | **Continue as a new job** (done or cancelled jobs only; the user, never an agent, autonomy or a paired device): start a new job in the `auto` flow from the old one. It takes the old repository, ticket, runtime, driver, tool permission, model, default agent and autonomy, starts on the old branch (or the repository's default base on request) and receives the old `memory.md` in its worktree, with a note in its first command saying where the old work is. The old job is not changed and a job is never reopened; the new one records `continuedFrom`. Refused with `not_allowed` (another status), `branch_missing` (the branch is gone, unless the default base is chosen) or `no_workspace` (no repository). When the old worktree was removed (R-030) or has no usable `memory.md`, the job starts without it and the answer carries a warning. There is no archive of `.xherd/` yet (R-030 as written is not built), so a removed worktree means no memory. |
 
 ### 5.7 No-workflow and folder jobs
 
