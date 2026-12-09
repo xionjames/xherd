@@ -188,7 +188,8 @@
         {#if agent.blockReason === 'git access'}
           <a class="btn gate lg" href={href('/settings', { tab: 'git' })}>Fix git access</a>
         {/if}
-        <a class="btn gate lg" href={href(`/jobs/${agent.name}`, { s: 'terminal' })}><Icon name="term" />Open the terminal</a>
+        <a class="btn gate lg" href={href(`/jobs/${agent.name}`, { s: 'terminal' })}>
+          <Icon name="term" />{agent.driver === 'acp' ? 'Open the chat' : 'Open the terminal'}</a>
       {/if}
       {#if approvable && !reviewing}
         <a class="btn gate lg" href={reviewHref}><Icon name={reviewTab === 'spec' ? 'doc' : reviewTab === 'pr' ? 'pr' : 'diff'} />{openLabel}</a>

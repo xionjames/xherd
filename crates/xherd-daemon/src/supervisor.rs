@@ -43,6 +43,8 @@ pub enum SupMsg {
         crate::actor::PermRequest,
         oneshot::Sender<Option<xherd_core::chat::PermOption>>,
     ),
+    /// An ACP session's update or prompt end, for a job's chat (R6).
+    Acp(String, crate::actor::AcpEvent),
     /// Live session names from the driver (R-011).
     Reconcile(Vec<String>, bool),
     /// A saved agent's `maxLiveJobs` (R16); `None` once the agent is gone.
@@ -117,6 +119,12 @@ impl SupervisorHandle {
             .send(SupMsg::Permission(job_id.to_string(), req, tx))
             .ok()?;
         rx.await.ok().flatten()
+    }
+
+    /// What an ACP session sent for a job's chat (R6); dropped when the job
+    /// is unknown.
+    pub fn acp_update(&self, job_id: &str, ev: crate::actor::AcpEvent) {
+        let _ = self.tx.send(SupMsg::Acp(job_id.to_string(), ev));
     }
 
     pub fn tick(&self, t: TickKind) {
@@ -321,6 +329,11 @@ impl Supervisor {
                     let _ = reply.send(None);
                 }
             },
+            SupMsg::Acp(id, ev) => {
+                if let Some(e) = self.agents.get(&id) {
+                    let _ = e.tx.send(Msg::Acp(ev));
+                }
+            }
             SupMsg::Tick(t) => {
                 for e in self.agents.values() {
                     let _ = e.tx.send(Msg::Tick(t));

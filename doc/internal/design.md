@@ -192,7 +192,7 @@ trait Driver {
 | Driver | Start | Send | Status | View |
 |---|---|---|---|---|
 | `terminal` (v1) | `tmux new-session -d -s <name> -c <dir> -e XHERD_*=… <argv>` | `send-keys -l` + Enter (extra Enters per runtime) | runtime hooks, `report`, XAP, screen rules | xterm.js over PTY |
-| `acp` (post-v1) | spawn the runtime's ACP agent with stdio pipes, as the ACP client | `session/prompt` | ACP session updates + XAP | transcript; permission requests as buttons |
+| `acp` (#231) | spawn the runtime's ACP agent with stdio pipes, as the ACP client | `session/prompt` | ACP session updates + XAP | transcript; permission requests as buttons |
 
 Terminal runtime specifics (data in the runtime plugin's `data.terminal`):
 
@@ -203,10 +203,11 @@ Terminal runtime specifics (data in the runtime plugin's `data.terminal`):
 
 ACP specifics:
 
-- **Survive daemon restarts**: the ACP process is started inside a tmux window through a small relay (`xherd acp-relay`) that connects its stdio to a Unix socket; the daemon reconnects to the socket after a restart. Without the relay, the session is resumed with ACP `session/load` where the adapter supports it (**verify** per adapter), else a fresh session.
-- **Permissions**: `session/request_permission` → `blocked` with the tool call shown; the answer goes back on the same request.
-- **Client capabilities**: xherd offers no file-system or terminal capabilities to the job in v1; the job uses its own tools in the worktree, as with the terminal driver.
-- **Take over in terminal**: stop the ACP process and resume the same runtime session with the terminal driver where the runtime shares session ids between its CLI and its SDK (**verify** for Claude Code).
+- **Built (#231, opencode)**: `AcpDriver` (`xherd-daemon/src/acp.rs`) spawns `data.acp.command` in the worktree with the job's environment (process group, killed on stop) and speaks JSON-RPC over its stdio; `MuxDriver` picks it or the terminal driver by `JobCtx.driver`. `initialize` offers no client capabilities; `fs/*` and `terminal/*` requests are refused (-32601). The driver synthesizes the reports the hooks give a terminal job (`session-start`, `user-prompt-submit`, `post-tool-use`, `stop` at the end of `session/prompt`), so the actor's state machine is unchanged, and sends `session/update` to the chat through `Msg::Acp` (`chat::Mapper` for ACP). `interrupt` is `session/cancel`; `send_keys` is refused and `capture` is empty, so screen rules and the screen tick do nothing for it.
+- **Restarts and resume**: no relay was built. The agent process dies with the daemon; the saved `Job.session` is passed as `JobCtx.resume` and the driver tries `session/load` (when `loadSession` is offered; replayed updates are dropped), else `session/new`. The same holds after a pause and when the permission mode is rebuilt.
+- **Permissions**: `session/request_permission` becomes a `PermRequest` and a `Waiting` card as for Claude Code (§4.3), answered with the chosen `optionId` (cancelled when none, on timeout or on a restart). The mode (`ask|edits|auto|all`) is `data.acp.permissionModes` env/args; `all` only in the sandbox.
+- **Driver choice and limits**: `Job.driver` is set at creation (`new::driver_for`: request, profile `drivers`, config `defaultDrivers`, `terminal`). Refused: the container (`acp_unsupported`; the daemon cannot spawn the agent as the agents' user there yet), baked agents, a runtime without `data.acp` (`acp_unavailable`). An ACP job writes no runtime hook file (the push guard stays), ignores the model, has no live TUI and no take-over by hand, and its terminal websocket answers `acp_no_terminal` (409).
+- **Not built**: the `xherd acp-relay` tmux relay, "Take over in terminal", `GET /ws/acp/:id` (the chat uses `/ws/chat`), Settings for `defaultDrivers`, a generic `acp` runtime.
 
 ### 4.2 Runners
 
@@ -802,6 +803,7 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [ ] Stage hooks (R-401…R-404): `pre.<role>`, `post.<role>`, `gate.<role>`, `pr.opened`, `pr.merged`, `job.created` declared by profiles and pack `stageHooks`; kinds command, job, builtin
   - [x] Repo profiles, first slice (branch `m5-profiles`): `profiles` table, CRUD/import/export API, Settings → Repo profiles; matched by remote URL then path; base branch, autonomy, `sensitivePaths`, `maxDiffLines`, per-job token budget, test command tripwire (R-115) and repo instructions, each falling back to the global setting
   - [ ] Profile fields still to build: commands, untracked-file copy (R-005a), `toolchain:`/`setup:` (R-654), runtime/model per step, plugin setting overrides, stage hooks, spec folder mode, colour, default flow/pack, ticket prefix, tool permissions, per-profile daily budget and cost estimate
+  - [x] Pre-approved MCP tools (#292): `mcpTools` on `AgentDef` and `Profile`, `data.terminal.mcpAllow`, written at each session start (`apply_mcp_allow`, sidecar `.xherd/mcp-allow.json`), `Job.mcp_warning`
   - [x] opencode runtime (branch `runtime-opencode`; runtime chosen per job, profile, `defaultRuntime`)
   - [x] Codex runtime (branch `runtime-codex`; skills, hooks, TOML trust; unit tests and hook/skill/resume behaviour checked against Codex 0.167 without model turns, not yet run end to end)
   - [x] Pi runtime (prompt templates, `pi-extension` hook file with the permission modes in the extension, pinned standalone release; checked against Pi 1.5.2 docs and source without model turns, not yet run end to end)
@@ -821,7 +823,7 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [ ] Budgets per profile and a cost estimate (token budgets are global since M4)
   - [ ] `never` autonomy
 - [ ] **Later**
-  - [ ] ACP driver
+  - [x] ACP driver for opencode (#231, §4.1): `data.acp`, `Job.driver`, chat with permission cards, host only. Open: relay, take-over, generic ACP runtimes
   - [x] Chat view (terminal driver, #202, §4.3): transcript follower, event log, `/ws/chat`, permission hook round trip, question cards, Appearance settings. Checked against a real Claude Code
   - [ ] Server/Kubernetes
   - [ ] Electron app
@@ -860,6 +862,7 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
 | D24 | Git hosts are bound to a provider (a `host` plugin) that supplies the API, the credential helper, the login, the doctor's API checks and its own install; transport stays in core per hostname; issues stay with trackers (revises D19, R-689…R-693) | Proposed |
 | D25 | "Agent" is a saved, versioned setup; what ran before under that name is a "job". Jobs keep a snapshot of their agent (the actor never reads the `agents` table); profiles are ceilings; agents only tighten guardrails; memory has three levels (job, agent, repo) each changed by an accepted proposal; skills are copied per job from a library (#141, R-035…R-040) | Accepted |
 | D26 | An agent is a persona (no repository, base branch or workflow); a workflow's stages are assigned to agents (`flow_assignments`, edited on a Flows page), a stage with none keeps the previous stage's agent; the job snapshots every agent it uses at creation and switches at each stage start; one runtime per job until R-025; an agent may name a fallback runtime for creation; the task→agent link was considered and dropped (#141, R-041…R-049) | Accepted |
+| D27 | A finished job is never reopened: `Daemon::continue_job` starts a new job (`new_job` with `NewJob.continues`, daemon-only) on the old branch, in the `auto` flow, with the old `memory.md` copied. `Job.continued_from` is a field of the job's JSON (no migration, no column); the "continued by" side is derived in the UI from the jobs list. The old job gets only a `user.continue` event. `Job.pr_base` keeps the old job's own target (`pr_base` or `base`) so the pull request does not target the old branch. Known gap: `finish_local` merges into `Job.base`, which for a continuing job is the old branch | Accepted |
 
 ### D24 in detail (proposed)
 

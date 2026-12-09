@@ -24,7 +24,7 @@ use xherd_daemon::support::{
     DEVICE_IDLE_DAYS, SCOPE_HOOKS, SCOPE_XAP, SESSION_DAYS, TOKEN_AGENT, TOKEN_DEVICE, TOKEN_JOB,
     TOKEN_SESSION, TOKEN_USER,
 };
-use xherd_daemon::{ActionError, Daemon, PermRequest, UserAction, hash_token};
+use xherd_daemon::{ActionError, ContinueReq, Daemon, PermRequest, UserAction, hash_token};
 
 mod chat;
 mod term;
@@ -103,6 +103,10 @@ pub fn router(d: Daemon) -> Router {
             get(get_viewed).post(post_viewed),
         )
         .route("/api/v1/jobs/{id}/open-targets", get(open_targets))
+        .route(
+            "/api/v1/jobs/{id}/open-files",
+            axum::routing::post(open_files),
+        )
         // Job actions (R28). Static paths before the catch-all below.
         .route("/api/v1/jobs/{id}/actions", get(actions_get))
         .route("/api/v1/jobs/{id}/profile-draft", get(profile_draft))
@@ -140,6 +144,7 @@ pub fn router(d: Daemon) -> Router {
             post(permission_answer),
         )
         .route("/api/v1/jobs/{id}/questions/{qid}", post(question_answer))
+        .route("/api/v1/jobs/{id}/continue", post(continue_job))
         .route("/api/v1/jobs/{id}/{action}", post(agent_action))
         .route("/api/v1/open-in", get(open_in_view))
         .route(
@@ -345,12 +350,16 @@ impl From<ActionError> for ApiError {
             | "runtime_unusable" | "runtime_hooks" | "unknown_pack" | "unknown_runtime"
             | "bad_model" | "model_unavailable" | "bad_agent" | "unknown_stage" | "bad_skill"
             | "bad_memory" | "unknown_skill" | "bad_fallback" | "bad_assignment"
-            | "mixed_runtime" => StatusCode::UNPROCESSABLE_ENTITY,
+            | "mixed_runtime" | "acp_unsupported" | "acp_unavailable" => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             "unknown_agent" | "no_such_skill" | "action_unknown" => StatusCode::NOT_FOUND,
-            "chat_unsupported" => StatusCode::CONFLICT,
+            "chat_unsupported" | "acp_no_terminal" => StatusCode::CONFLICT,
             "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" | "bad_host"
             | "bad_cleanup" => StatusCode::BAD_REQUEST,
-            "plugin_install_off" | "steer_only" | "device_limit" => StatusCode::FORBIDDEN,
+            "plugin_install_off" | "steer_only" | "device_limit" | "local_only" => {
+                StatusCode::FORBIDDEN
+            }
             "unknown_plugin" => StatusCode::NOT_FOUND,
             "bad_plugin_source"
             | "bad_plugin_folder"
@@ -363,7 +372,7 @@ impl From<ActionError> for ApiError {
             "no_such_doc" | "no_such_file" => StatusCode::NOT_FOUND,
             "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
             "not_an_image" => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "io" | "git" | "install" => StatusCode::INTERNAL_SERVER_ERROR,
+            "io" | "git" | "install" | "open_failed" => StatusCode::INTERNAL_SERVER_ERROR,
             "store" | "driver" | "ledger" | "flow" => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::CONFLICT,
         };
@@ -906,6 +915,9 @@ async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
                 let chat = xherd_plugin::runtime::Terminal::of(&p.manifest)
                     .is_ok_and(|t| t.chat.is_some());
                 info["chat"] = json!(chat);
+                // The runtime can be driven over ACP (`data.acp`): New job offers the driver.
+                info["acp"] =
+                    json!(xherd_plugin::runtime::Acp::of(&p.manifest).is_ok_and(|a| a.is_some()));
                 if chat {
                     info["slashCommands"] = slash_commands(&d, p.name());
                 }
@@ -1112,6 +1124,43 @@ async fn new_job(
     req.by_device = device_name(&d, &steer).await?;
     let agent = d.new_job(req).await?;
     Ok((StatusCode::CREATED, Json(json!({"job": agent}))))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ContinueBody {
+    name: Option<String>,
+    prompt: Option<String>,
+    flow: Option<String>,
+    #[serde(default)]
+    from_default_base: bool,
+}
+
+/// `POST /api/v1/jobs/{id}/continue` (#266): a new job that continues a done
+/// or cancelled one. The user only: `User` refuses agents and paired devices.
+async fn continue_job(
+    _: User,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+    body: Option<Json<ContinueBody>>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let b = body.map(|Json(b)| b).unwrap_or_default();
+    let (job, warning) = d
+        .continue_job(
+            &id,
+            ContinueReq {
+                name: b.name,
+                prompt: b.prompt,
+                flow: b.flow,
+                from_default_base: b.from_default_base,
+            },
+        )
+        .await?;
+    let mut out = json!({"job": job});
+    if let Some(w) = warning {
+        out["warning"] = json!(w);
+    }
+    Ok((StatusCode::CREATED, Json(out)))
 }
 
 /// Repositories the New agent screen offers (earlier agents', xherd's clones).
@@ -1841,11 +1890,52 @@ async fn fix_check(
 // ---- open in ---------------------------------------------------------------------
 
 async fn open_targets(
-    _: User,
+    auth: Auth,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"targets": d.open_targets(&id).await?})))
+    if matches!(auth, Auth::Device { .. }) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "steer_only",
+            "a paired device may not do this",
+        ));
+    }
+    let local = matches!(auth, Auth::Local);
+    Ok(Json(json!({"targets": d.open_targets(&id, local).await?})))
+}
+
+/// Shows the job's worktree in the OS file manager: only for a request made
+/// from this computer (a bearer token proves a credential, not the address),
+/// never for a paired device.
+async fn open_files(
+    auth: Auth,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    if matches!(auth, Auth::Device { .. }) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "steer_only",
+            "a paired device may not do this",
+        ));
+    }
+    if !matches!(auth, Auth::Local) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "local_only",
+            "the file manager opens only from the computer that runs xherd",
+        ));
+    }
+    match d.open_files(&id).await {
+        Err(e) if e.code == "native_only" => {
+            Err(ApiError::new(StatusCode::FORBIDDEN, e.code, e.message))
+        }
+        r => {
+            r?;
+            Ok(Json(json!({"ok": true})))
+        }
+    }
 }
 
 /// Settings → Open in (R-706): the link entries and the handler's state.

@@ -1,7 +1,7 @@
 // HTTP calls to the daemon. Local browsers are trusted by address (design §7.2),
 // so no token is sent.
 
-import type { InstalledPlugin, PluginCatalog, PluginPreview, PluginsList, PluginUpdatePreview, UploadResult } from './types';
+import type { InstalledPlugin, Job, PluginCatalog, PluginPreview, PluginsList, PluginUpdatePreview, UploadResult } from './types';
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -144,6 +144,10 @@ export const devices = () => get<{ devices: DeviceInfo[] }>('/devices').then((r)
 /** Revokes a device and closes its websockets. */
 export const revokeDevice = (id: string) => del<unknown>(`/devices/${encodeURIComponent(id)}`);
 /** Rotates the user token: every device, session and the old token are revoked. The answer never carries the token. */
+/** Starts a new auto-flow job from a done or cancelled one (`xherd continue`); `warning` says what was not carried over. */
+export const continueJob = (id: string, body: { name?: string; prompt?: string; flow?: string; fromDefaultBase?: boolean } = {}) =>
+  post<{ job: Job; warning?: string }>(`/jobs/${encodeURIComponent(id)}/continue`, body);
+
 export const rotateUserToken = () => post<{ ok: boolean }>('/user-token/rotate');
 /** Redeems a pairing code from the phone (a proxied request with no credential); the daemon answers with the device cookie. A wrong code is `ApiError` `bad_code`. */
 export const redeemPair = (code: string, name: string) => post<{ ok: boolean }>('/pair', { code, name });

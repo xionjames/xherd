@@ -23,11 +23,13 @@
 
   // Chat / Terminal (#202 R7): only for a runtime with a chat view. Both show
   // the same session; the choice is kept per job in this browser.
-  const hasChat = $derived(!!app.state?.plugins.find((p) => p.name === agent.runtime)?.chat);
+  // An ACP job has no terminal at all: the chat is its only view, with no switch.
+  const acp = $derived(agent.driver === 'acp');
+  const hasChat = $derived(acp || !!app.state?.plugins.find((p) => p.name === agent.runtime)?.chat);
   const configView = $derived((app.state?.config.ui as { jobView?: unknown } | undefined)?.jobView);
   const view = $derived(viewOf(id, hasChat, configView));
   // A paired device has no terminal (steering rights only): it always gets the chat.
-  const chat = $derived(hasChat && (app.device || view === 'chat'));
+  const chat = $derived(hasChat && (acp || app.device || view === 'chat'));
 
   let text = $state('');
   let busy = $state(false);
@@ -58,7 +60,7 @@
 </script>
 
 <div class="stack">
-  {#if hasChat && !app.device}
+  {#if hasChat && !acp && !app.device}
     <div class="row">
       <button class="btn ghost sm" onclick={() => chooseView(id, chat ? 'terminal' : 'chat')}>
         {chat ? 'Open the terminal' : 'Open the chat'}
@@ -92,7 +94,11 @@
       </div>
       <span class="hint">Enter sends, Shift+Enter starts a new line.</span>
     </form>
-  {:else if !chat}
+  {:else if chat}
+    {#if agent.status === 'queued'}
+      <Callout tone="info">No session: the agent is queued. It starts when a slot is free.</Callout>
+    {/if}
+  {:else}
     <section class="term" aria-label="Terminal">
       <div class="scr c-dim">No session: the agent is {agent.status}.{agent.status === 'queued' ? ' It starts when a slot is free.' : ''}</div>
     </section>

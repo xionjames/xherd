@@ -3,7 +3,7 @@
   "kind": "runtime",
   "version": "0.1.0",
   "label": "opencode",
-  "description": "The opencode CLI in a tmux session (terminal driver).",
+  "description": "The opencode CLI in a tmux session (terminal driver), or driven over ACP (`opencode acp`).",
   "data": {
     "terminal": {
       "launch": [
@@ -100,6 +100,34 @@
           "output": "output",
           "cacheWrite": "/cache/write",
           "cacheRead": "/cache/read"
+        }
+      }
+    },
+    "acp": {
+      "command": [
+        "opencode",
+        "acp"
+      ],
+      "permissionModes": {
+        "ask": {
+          "env": {
+            "OPENCODE_PERMISSION": "{\"*\":\"ask\",\"read\":\"allow\",\"glob\":\"allow\",\"grep\":\"allow\",\"list\":\"allow\",\"lsp\":\"allow\",\"todoread\":\"allow\",\"todowrite\":\"allow\",\"edit\":\"ask\",\"bash\":\"ask\",\"webfetch\":\"ask\",\"websearch\":\"ask\",\"task\":\"ask\",\"external_directory\":\"ask\",\"doom_loop\":\"ask\"}"
+          }
+        },
+        "edits": {
+          "env": {
+            "OPENCODE_PERMISSION": "{\"*\":\"ask\",\"read\":\"allow\",\"glob\":\"allow\",\"grep\":\"allow\",\"list\":\"allow\",\"lsp\":\"allow\",\"todoread\":\"allow\",\"todowrite\":\"allow\",\"edit\":\"allow\",\"bash\":\"ask\",\"webfetch\":\"ask\",\"websearch\":\"ask\",\"task\":\"ask\",\"external_directory\":\"ask\",\"doom_loop\":\"ask\"}"
+          }
+        },
+        "auto": {
+          "env": {
+            "OPENCODE_PERMISSION": "{\"*\":\"allow\",\"read\":\"allow\",\"glob\":\"allow\",\"grep\":\"allow\",\"list\":\"allow\",\"lsp\":\"allow\",\"todoread\":\"allow\",\"todowrite\":\"allow\",\"edit\":\"allow\",\"bash\":\"allow\",\"webfetch\":\"allow\",\"websearch\":\"allow\",\"task\":\"allow\",\"external_directory\":\"ask\",\"doom_loop\":\"ask\"}"
+          }
+        },
+        "all": {
+          "env": {
+            "OPENCODE_PERMISSION": "{\"*\":\"allow\",\"read\":\"allow\",\"glob\":\"allow\",\"grep\":\"allow\",\"list\":\"allow\",\"lsp\":\"allow\",\"todoread\":\"allow\",\"todowrite\":\"allow\",\"edit\":\"allow\",\"bash\":\"allow\",\"webfetch\":\"allow\",\"websearch\":\"allow\",\"task\":\"allow\",\"external_directory\":\"allow\",\"doom_loop\":\"allow\"}"
+          }
         }
       }
     }

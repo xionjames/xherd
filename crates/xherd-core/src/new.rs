@@ -60,6 +60,10 @@ pub struct NewJob {
     /// Runtime plugin; default: the profile's, else the setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
+    /// How the runtime is driven; default: the profile's for that runtime,
+    /// else the setting's (`defaultDrivers`), else `terminal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<crate::job::Driver>,
     /// Model for the runtime; default: the profile's for that runtime, else
     /// the setting's (`runtimeModels`), else the runtime's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,6 +81,10 @@ pub struct NewJob {
     /// JSON: the API handler fills it from the multipart parts.
     #[serde(skip)]
     pub files: Vec<NewFile>,
+    /// The finished job this one continues. Never read from a request: only
+    /// `Daemon::continue_job` sets it.
+    #[serde(skip)]
+    pub continues: Option<Continues>,
 }
 
 /// One file attached to a new job: a plain file name and its content.
@@ -84,6 +92,37 @@ pub struct NewJob {
 pub struct NewFile {
     pub name: String,
     pub bytes: Vec<u8>,
+}
+
+/// What a new job takes from the done or cancelled job it continues.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Continues {
+    /// Id of the old job.
+    pub job_id: String,
+    /// Name of the old job.
+    pub name: String,
+    /// The old job's `memory.md`, when it could be read.
+    pub memory: Option<String>,
+}
+
+/// The name of a job that continues `old`: its stem plus `-2`, `-3`… (the
+/// first one `taken` does not refuse), kept within the name's length limit.
+pub fn continue_name(old: &str, taken: impl Fn(&str) -> bool) -> String {
+    let stem = match old.rsplit_once('-') {
+        Some((s, n)) if !s.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+            s
+        }
+        _ => old,
+    };
+    (2u32..)
+        .map(|n| {
+            let suffix = format!("-{n}");
+            let room = 41 - suffix.len();
+            let cut = &stem[..stem.len().min(room)];
+            format!("{}{suffix}", cut.trim_end_matches('-'))
+        })
+        .find(|c| !taken(c))
+        .expect("an unbounded range has a free name")
 }
 
 pub const FLOW_NONE: &str = "none";
@@ -304,6 +343,20 @@ static PART: LazyLock<Regex> =
 static HOST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9.-]*$").unwrap());
 
 /// A remote URL rather than a path: `scheme://…` or scp-like `user@host:path`.
+/// The driver of a new job's `runtime`: the request, then the profile's
+/// `drivers`, then the config's `defaultDrivers`, then `terminal`.
+pub fn driver_for(
+    requested: Option<crate::job::Driver>,
+    profile: Option<&crate::profile::Profile>,
+    config: &crate::config::Config,
+    runtime: &str,
+) -> crate::job::Driver {
+    requested
+        .or(profile.and_then(|p| p.drivers.get(runtime).copied()))
+        .or(config.default_drivers.get(runtime).copied())
+        .unwrap_or_default()
+}
+
 pub fn is_url(repo: &str) -> bool {
     repo.contains("://") || SCP.is_match(repo)
 }
@@ -523,10 +576,12 @@ mod tests {
             autonomy: None,
             permission_mode: None,
             runtime: None,
+            driver: None,
             model: None,
             new_project: None,
             by_device: None,
             files: Vec::new(),
+            continues: None,
         }
     }
 
@@ -544,6 +599,63 @@ mod tests {
         let back: NewJob = serde_json::from_str(&json).unwrap();
         assert!(back.files.is_empty());
         assert!(serde_json::from_str::<NewJob>(r#"{"files":[]}"#).is_err());
+    }
+
+    #[test]
+    fn continue_name_adds_or_bumps_the_suffix() {
+        assert_eq!(continue_name("login", |_| false), "login-2");
+        assert_eq!(continue_name("login-2", |_| false), "login-2");
+        assert_eq!(continue_name("login-2", |n| n == "login-2"), "login-3");
+        assert_eq!(
+            continue_name("login", |n| n == "login-2" || n == "login-3"),
+            "login-4"
+        );
+        assert_eq!(continue_name("2024", |_| false), "2024-2");
+    }
+
+    #[test]
+    fn continue_name_of_a_long_stem_still_passes_the_name_check() {
+        let old = "a".repeat(41);
+        let n = continue_name(&old, |_| false);
+        assert_eq!(n.len(), 41);
+        assert!(n.ends_with("-2"));
+        check_name(&n).unwrap();
+        let hyphen = format!("{}-b", "a".repeat(38));
+        let n = continue_name(&hyphen, |c| c.len() > 41);
+        check_name(&n).unwrap();
+        assert!(!n.contains("--"));
+    }
+
+    #[test]
+    fn continues_is_never_read_from_json() {
+        let r: NewJob = serde_json::from_str(r#"{"repo":"/r"}"#).unwrap();
+        assert_eq!(r.continues, None);
+        assert!(serde_json::from_str::<NewJob>(r#"{"repo":"/r","continues":{}}"#).is_err());
+    }
+
+    #[test]
+    fn the_driver_follows_request_profile_config_then_terminal() {
+        use crate::job::Driver::{Acp, Terminal};
+        let mut cfg = crate::config::Config::default();
+        assert_eq!(driver_for(None, None, &cfg, "opencode"), Terminal);
+        cfg.default_drivers.insert("opencode".into(), Acp);
+        assert_eq!(driver_for(None, None, &cfg, "opencode"), Acp);
+        assert_eq!(driver_for(None, None, &cfg, "codex"), Terminal);
+        let mut p = crate::profile::Profile::default();
+        p.drivers.insert("opencode".into(), Terminal);
+        assert_eq!(driver_for(None, Some(&p), &cfg, "opencode"), Terminal);
+        assert_eq!(driver_for(Some(Acp), Some(&p), &cfg, "opencode"), Acp);
+    }
+
+    #[test]
+    fn a_job_without_a_driver_loads_as_terminal_and_acp_round_trips() {
+        let mut j = Job::new("a", 0);
+        assert!(!serde_json::to_string(&j).unwrap().contains("driver"));
+        let back: Job = serde_json::from_str(&serde_json::to_string(&j).unwrap()).unwrap();
+        assert_eq!(back.driver, crate::job::Driver::Terminal);
+        j.driver = crate::job::Driver::Acp;
+        let s = serde_json::to_string(&j).unwrap();
+        assert!(s.contains(r#""driver":"acp""#));
     }
 
     #[test]

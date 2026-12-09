@@ -81,6 +81,19 @@ pub struct Terminal {
     /// runtime has no Chat view.
     #[serde(default)]
     pub chat: Option<Chat>,
+    /// How an allowed MCP tool is written in the hook file's
+    /// `permissions.allow` (R6); without it the runtime cannot be given a
+    /// job's `mcpTools` and a job that has some gets a warning (R5).
+    #[serde(default)]
+    pub mcp_allow: Option<McpAllow>,
+}
+
+/// `data.terminal.mcpAllow`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpAllow {
+    /// One `permissions.allow` entry, `{name}` once: the MCP tool's full name.
+    pub rule: String,
 }
 
 /// `data.terminal.chat`: the source of the Chat view's events (R1).
@@ -107,6 +120,7 @@ pub enum ChatSource {
 #[serde(rename_all = "kebab-case")]
 pub enum ChatFormat {
     ClaudeJsonl,
+    CodexJsonl,
 }
 
 /// The `hooks.events` value that makes `merge_hooks` write the blocking
@@ -749,6 +763,75 @@ pub struct Allow {
     pub read_dirs: Vec<String>,
 }
 
+/// The checks every permission-mode table passes, `data.terminal`'s and
+/// `data.acp`'s alike: known modes, explicit flags, plain variable names.
+fn check_modes(name: &str, modes: &BTreeMap<String, ModeArgs>) -> Result<(), String> {
+    for (mode, a) in modes {
+        if !PERMISSION_MODES.contains(&mode.as_str()) {
+            return Err(format!(
+                "runtime {name}: unknown permission mode {mode:?} (modes: {})",
+                PERMISSION_MODES.join(", ")
+            ));
+        }
+        if a.args.is_empty() && a.env.is_empty() {
+            return Err(format!(
+                "runtime {name}: permission mode {mode} needs explicit flags (the runtime's default may change)"
+            ));
+        }
+        let plain = |k: &String| {
+            !k.is_empty()
+                && k.chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        };
+        if let Some(k) = a.env.keys().find(|k| !plain(k)) {
+            return Err(format!(
+                "runtime {name}: permission mode {mode}: variable name {k:?} is not A-Z, 0-9, _"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `data.acp` of a runtime plugin: the runtime driven over the Agent Client
+/// Protocol instead of a tmux session (R4). Without it the runtime has no ACP
+/// driver.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Acp {
+    /// The agent's argv (`["opencode", "acp"]`).
+    pub command: Vec<String>,
+    /// Mode name → extra arguments (and variables), as `data.terminal`'s.
+    #[serde(default)]
+    pub permission_modes: BTreeMap<String, ModeArgs>,
+}
+
+impl Acp {
+    /// The runtime's `data.acp`, or `None` when it declares none.
+    pub fn of(m: &Manifest) -> Result<Option<Acp>, String> {
+        let Some(v) = m.data.get("acp") else {
+            return Ok(None);
+        };
+        let a: Acp = serde_json::from_value(v.clone())
+            .map_err(|e| format!("runtime {}: acp: {e}", m.name))?;
+        if a.command.is_empty() {
+            return Err(format!("runtime {}: acp: empty command", m.name));
+        }
+        check_modes(&m.name, &a.permission_modes)?;
+        let terminal = Terminal::of(m)?;
+        if let Some(mode) = a
+            .permission_modes
+            .keys()
+            .find(|k| !terminal.permission_modes.contains_key(*k))
+        {
+            return Err(format!(
+                "runtime {}: acp: permission mode {mode} is not one of the terminal's",
+                m.name
+            ));
+        }
+        Ok(Some(a))
+    }
+}
+
 impl Terminal {
     pub fn of(m: &Manifest) -> Result<Terminal, String> {
         let t: Terminal = m
@@ -762,32 +845,7 @@ impl Terminal {
         if t.launch.is_empty() {
             return Err(format!("runtime {}: empty launch argv", m.name));
         }
-        for (mode, a) in &t.permission_modes {
-            if !PERMISSION_MODES.contains(&mode.as_str()) {
-                return Err(format!(
-                    "runtime {}: unknown permission mode {mode:?} (modes: {})",
-                    m.name,
-                    PERMISSION_MODES.join(", ")
-                ));
-            }
-            if a.args.is_empty() && a.env.is_empty() {
-                return Err(format!(
-                    "runtime {}: permission mode {mode} needs explicit flags (the runtime's default may change)",
-                    m.name
-                ));
-            }
-            let plain = |k: &String| {
-                !k.is_empty()
-                    && k.chars()
-                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-            };
-            if let Some(k) = a.env.keys().find(|k| !plain(k)) {
-                return Err(format!(
-                    "runtime {}: permission mode {mode}: variable name {k:?} is not A-Z, 0-9, _",
-                    m.name
-                ));
-            }
-        }
+        check_modes(&m.name, &t.permission_modes)?;
         if let Some(h) = &t.hooks
             && h.format == HookFormat::OpencodePlugin
             && let Some(e) = h
@@ -833,6 +891,23 @@ impl Terminal {
         }
         if let Some(r) = &t.resume {
             r.check().map_err(|e| format!("runtime {}: {e}", m.name))?;
+        }
+        if let Some(a) = &t.mcp_allow {
+            if a.rule.matches("{name}").count() != 1 {
+                return Err(format!(
+                    "runtime {}: mcpAllow.rule needs {{name}} exactly once",
+                    m.name
+                ));
+            }
+            if t.hooks
+                .as_ref()
+                .is_none_or(|h| h.format != HookFormat::ClaudeSettings)
+            {
+                return Err(format!(
+                    "runtime {}: mcpAllow is only for the Claude settings hook format",
+                    m.name
+                ));
+            }
         }
         if let Some(s) = &t.skills {
             s.check().map_err(|e| format!("runtime {}: {e}", m.name))?;
@@ -1080,6 +1155,64 @@ pub fn merge_hooks(
     Ok(out)
 }
 
+/// The Claude settings file's new content with the job's MCP tools allowed
+/// (R3, R4): the entries `owned_before` (what xherd wrote last time) are
+/// removed, then `rule_format` (`{name}` replaced) is added for each of
+/// `tools` unless already there. Everything else, the user's own entries
+/// included, is kept; an `allow` or `permissions` left empty is dropped.
+/// Invalid JSON is refused, as in `merge_hooks`.
+pub fn set_mcp_allow(
+    existing: Option<&str>,
+    h: &HookFile,
+    rule_format: &str,
+    owned_before: &[String],
+    tools: &[String],
+) -> Result<String, String> {
+    let mut root: Map<String, Value> = match existing.map(str::trim) {
+        None | Some("") => Map::new(),
+        Some(text) => match serde_json::from_str(text) {
+            Ok(Value::Object(m)) => m,
+            Ok(_) => return Err(format!("{} is not a JSON object", h.file)),
+            Err(e) => return Err(format!("{} is not valid JSON: {e}", h.file)),
+        },
+    };
+    let rule = |name: &String| Value::String(rule_format.replace("{name}", name));
+    let owned: Vec<Value> = owned_before.iter().map(rule).collect();
+    let mut allow: Vec<Value> = match root.get("permissions") {
+        None => Vec::new(),
+        Some(Value::Object(p)) => match p.get("allow") {
+            None => Vec::new(),
+            Some(Value::Array(a)) => a.clone(),
+            Some(_) => return Err(format!("{}: permissions.allow is not a list", h.file)),
+        },
+        Some(_) => return Err(format!("{}: \"permissions\" is not an object", h.file)),
+    };
+    allow.retain(|r| !owned.contains(r));
+    for t in tools {
+        let r = rule(t);
+        if !allow.contains(&r) {
+            allow.push(r);
+        }
+    }
+    if allow.is_empty() {
+        if let Some(Value::Object(p)) = root.get_mut("permissions") {
+            p.remove("allow");
+            if p.is_empty() {
+                root.remove("permissions");
+            }
+        }
+    } else {
+        root.entry("permissions")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .expect("checked above")
+            .insert("allow".into(), Value::Array(allow));
+    }
+    let mut out = serde_json::to_string_pretty(&Value::Object(root)).expect("json");
+    out.push('\n');
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1223,13 +1356,74 @@ mod tests {
         tv["resume"].as_object_mut().unwrap().remove("transcripts");
         m.data.insert("terminal".into(), tv);
         assert!(Terminal::of(&m).unwrap_err().contains("chat needs resume"));
-        for name in ["opencode", "codex"] {
-            let m = crate::builtins()
-                .into_iter()
-                .find(|m| m.name == name)
-                .unwrap();
-            assert!(Terminal::of(&m).unwrap().chat.is_none(), "{name}");
-        }
+        let m = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "opencode")
+            .unwrap();
+        assert!(Terminal::of(&m).unwrap().chat.is_none());
+    }
+
+    #[test]
+    fn opencode_declares_acp_and_it_is_checked() {
+        // R4
+        let m = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "opencode")
+            .unwrap();
+        let a = Acp::of(&m).unwrap().unwrap();
+        assert_eq!(a.command, ["opencode", "acp"]);
+        let t = Terminal::of(&m).unwrap();
+        let keys = |m: &BTreeMap<String, ModeArgs>| m.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(keys(&a.permission_modes), keys(&t.permission_modes));
+        assert!(a.permission_modes["all"].args.is_empty());
+        let claude = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "claude-code")
+            .unwrap();
+        assert_eq!(Acp::of(&claude).unwrap(), None);
+
+        let with = |v: Value| {
+            let mut m = m.clone();
+            m.data.insert("acp".into(), v);
+            Acp::of(&m)
+        };
+        let good = m.data["acp"].clone();
+        let mut bad = good.clone();
+        bad["command"] = json!([]);
+        assert!(with(bad).unwrap_err().contains("empty command"));
+        let mut bad = good.clone();
+        bad["extra"] = json!(1);
+        assert!(with(bad).unwrap_err().contains("extra"));
+        let mut bad = good.clone();
+        bad["permissionModes"]["ask"] = json!({});
+        assert!(with(bad).unwrap_err().contains("explicit flags"));
+        let mut bad = good;
+        bad["permissionModes"]["wild"] = json!({"args": ["--x"]});
+        assert!(with(bad).unwrap_err().contains("unknown permission mode"));
+
+        let mut m2 = m.clone();
+        m2.data.get_mut("terminal").unwrap()["permissionModes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("all");
+        assert!(
+            Acp::of(&m2)
+                .unwrap_err()
+                .contains("not one of the terminal's")
+        );
+    }
+
+    #[test]
+    fn chat_is_declared_by_codex() {
+        // R1
+        let m = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "codex")
+            .unwrap();
+        let c = Terminal::of(&m).unwrap().chat.unwrap();
+        assert_eq!(c.source, ChatSource::Transcript);
+        assert_eq!(c.format, ChatFormat::CodexJsonl);
+        assert!(!c.tested_versions.is_empty());
     }
 
     #[test]
@@ -1258,6 +1452,118 @@ mod tests {
                 .unwrap()
                 .contains("Notification")
         );
+    }
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn allow_of(text: &str) -> Value {
+        serde_json::from_str::<Value>(text).unwrap()["permissions"]["allow"].clone()
+    }
+
+    #[test]
+    fn mcp_allow_adds_the_tools_and_is_idempotent() {
+        let h = claude().hooks.unwrap();
+        let tools = names(&["mcp__canva__export", "mcp__gh__issue"]);
+        let once = set_mcp_allow(None, &h, "{name}", &[], &tools).unwrap();
+        assert_eq!(
+            allow_of(&once),
+            json!(["mcp__canva__export", "mcp__gh__issue"])
+        );
+        let twice = set_mcp_allow(Some(&once), &h, "{name}", &tools, &tools).unwrap();
+        assert_eq!(once, twice);
+        let again = set_mcp_allow(Some(&once), &h, "{name}", &[], &tools).unwrap();
+        assert_eq!(once, again);
+    }
+
+    #[test]
+    fn mcp_allow_keeps_the_users_entries_and_removes_only_what_xherd_wrote() {
+        let h = claude().hooks.unwrap();
+        let user = r#"{"hooks": {}, "permissions": {"allow": ["Bash(ls)", "mcp__mine__x", "mcp__old__y"], "deny": ["Bash(rm *)"]}}"#;
+        let out = set_mcp_allow(
+            Some(user),
+            &h,
+            "{name}",
+            &names(&["mcp__old__y"]),
+            &names(&["mcp__new__z"]),
+        )
+        .unwrap();
+        assert_eq!(
+            allow_of(&out),
+            json!(["Bash(ls)", "mcp__mine__x", "mcp__new__z"])
+        );
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["permissions"]["deny"], json!(["Bash(rm *)"]));
+        assert!(v["hooks"].is_object());
+    }
+
+    #[test]
+    fn mcp_allow_with_no_tools_drops_the_empty_allow() {
+        let h = claude().hooks.unwrap();
+        let owned = names(&["mcp__a__b"]);
+        let written = set_mcp_allow(None, &h, "{name}", &[], &owned).unwrap();
+        let out = set_mcp_allow(Some(&written), &h, "{name}", &owned, &[]).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({}));
+        // A user's list that stays non-empty is kept.
+        let user = r#"{"permissions": {"allow": ["Bash(ls)", "mcp__a__b"]}}"#;
+        let out = set_mcp_allow(Some(user), &h, "{name}", &owned, &[]).unwrap();
+        assert_eq!(allow_of(&out), json!(["Bash(ls)"]));
+    }
+
+    #[test]
+    fn mcp_allow_refuses_bad_json_and_uses_the_rule_template() {
+        let h = claude().hooks.unwrap();
+        let t = names(&["mcp__a__b"]);
+        assert!(set_mcp_allow(Some("{oops"), &h, "{name}", &[], &t).is_err());
+        assert!(set_mcp_allow(Some("[]"), &h, "{name}", &[], &t).is_err());
+        assert!(set_mcp_allow(Some(r#"{"permissions": 1}"#), &h, "{name}", &[], &t).is_err());
+        assert!(
+            set_mcp_allow(
+                Some(r#"{"permissions": {"allow": 1}}"#),
+                &h,
+                "{name}",
+                &[],
+                &t
+            )
+            .is_err()
+        );
+        let out = set_mcp_allow(None, &h, "Tool({name})", &[], &t).unwrap();
+        assert_eq!(allow_of(&out), json!(["Tool(mcp__a__b)"]));
+    }
+
+    #[test]
+    fn only_claude_code_declares_mcp_allow() {
+        assert_eq!(claude().mcp_allow.unwrap().rule, "{name}");
+        for name in ["opencode", "codex", "pi"] {
+            let m = crate::builtins()
+                .into_iter()
+                .find(|m| m.name == name)
+                .unwrap();
+            assert!(Terminal::of(&m).unwrap().mcp_allow.is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn mcp_allow_manifest_is_checked() {
+        let mut m = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "claude-code")
+            .unwrap();
+        let set = |m: &mut Manifest, v: Value| m.data.get_mut("terminal").unwrap()["mcpAllow"] = v;
+        set(&mut m, json!({"rule": "Tool()"}));
+        assert!(Terminal::of(&m).unwrap_err().contains("{name}"));
+        set(&mut m, json!({"rule": "{name}{name}"}));
+        assert!(Terminal::of(&m).unwrap_err().contains("{name}"));
+        set(&mut m, json!({"rule": "{name}", "extra": 1}));
+        assert!(Terminal::of(&m).is_err());
+        m.data
+            .get_mut("terminal")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("mcpAllow");
+        assert!(Terminal::of(&m).unwrap().mcp_allow.is_none());
     }
 
     #[test]

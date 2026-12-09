@@ -56,6 +56,13 @@
           "Stop": "stop"
         }
       },
+      "chat": {
+        "source": "transcript",
+        "format": "codex-jsonl",
+        "testedVersions": [
+          "0.167.2"
+        ]
+      },
       "trust": {
         "file": "${CODEX_HOME:-~/.codex}/config.toml",
         "format": "toml",

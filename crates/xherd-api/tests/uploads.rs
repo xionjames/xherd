@@ -104,10 +104,12 @@ async fn setup() -> T {
             autonomy: None,
             permission_mode: None,
             runtime: None,
+            driver: None,
             model: None,
             new_project: None,
             by_device: None,
             files: Vec::new(),
+            continues: None,
         })
         .await
         .unwrap();

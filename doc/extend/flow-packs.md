@@ -81,6 +81,7 @@ A pack other than `xherd` comes from a [flow plugin](plugins.md#workflow-plugins
 - **Pack names.** `xherd` and `xherd-*` are reserved for the built-in pack.
 - **`specDir: private`**, and no `schemas` key.
 - **Every command the templates call has a prompt.** Each `{prefix}<name>` in a flow's `start`, a stage's `command`, `next[].run` and `autoApproved`, and in the `commands` map must match a file of `install.<runtime>.commands.from`; every `{{…}}` in a prompt must resolve. A pack that calls a missing command is refused.
+- **Tools.** The plugin may declare `requires` for command-line tools its prompts call (a check in Setup, never blocking; see [Tools a plugin needs](plugins.md#tools-a-plugin-needs-requires)). No other key that runs code is accepted.
 - **Prompts** follow the conventions above; the pack may ship its own `FORMAT.md` (`{{format}}`).
 
 A job picks its pack when it is created (`xherd new --pack`, `POST /jobs` `pack`, the New job form) and keeps it. Plugin packs are installed with the built-in one: at every daemon start and from `xherd install --pack <name>`, for every runtime that is on, with the same edited/obsolete file handling as above (the choices in `/install/review` and `/install/resolve` carry the `pack`). Setup checks show `pack:<pack>/<runtime>` and `pack-files:<pack>/<runtime>` for each plugin pack; they never block (only the built-in pack's check can be required).

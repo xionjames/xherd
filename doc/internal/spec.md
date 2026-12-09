@@ -211,6 +211,7 @@ Statuses: `queued`, `running`, `waiting-input`, `blocked`, `idle`, `parked`, `pa
 | R-030 | **Remove worktree** (done or cancelled jobs only): archive `.xherd/` to `<data>/archive/<repo>/<job>/`, `git worktree remove`, keep the branch. |
 | R-031 | **Delete**: remove the job's records (not the branch). |
 | R-032 | **Pause all** (UI and `xherd pause --all`): a kill switch that pauses every live job at once (§13). |
+| R-050 | **Continue as a new job** (done or cancelled jobs only; the user, never an agent, autonomy or a paired device): start a new job in the `auto` flow from the old one. It takes the old repository, ticket, runtime, driver, tool permission, model, default agent and autonomy, starts on the old branch (or the repository's default base on request) and receives the old `memory.md` in its worktree, with a note in its first command saying where the old work is. The old job is not changed and a job is never reopened; the new one records `continuedFrom`. Refused with `not_allowed` (another status), `branch_missing` (the branch is gone, unless the default base is chosen) or `no_workspace` (no repository). When the old worktree was removed (R-030) or has no usable `memory.md`, the job starts without it and the answer carries a warning. There is no archive of `.xherd/` yet (R-030 as written is not built), so a removed worktree means no memory. |
 
 ### 5.7 No-workflow and folder jobs
 
@@ -492,6 +493,8 @@ Host commands: `pr-for-branch {branch} → {url|null}`, `pr-status {url} → {st
 | R-512 | The driver is chosen per job, per profile or globally (most specific wins); only supported drivers are offered. It applies at the next session start. |
 | R-513 | `terminal`: live terminal in the browser; the user can type into it. |
 | R-514 | `acp`: xherd is the ACP client; prompts are exact messages; the UI shows a transcript; permission requests become `blocked` with Allow / Allow always / Deny (also on phones); "Take over in terminal" resumes the session with the terminal driver where the runtime allows it. |
+
+#231 builds R-511…R-514 for opencode: the manifest key is `data.acp` (`command`, `permissionModes`), the driver is `Job.driver` (`terminal` default, `acp`), chosen by the request, the profile's `drivers`, then config `defaultDrivers`, and fixed at creation (it changes only by a new job, so R-512's "next session start" is not built). An ACP job is host only (`acp_unsupported` in the container or with baked agents), has no terminal (the job's terminal websocket answers `acp_no_terminal` (409); the UI shows only the chat) and its prompts are `session/prompt`. "Take over in terminal" (R-514) is not built. `xherd new --driver` and the New job *Driver* select offer it only for a runtime that declares `data.acp`.
 
 The terminal driver also has a **chat view** (#202), a second reader of the same live session, not the ACP transcript of R-514. It is offered for a runtime whose `data.terminal.chat` is declared (Claude Code first).
 

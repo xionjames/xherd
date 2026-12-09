@@ -84,6 +84,7 @@ by theme; update it together with them.
 - [x] `quick` flow in the built-in pack (#232): implement, one commit gate, ship and the PR rounds, no spec or review; the user can promote it to `feature` (`xherd promote`, never an agent)
 - [x] Jobs on a new project with no repository (#215), PR title and description synced with the host (#233), unpushed commits shown and pushed from the job page, images in Markdown and Changes previews (#214)
 - [x] Flow triage (#238): flow descriptions, the `auto` flow whose triage step picks the flow (`xherd triage pick`, a `flow-pick` gate under `ask`, `xherd pick-flow` and the job page for the user), New job defaults to Auto (triage)
+- [x] Continue a done or cancelled job as a new one (#266, R-050): `xherd continue`, `POST /jobs/{id}/continue`, a button and links on the job page; the new `auto` job starts on the old branch with its `memory.md`. Left: the `.xherd/` archive of R-030, so a job whose worktree was removed continues without memory; `finish_local` merges into the old branch
 - [ ] More flow packs: PR review, research/design; multi-repo tickets
 - [x] `xherd memory propose` and the Shared memory tab (AGENTS.md, #65)
 - [x] Saved agents (#141): versioned setups jobs start from, with a skills library, agent memory and its proposals, suggestions after a finished or repeated job, and backups; "agent" now means the saved setup, a run is a job (design §18, D25)
@@ -160,11 +161,13 @@ by theme; update it together with them.
 - [ ] Mobile access, remaining: the Helm chart (R-672); check Web Push against a real push service
 - [ ] Windows: native binary and WSL2 guidance
 - [x] Chat view (terminal driver, #202, R-515…R-519): Claude Code jobs open in a chat that follows the session transcript, with permission and question cards (chat, Inbox, strip above the Terminal), a composer, and Appearance in Welcome and Settings → General
-- [ ] Chat view for opencode and Codex, and a "needs the terminal" card for other TUI states
-- [ ] ACP driver per runtime, selectable per job
+- [x] Chat view for Codex (#231, transcript, `codex-jsonl`, a *needs the terminal* notice for approvals) and opencode (#231, ACP driver: `data.acp`, `--driver acp`, host only, no terminal)
+- [ ] Chat view: Pi, a "needs the terminal" card for other TUI states, Codex permission and question cards, checking both on real CLIs
+- [ ] ACP driver, remaining: generic `acp` runtime and registry, `acp-relay` and take-over in the terminal, `defaultDrivers` in Settings, container support
 - [ ] Server / Kubernetes deployment; VS Code Remote-SSH entries
 - [ ] Electron desktop app (tray, notifications, built-in host companion)
 - [ ] Panel plugins; per-job containers with egress allowlists; parallel task execution inside one job
+- [x] Pre-approved MCP tools for jobs (#292): `mcpTools` on agents and profiles, written into Claude Code's settings in `edits`/`auto`; a warning for runtimes that cannot take it
 - [ ] `xherd mcp`
 
 ## Verify before relying on it

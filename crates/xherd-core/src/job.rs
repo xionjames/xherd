@@ -41,6 +41,22 @@ pub struct MemoryProposal {
     pub agent: Option<String>,
 }
 
+/// How a job's runtime is driven: in a tmux terminal (default) or through
+/// the Agent Client Protocol, with no terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Driver {
+    #[default]
+    Terminal,
+    Acp,
+}
+
+impl Driver {
+    pub fn is_terminal(&self) -> bool {
+        *self == Driver::Terminal
+    }
+}
+
 /// Who chose the flow of a triaged job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -164,6 +180,9 @@ pub struct Job {
     /// Runtime plugin name (`claude-code` when unset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
+    /// How the runtime is driven; chosen at creation (absent = `terminal`).
+    #[serde(default, skip_serializing_if = "Driver::is_terminal")]
+    pub driver: Driver,
     /// Command to start the next session with (approval of a parked agent, R-028).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_prompt: Option<String>,
@@ -257,6 +276,9 @@ pub struct Job {
     /// The branch the pull request merges into, as the host last said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_base: Option<String>,
+    /// The id of the done or cancelled job this one continues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued_from: Option<String>,
     /// Ids of the PR comments already handled or ignored (R-304).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pr_comments_seen: Vec<String>,
@@ -340,6 +362,11 @@ pub struct Job {
     /// the job page offers to add one or to finish locally.
     #[serde(default, skip_serializing_if = "is_false")]
     pub no_origin: bool,
+    /// Why the job's `mcpTools` were not written to its runtime (the runtime
+    /// cannot take them), shown on the job page and `xherd ls` (issue #292,
+    /// R5). Set and cleared by the actor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_warning: Option<String>,
     /// Permission requests and questions that wait for the user (#202, R23):
     /// what the Inbox and the cards render without the chat socket.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -404,6 +431,7 @@ impl Job {
             base: None,
             profile: None,
             runtime: None,
+            driver: Driver::Terminal,
             next_prompt: None,
             pack: None,
             flow: None,
@@ -448,6 +476,7 @@ impl Job {
             actions_card_dismissed: false,
             port_base: None,
             no_origin: false,
+            mcp_warning: None,
             waiting: Vec::new(),
             review_rounds: 0,
             pr_state: None,
@@ -462,6 +491,7 @@ impl Job {
             pr_reviewers: Vec::new(),
             pr_mergeable: None,
             pr_base: None,
+            continued_from: None,
         }
     }
 
@@ -568,6 +598,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn continued_from_round_trips_and_is_omitted_when_unset() {
+        let mut j = Job::new("j", 1);
+        assert!(
+            serde_json::to_value(&j)
+                .unwrap()
+                .get("continuedFrom")
+                .is_none()
+        );
+        let back: Job = serde_json::from_value(serde_json::to_value(&j).unwrap()).unwrap();
+        assert_eq!(back.continued_from, None);
+        j.continued_from = Some("old-id".into());
+        let v = serde_json::to_value(&j).unwrap();
+        assert_eq!(v["continuedFrom"], "old-id");
+        let back: Job = serde_json::from_value(v).unwrap();
+        assert_eq!(back.continued_from.as_deref(), Some("old-id"));
+    }
+
+    #[test]
     fn triage_pick_round_trips_and_is_omitted_when_unset() {
         let mut j = Job::new("j", 1);
         assert!(serde_json::to_value(&j).unwrap().get("triage").is_none());
@@ -647,6 +695,7 @@ mod tests {
             max_diff_lines: None,
             job_token_budget: None,
             skills: vec![],
+            mcp_tools: vec![],
             memory: None,
             source: None,
         };

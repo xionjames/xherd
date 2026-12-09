@@ -225,6 +225,9 @@
   const canModel = $derived(canChooseModel(app.state?.plugins, runtime));
   const profileModel = $derived(repo.data?.profile?.models?.[runtime]);
   const modelOk = $derived(validModel(f.model));
+  // ACP driver (opt-in): the job has a chat and no terminal. '' = the profile's or Settings' default.
+  let driver = $state<'' | 'terminal' | 'acp'>('');
+  const canAcp = $derived(!!app.state?.plugins.find((p) => p.name === runtime)?.acp);
 
   // What applies when More options stays closed, and where it comes from.
   const cfg = $derived(app.state?.config ?? {});
@@ -322,6 +325,7 @@
     if (own && f.mode) body.permissionMode = f.mode;
     if (own && f.runtime) body.runtime = f.runtime;
     if (own && canModel && f.model.trim()) body.model = f.model.trim();
+    if (own && canAcp && driver) body.driver = driver;
     try {
       const path = agent ? `/agents/${agent.id}/jobs` : '/jobs';
       let r: { job: Job };
@@ -461,6 +465,15 @@
           {#each runtimes(app.state?.plugins) as r (r.name)}<option value={r.name}>{runtimeLabel(r)}</option>{/each}
         </select>
         <span class="hint">The agent runtime that runs in the terminal. Set the default in Settings → Gates &amp; autonomy.</span></label>
+      {#if canAcp}
+        <label class="f">Driver
+          <select bind:value={driver}>
+            <option value="">Default (profile, else Settings)</option>
+            <option value="terminal">Terminal</option>
+            <option value="acp">Chat (ACP)</option>
+          </select>
+          <span class="hint">Chat (ACP) talks to {runtime} directly: the job has a chat and no terminal.</span></label>
+      {/if}
       {#if canModel}
         <label class="f">Model (optional) {#if from('model')}<span class="frm">from agent</span>{/if}
           <ModelInput {runtime} bind:value={f.model} onchange={() => edited('model')} placeholder={profileModel ? `${profileModel} (profile)` : 'Default (Settings, else the runtime’s)'} />

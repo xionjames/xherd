@@ -15,9 +15,11 @@ chooses the flow: change no file of the repository and write no `spec.md`,
 1. Mark the stage: `xherd stage enter triage`.
 2. If there is a ticket, read it with the tracker tools you have (MCP server
    or CLI). If there is none, or you have no tools for it, use the
-   description given above. Write `.xherd/spec/ticket.md` (create the folder
-   if needed): what was asked, with its link. The flow you pick starts from
-   this file.
+   description given above. When an MCP tool the step needs is missing or
+   refused, name it with `xherd ask "The tool mcp__jira__get_issue is missing or refused: how should I continue?"`
+   and stop; do not work around it. Write `.xherd/spec/ticket.md` (create the
+   folder if needed): what was asked, with its link. The flow you pick starts
+   from this file.
 3. Read the `## Triage` section of `.xherd/instructions.md`: it lists the
    candidate flows, each with what it is for. Look at the code the work
    touches (no more than needed to tell the flows apart).
