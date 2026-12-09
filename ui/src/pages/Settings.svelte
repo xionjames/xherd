@@ -14,6 +14,7 @@
   import Storage from '../components/Storage.svelte';
   import Devices from '../components/Devices.svelte';
   import Profiles from '../components/Profiles.svelte';
+  import ProvidersSettings from '../components/ProvidersSettings.svelte';
   import OpenIn from '../components/OpenIn.svelte';
   import PluginList from '../components/PluginList.svelte';
   import PageHead from '../components/PageHead.svelte';
@@ -27,7 +28,7 @@
   import { MODE_HINT, modes, type PermissionMode } from '../lib/modes';
   import { runtimes, runtimeLabel } from '../lib/runtimes';
 
-  const TABS = ['general', 'remote', 'gates', 'notifications', 'openin', 'git', 'profiles', 'backups', 'storage', 'plugins', 'about'];
+  const TABS = ['general', 'remote', 'gates', 'notifications', 'openin', 'git', 'providers', 'profiles', 'backups', 'storage', 'plugins', 'about'];
   const tab = $derived(TABS.find((t) => t === route.query.get('tab')) ?? 'general');
   // Git access: the three sub-tabs stay mounted (hidden when inactive) so an import
   // fills both forms and each tab's badge knows its state before it is opened.
@@ -122,7 +123,7 @@
       restarting = false;
     }
   }
-  const TAB_LABEL: Record<string, string> = { general: 'General', remote: 'Remote access', gates: 'Gates & autonomy', notifications: 'Notifications', openin: 'Open in', git: 'Git access', profiles: 'Repo profiles', backups: 'Backups', storage: 'Storage', plugins: 'Plugins', about: 'About' };
+  const TAB_LABEL: Record<string, string> = { general: 'General', remote: 'Remote access', gates: 'Gates & autonomy', notifications: 'Notifications', openin: 'Open in', git: 'Git access', providers: 'Model providers', profiles: 'Repo profiles', backups: 'Backups', storage: 'Storage', plugins: 'Plugins', about: 'About' };
   const tabItems = $derived(TABS.map((t) => ({
     id: t, label: TAB_LABEL[t], href: href('/settings', t === 'general' ? {} : { tab: t }),
     badge: t === 'plugins' && broken.length ? { n: `${broken.length} error${broken.length > 1 ? 's' : ''}`, tone: 'h' as const } : undefined,
@@ -149,6 +150,8 @@
     <div class="gsub" hidden={sub !== 'gitconfig'}><GitconfigTab onimport={importInto} /></div>
   {:else if tab === 'openin'}
     <OpenIn />
+  {:else if tab === 'providers'}
+    <ProvidersSettings />
   {:else if tab === 'profiles'}
     <Profiles />
   {:else if tab === 'backups'}
