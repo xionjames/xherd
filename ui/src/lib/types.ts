@@ -198,6 +198,8 @@ export interface Job {
   workdir?: string;
   repo?: string;
   base?: string;
+  /** The done or cancelled job this one continues (its id). */
+  continuedFrom?: string;
   runtime?: string;
   /** `acp`: the chat is the only view (no terminal); absent = `terminal`. */
   driver?: 'terminal' | 'acp';

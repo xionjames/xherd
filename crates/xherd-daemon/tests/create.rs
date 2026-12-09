@@ -105,6 +105,7 @@ fn req(t: &T, key: &str) -> NewJob {
         model: None,
         new_project: None,
         by_device: None,
+        continues: None,
     }
 }
 
@@ -908,6 +909,7 @@ async fn refuses_without_a_runtime_plugin() {
         model: None,
         new_project: None,
         by_device: None,
+        continues: None,
     };
     assert_eq!(d.new_job(r).await.unwrap_err().code, "runtime_unusable");
 }
@@ -1865,6 +1867,220 @@ async fn agents_on_different_runtimes_and_unknown_stages_are_refused() {
     assert_eq!(t.d.new_job(r).await.unwrap_err().code, "unknown_agent");
     // nothing was left behind by the refused ones
     assert!(t.d.store.list_jobs().await.unwrap().is_empty());
+}
+
+fn continuing(t: &T, old: &Job, memory: Option<&str>) -> NewJob {
+    let mut r = req(t, "SC-9");
+    r.ticket = None;
+    r.name = "login-2".into();
+    r.base = Some(old.branch.clone());
+    r.flow = Some("auto".into());
+    r.continues = Some(xherd_core::new::Continues {
+        job_id: old.id.clone(),
+        name: old.name.clone(),
+        memory: memory.map(String::from),
+    });
+    r
+}
+
+/// A job that continues another (#266): the memory is copied, the first
+/// command names the old job and the pull request target, and the link is
+/// kept.
+#[tokio::test]
+async fn continue_copies_memory_and_links_the_old_job() {
+    let t = setup().await;
+    let mut r = req(&t, "SC-1");
+    r.name = "login".into();
+    let old = t.d.new_job(r).await.unwrap();
+    let b =
+        t.d.new_job(continuing(&t, &old, Some("## State\nold notes\n")))
+            .await
+            .unwrap();
+    assert_eq!(b.continued_from.as_deref(), Some(old.id.as_str()));
+    assert_eq!(b.base.as_deref(), Some(old.branch.as_str()));
+    assert_eq!(b.pr_base.as_deref(), Some("main"));
+    let wt = PathBuf::from(b.workdir.as_deref().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(wt.join(".xherd/spec/memory.md")).unwrap(),
+        "## State\nold notes\n"
+    );
+    let first = b.next_prompt.as_deref().unwrap();
+    assert!(first.contains("login"), "{first}");
+    assert!(first.contains("memory.md"), "{first}");
+    assert!(first.contains("main"), "{first}");
+    assert!(first.ends_with("add login"), "{first}");
+    let ev = t.d.store.events(&b.id, 20).await.unwrap();
+    let e = ev.iter().find(|e| e.kind == "created-from").unwrap();
+    assert_eq!(e.payload.as_ref().unwrap()["job"], old.id);
+}
+
+/// Continuing a continuation keeps the first pull request target.
+#[tokio::test]
+async fn continue_of_a_continuation_keeps_the_pr_target() {
+    let t = setup().await;
+    let mut r = req(&t, "SC-1");
+    r.name = "login".into();
+    let mut old = t.d.new_job(r).await.unwrap();
+    // Let the old job's actor finish saving its own state first.
+    for _ in 0..200 {
+        let ev = t.d.store.events(&old.id, 20).await.unwrap();
+        if ev.iter().any(|e| e.kind == "session-started") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    old = t.d.store.get_job(&old.id).await.unwrap().unwrap();
+    old.pr_base = Some("develop".into());
+    t.d.store.put_job(&old).await.unwrap();
+    let b = t.d.new_job(continuing(&t, &old, None)).await.unwrap();
+    assert_eq!(b.pr_base.as_deref(), Some("develop"));
+}
+
+/// No memory to copy: no file is written.
+#[tokio::test]
+async fn continue_without_memory_writes_none() {
+    let t = setup().await;
+    let mut r = req(&t, "SC-1");
+    r.name = "login".into();
+    let old = t.d.new_job(r).await.unwrap();
+    let b = t.d.new_job(continuing(&t, &old, None)).await.unwrap();
+    let wt = PathBuf::from(b.workdir.as_deref().unwrap());
+    assert!(!wt.join(".xherd/spec/memory.md").exists());
+    assert_eq!(b.continued_from.as_deref(), Some(old.id.as_str()));
+}
+
+// ---- Daemon::continue_job (#266) ----
+
+/// A job with a commit and a memory.md in its worktree, then cancelled.
+async fn cancelled_job(t: &T, remove_worktree: bool) -> Job {
+    let mut r = req(t, "SC-1");
+    r.name = "login".into();
+    let old = t.d.new_job(r).await.unwrap();
+    let wt = PathBuf::from(old.workdir.as_deref().unwrap());
+    std::fs::write(wt.join("login.rs"), "login\n").unwrap();
+    assert!(git(&wt, &["add", "login.rs"]).status.success());
+    assert!(git(&wt, &["commit", "-q", "-m", "login"]).status.success());
+    std::fs::write(wt.join(".xherd/spec/memory.md"), "## State\nold notes\n").unwrap();
+    t.d.action("login", UserAction::Cancel { remove_worktree })
+        .await
+        .unwrap()
+}
+
+/// A cancelled job continues: the new branch starts at the old tip, the memory
+/// is copied, both events are logged and the old job is as it was.
+#[tokio::test]
+async fn continue_of_a_cancelled_job_starts_at_the_old_tip() {
+    let t = setup().await;
+    let old = cancelled_job(&t, false).await;
+    let (b, warning) =
+        t.d.continue_job(
+            "login",
+            ContinueReq {
+                prompt: Some("also add logout".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(warning, None);
+    assert_eq!(b.name, "login-2");
+    assert_eq!(b.continued_from.as_deref(), Some(old.id.as_str()));
+    assert_eq!(b.base.as_deref(), Some(old.branch.as_str()));
+    assert_eq!(b.flow.as_deref(), Some("auto"));
+    assert_eq!(b.ticket, old.ticket);
+    let wt = PathBuf::from(b.workdir.as_deref().unwrap());
+    assert_eq!(rev(&wt, "HEAD"), rev(t.repo.path(), &old.branch));
+    assert_eq!(
+        std::fs::read_to_string(wt.join(".xherd/spec/memory.md")).unwrap(),
+        "## State\nold notes\n"
+    );
+    assert!(
+        b.next_prompt
+            .as_deref()
+            .unwrap()
+            .ends_with("also add logout")
+    );
+    let after = t.d.action("login", UserAction::Get).await.unwrap();
+    assert_eq!(after.status, Status::Cancelled);
+    let ev = t.d.store.events(&old.id, 50).await.unwrap();
+    let e = ev.iter().find(|e| e.kind == "user.continue").unwrap();
+    assert_eq!(e.payload.as_ref().unwrap()["job"], b.id);
+    let ev = t.d.store.events(&b.id, 50).await.unwrap();
+    assert!(ev.iter().any(|e| e.kind == "created-from"));
+    // A second continuation takes the next free name.
+    let (c, _) =
+        t.d.continue_job("login", ContinueReq::default())
+            .await
+            .unwrap();
+    assert_eq!(c.name, "login-3");
+}
+
+/// A done job continues too.
+#[tokio::test]
+async fn continue_of_a_done_job_works() {
+    let t = setup().await;
+    let mut r = req(&t, "SC-1");
+    r.name = "login".into();
+    let first = t.d.new_job(r).await.unwrap();
+    let mut done = first.clone();
+    done.id = xherd_core::new_id();
+    done.name = "login-done".into();
+    done.status = Status::Done;
+    t.d.create_job(done).await.unwrap();
+    let (b, _) =
+        t.d.continue_job("login-done", ContinueReq::default())
+            .await
+            .unwrap();
+    assert_eq!(b.name, "login-done-2");
+    assert_eq!(b.base.as_deref(), Some(first.branch.as_str()));
+    let old = t.d.action("login-done", UserAction::Get).await.unwrap();
+    assert_eq!(old.status, Status::Done);
+}
+
+/// A job that is neither done nor cancelled is refused.
+#[tokio::test]
+async fn continue_of_a_running_job_is_not_allowed() {
+    let t = setup().await;
+    let mut r = req(&t, "SC-1");
+    r.name = "login".into();
+    t.d.new_job(r).await.unwrap();
+    let e =
+        t.d.continue_job("login", ContinueReq::default())
+            .await
+            .unwrap_err();
+    assert_eq!(e.code, "not_allowed");
+}
+
+/// The branch is gone: refused, unless the user starts from the default base.
+/// A removed worktree starts with a warning and no memory.
+#[tokio::test]
+async fn continue_with_a_deleted_branch_needs_the_default_base() {
+    let t = setup().await;
+    let old = cancelled_job(&t, true).await;
+    assert!(
+        git(t.repo.path(), &["branch", "-D", &old.branch])
+            .status
+            .success()
+    );
+    let e =
+        t.d.continue_job("login", ContinueReq::default())
+            .await
+            .unwrap_err();
+    assert_eq!(e.code, "branch_missing");
+    let (b, warning) =
+        t.d.continue_job(
+            "login",
+            ContinueReq {
+                from_default_base: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(b.base.as_deref(), Some("main"));
+    assert!(warning.unwrap().contains("memory.md"));
+    let wt = PathBuf::from(b.workdir.as_deref().unwrap());
+    assert!(!wt.join(".xherd/spec/memory.md").exists());
 }
 
 /// A fake file manager: writes the folder it got to `<dir>/got`, prints

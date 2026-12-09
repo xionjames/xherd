@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentFor,
-  FORM_DEFAULTS, agentLabel, agentLane, agentLaneOrder, canMarkDone, canPromote, canShipWithoutOrigin, changedSince, fillFromAgent, fillFromJob, fromForm, pickable,
+  FORM_DEFAULTS, agentLabel, agentLane, agentLaneOrder, canContinue, canMarkDone, canPromote, canShipWithoutOrigin, changedSince, fillFromAgent, fillFromJob, fromForm, pickable,
   profileMarks, slugify, stageRuns, suggestionOpen, toForm, unmark, versionDiff, waitsForAgent, NO_AGENT_LANE,
 } from './agents';
 import type { AgentDef, AgentView, Job } from './types';
@@ -195,6 +195,14 @@ describe('suggestions (R30…R32)', () => {
     expect(canMarkDone({ flow: 'feature', status: 'idle' })).toBe(false);
     expect(canMarkDone({ flow: undefined, status: 'running' })).toBe(false);
     expect(canMarkDone({ flow: undefined, status: 'error' })).toBe(false);
+  });
+
+  it('Continue as new job is for a done or cancelled job only', () => {
+    expect(canContinue({ status: 'done' })).toBe(true);
+    expect(canContinue({ status: 'cancelled' })).toBe(true);
+    for (const status of ['running', 'idle', 'waiting-input', 'paused', 'watching', 'error'] as const) {
+      expect(canContinue({ status })).toBe(false);
+    }
   });
 
   it('Promote is for a waiting quick job with no pull request', () => {

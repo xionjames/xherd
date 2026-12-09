@@ -14,19 +14,19 @@
   import SuggestAgent from '../components/SuggestAgent.svelte';
   import type { Job } from '../lib/types';
   import { app, upsertJob } from '../lib/store.svelte';
-  import { route, href } from '../lib/router.svelte';
+  import { route, href, go } from '../lib/router.svelte';
   import { PANELS, agentTabs } from '../lib/panels';
   import { viewOf } from '../lib/jobView.svelte';
   import { canPush, flowOf, prGate } from '../lib/flow';
   import { defaultTab } from '../lib/jobs';
   import { agentRunning, agoText, needsYou, repoName, shortBase, waitsAtGate } from '../lib/format';
-  import { get, post } from '../lib/api';
+  import { continueJob, get, post } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
   import { MODE_HINT, modes } from '../lib/modes';
   import ModelInput from '../components/ModelInput.svelte';
   import { canChooseModel, validModel } from '../lib/models';
   import NoOrigin from '../components/NoOrigin.svelte';
-  import { agentLabel, agentOf, canMarkDone, canPromote, canShipWithoutOrigin, changedSince, hasAgents, jobAgent, waitsForAgent } from '../lib/agents';
+  import { agentLabel, agentOf, canContinue, canMarkDone, canPromote, canShipWithoutOrigin, changedSince, hasAgents, jobAgent, waitsForAgent } from '../lib/agents';
   import ActionPanel from '../panels/Action.svelte';
   import SaveActions from '../components/SaveActions.svelte';
   import { actionOfTab, defaultOpen, groups, headerMarks, headerText, lastResult, needsApproval, running, tabId as actionTab, visible, type GroupKind } from '../lib/actions';
@@ -165,6 +165,18 @@
     catch (e) { showError(label, e); }
   }
 
+  // Continue a done or cancelled job as a new one (the daemon creates it), then open it.
+  const from = $derived(agent.continuedFrom ? app.state?.jobs.find((j) => j.id === agent.continuedFrom) : undefined);
+  const continuations = $derived((app.state?.jobs ?? []).filter((j) => j.continuedFrom === agent.id));
+  async function continueAsNew() {
+    try {
+      const r = await continueJob(agent.id);
+      upsertJob(r.job);
+      go(`/jobs/${r.job.name}`);
+      if (r.warning) showError('Continued, with a note', r.warning);
+    } catch (e) { showError('Could not continue the job', e); }
+  }
+
   // Worktree removal (R12–R14): by hand only, the branch and record stay.
   let removeWithCancel = $state(false);
   let confirmRemove = $state(false);
@@ -213,6 +225,8 @@
             {#if agent.permissionMode}<span title={MODE_HINT[agent.permissionMode]}>tools {agent.permissionMode}</span>{/if}
           {/if}
           {#if agent.triage}<span title="The flow was chosen by triage">Flow chosen by triage: {agent.triage.flow} — {agent.triage.reason}</span>{/if}
+          {#if from}<span>continues <a href={href(`/jobs/${from.name}`)}>{from.name}</a></span>{/if}
+          {#each continuations as c (c.id)}<span>continued by <a href={href(`/jobs/${c.name}`)}>{c.name}</a></span>{/each}
           <span>started {agoText(agent.createdAt)}</span>
           <span>active {agoText(agent.lastActivity)}</span>
         </div>
@@ -257,6 +271,9 @@
       {/if}
       {#if canPromote(agent)}
         <button class="btn" title="This change is bigger than a quick one: continue it in the feature flow, at the spec step. The branch and commits are kept." onclick={() => act('promote', 'Could not promote it')}>Promote to feature</button>
+      {/if}
+      {#if canContinue(agent) && !app.device}
+        <button class="btn" title="Start a new job from this one: same repository and settings, on this job's branch, with its memory.md. This job is left as it is." onclick={continueAsNew}>Continue as new job</button>
       {/if}
       {#if agent.workdir && !removed && !app.device}
         <div class="anchor">

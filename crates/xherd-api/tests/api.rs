@@ -476,6 +476,90 @@ async fn xap_endpoint() {
     assert!(v["message"].as_str().unwrap().contains("without a flow"));
 }
 
+/// #266 R1, R7: the user continues a done job (201, the new job links back);
+/// a running job, an unknown key and an agent token are refused.
+#[tokio::test]
+async fn continue_a_done_job_over_the_api() {
+    let (dir, d, _a) = setup().await;
+    let app =
+        xherd_api::router(d.clone()).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    let repo = repo.to_string_lossy().into_owned();
+    let (s, v) = call(
+        app.clone(),
+        post_json(
+            "/api/v1/jobs",
+            json!({"name": "login", "repo": repo, "flow": "quick"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let id = v["job"]["id"].as_str().unwrap().to_string();
+    let url = format!("/api/v1/jobs/{id}/continue");
+
+    // Not finished yet.
+    let (s, v) = call(app.clone(), post_json(&url, json!({}))).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("not_allowed")),
+        "{v}"
+    );
+
+    // Done: a finished copy of it, as the daemon tests make one.
+    let mut done = d.store.get_job(&id).await.unwrap().unwrap();
+    done.id = xherd_core::new_id();
+    done.name = "login-done".into();
+    done.status = Status::Done;
+    d.create_job(done.clone()).await.unwrap();
+    let id = done.name.clone();
+    let url = format!("/api/v1/jobs/{id}/continue");
+
+    let (s, v) = call(app.clone(), post_json(&url, json!({"extra": 1}))).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+
+    let (s, v) = call(app.clone(), post_json(&url, json!({"prompt": "next step"}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["job"]["name"], json!("login-done-2"));
+    assert_eq!(v["job"]["continuedFrom"], json!(done.id));
+    assert_eq!(v["job"]["flow"], json!("auto"));
+
+    // An agent's token is not the user's.
+    let agent = mint_token(&d.store, TOKEN_AGENT, None, &[SCOPE_XAP], d.clock.now())
+        .await
+        .unwrap();
+    let (s, _) = call(
+        app,
+        Request::post(&url)
+            .header("host", "127.0.0.1:4740")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {agent}"))
+            .body(Body::from("{}"))
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        s == StatusCode::FORBIDDEN || s == StatusCode::UNAUTHORIZED,
+        "{s}"
+    );
+}
+
 #[tokio::test]
 async fn create_agent_endpoint() {
     let (dir, d, _a) = setup().await;
@@ -4520,6 +4604,7 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
         ("POST", "/api/v1/jobs/x/actions/a/run"),
         ("POST", "/api/v1/jobs/x/mode"),
         ("POST", "/api/v1/jobs/x/cancel"),
+        ("POST", "/api/v1/jobs/x/continue"),
         ("GET", "/api/v1/ws/term/x"),
         ("GET", "/api/v1/ws/setup/x"),
     ];
