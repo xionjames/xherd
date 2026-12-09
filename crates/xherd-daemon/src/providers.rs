@@ -99,6 +99,9 @@ impl Daemon {
         let mut used: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let store = |e: xherd_store::StoreError| err("store", e.to_string());
         for a in self.store.list_agent_defs().await.map_err(store)? {
+            if a.archived_at.is_some() {
+                continue;
+            }
             if let Some(p) = a.provider.filter(|p| !p.is_empty()) {
                 used.entry(p).or_default().push(format!("agent:{}", a.name));
             }
@@ -295,7 +298,10 @@ impl Daemon {
                 .await
                 .map_err(|e| err("store", e.to_string()))?
             {
-                if a.provider.as_deref() == Some(name) && !p.supports(&a.runtime) {
+                if a.archived_at.is_none()
+                    && a.provider.as_deref() == Some(name)
+                    && !p.supports(&a.runtime)
+                {
                     return Err(err(
                         "provider_in_use",
                         format!(

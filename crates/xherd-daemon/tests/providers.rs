@@ -191,6 +191,20 @@ async fn delete_is_refused_while_something_uses_the_connection() {
 }
 
 #[tokio::test]
+async fn an_archived_agent_does_not_hold_a_connection() {
+    let t = setup().await;
+    t.d.create_provider("work", input(Some(SENTINEL)))
+        .await
+        .unwrap();
+    t.d.create_agent(agent("writer", "claude-code", Some("work")))
+        .await
+        .unwrap();
+    t.d.archive_agent("writer", true).await.unwrap();
+    assert!(t.d.connection("work").await.unwrap().used_by.is_empty());
+    t.d.delete_provider("work").await.unwrap();
+}
+
+#[tokio::test]
 async fn the_default_must_be_a_connection() {
     let t = setup().await;
     let e =
