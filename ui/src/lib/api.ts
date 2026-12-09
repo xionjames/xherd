@@ -29,7 +29,7 @@ export const get = <T>(path: string) => call<T>('GET', path);
 export const post = <T>(path: string, body?: unknown) => call<T>('POST', path, body ?? {});
 /** POSTs a multipart body (the create routes with attached files, R1); refusals are `ApiError`s like `post`. */
 export const postForm = <T>(path: string, form: FormData) => call<T>('POST', path, form);
-export const put =<T>(path: string, body: unknown) => call<T>('PUT', path, body);
+export const put = <T>(path: string, body: unknown) => call<T>('PUT', path, body);
 export const del = <T>(path: string) => call<T>('DELETE', path);
 
 // Installing plugins from a git URL (the CLI's `xherd plugin`). Install and
