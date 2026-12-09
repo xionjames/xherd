@@ -69,6 +69,8 @@ struct Session {
     session_id: OnceLock<String>,
     /// `session/load` replays history as updates: they are dropped.
     loading: AtomicBool,
+    /// Set by `stop`: a prompt that ends later belongs to a dead session.
+    ended: AtomicBool,
 }
 
 impl AcpDriver {
@@ -369,6 +371,7 @@ impl Driver for Arc<AcpDriver> {
             pending: Mutex::default(),
             session_id: OnceLock::new(),
             loading: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
         });
         self.procs.lock().unwrap().insert(a.name.clone(), s.clone());
         // Reap the child when it ends; the read loop sees its output close.
@@ -411,6 +414,10 @@ impl Driver for Arc<AcpDriver> {
                     json!({"sessionId": sid, "prompt": [{"type": "text", "text": text}]}),
                 )
                 .await;
+            // Stopped meanwhile (a pause, a kill): the end is not the job's.
+            if s.ended.load(Ordering::SeqCst) {
+                return;
+            }
             host.update(&s.job_id, AcpEvent::PromptEnd);
             let payload = match &r {
                 Ok(v) => json!({"stop_reason": v["stopReason"]}),
@@ -438,6 +445,9 @@ impl Driver for Arc<AcpDriver> {
     /// Kill the process group. Not an error when it is already gone.
     async fn stop(&self, a: &JobCtx) -> Result<()> {
         let s = self.procs.lock().unwrap().remove(&a.name);
+        if let Some(s) = &s {
+            s.ended.store(true, Ordering::SeqCst);
+        }
         if let Some(pid) = s.and_then(|s| s.pid) {
             let _ = xherd_core::exec::run(xherd_core::exec::Cmd::new([
                 "kill".to_string(),

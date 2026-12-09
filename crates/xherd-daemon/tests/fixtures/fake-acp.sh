@@ -34,7 +34,9 @@ while IFS= read -r line; do
       upd '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"OLD HISTORY"}}'
       out "{\"id\":$id,\"jsonrpc\":\"2.0\",\"result\":{}}" ;;
     session/prompt)
-      if [ "$FAKE_ACP_PERMISSION" = 1 ]; then
+      if [ "$FAKE_ACP_HOLD" = 1 ]; then
+        :
+      elif [ "$FAKE_ACP_PERMISSION" = 1 ]; then
         prompt=$id
         out '{"id":100,"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"fake-1","toolCall":{"toolCallId":"t1","title":"rm -rf x","kind":"execute","rawInput":{"command":"rm -rf x"}},"options":[{"optionId":"o-once","name":"Allow","kind":"allow_once"},{"optionId":"o-always","name":"Always","kind":"allow_always"},{"optionId":"o-no","name":"Reject","kind":"reject_once"}]}}'
       else

@@ -233,6 +233,26 @@ async fn a_second_start_with_the_same_name_is_refused() {
 
 // ---- T12: jobs that start through the ACP driver ----
 
+/// A stopped session's prompt still ends when the killed agent's call fails;
+/// that late `stop` must not reach the job.
+#[tokio::test]
+async fn a_stopped_session_does_not_report_its_prompt_end() {
+    let t = setup(&[("FAKE_ACP_HOLD", "1")], None);
+    t.start().await;
+    until("the session starts", || {
+        t.host.events().contains(&ReportEvent::SessionStart)
+    })
+    .await;
+    t.drv.send(&t.ctx, "hold", 0).await.unwrap();
+    until("the prompt is sent", || {
+        t.host.events().contains(&ReportEvent::UserPromptSubmit)
+    })
+    .await;
+    t.drv.stop(&t.ctx).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!t.host.events().contains(&ReportEvent::Stop));
+}
+
 mod job {
     use super::*;
     use std::path::Path;
