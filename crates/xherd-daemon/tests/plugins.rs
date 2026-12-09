@@ -1332,6 +1332,44 @@ async fn preview_of_a_flow_plugin_lists_flows_agents_assignments_and_files() {
 }
 
 #[tokio::test]
+async fn preview_of_a_flow_plugin_lists_its_requirements() {
+    let t = daemon().await;
+    let m = manifest(
+        "needs-sdd",
+        "flow",
+        json!({
+            "data": {"flow": {"pack": "pack"}},
+            "requires": [{"name": "rsvg-convert", "optional": true,
+                          "check": ["rsvg-convert", "--version"],
+                          "install": ["brew", "install", "librsvg"]}]}),
+    );
+    let pack = ACME_PACK.replace("acme-sdd", "needs-sdd");
+    let prompts: Vec<(String, String)> = ACME_PROMPTS
+        .iter()
+        .map(|p| (format!("pack/commands/{p}.md"), format!("# {p}\n")))
+        .collect();
+    let mut files: Vec<(&str, &str)> =
+        vec![("xherd-plugin.json", &m), ("pack/xherd-flow.yaml", &pack)];
+    files.extend(prompts.iter().map(|(p, t)| (p.as_str(), t.as_str())));
+    let repo = Repo::new(&files);
+    let p = json_of(&t.d.plugin_preview(&repo.url(), None, None).await.unwrap());
+    assert_eq!(p["kind"], "flow");
+    let runs: Vec<&str> = p["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["what"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            "requires rsvg-convert check",
+            "requires rsvg-convert install"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn preview_of_a_flow_plugin_shows_a_taken_name_and_an_unknown_skill_as_findings() {
     let t = daemon().await;
     let hand: xherd_core::agent_def::AgentDef =
