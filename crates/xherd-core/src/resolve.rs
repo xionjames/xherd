@@ -301,6 +301,7 @@ mod tests {
             sensitive_paths: vec![],
             max_diff_lines: None,
             skills: vec![],
+            mcp_tools: vec![],
             max_live_jobs: 1,
             created_at: 0,
             updated_at: 0,
