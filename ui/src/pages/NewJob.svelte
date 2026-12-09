@@ -2,7 +2,8 @@
   // New agent (POST /jobs): a name, the workflow, an optional ticket, the
   // repository and instructions; the rest under "More options" (#114, #115).
   import { onMount, untrack } from 'svelte';
-  import { get, post } from '../lib/api';
+  import { get, post, postForm } from '../lib/api';
+  import { attachedProblem, sizeLabel, uploadLimits } from '../lib/upload';
   import { upsertJob, app } from '../lib/store.svelte';
   import { go, href, route } from '../lib/router.svelte';
   import { showError } from '../lib/errors.svelte';
@@ -249,8 +250,34 @@
     mode: own ? modeText : "Each stage's agent",
   });
 
+  // Files attached to the instructions (R1): dropped on the label or pasted into
+  // the text. They travel with the create request (multipart) and land in the
+  // new worktree; the limits are the daemon's, read from /state (R5).
+  let attached = $state<File[]>([]);
+  let dropping = $state(false);
+  const attachedBad = $derived(attachedProblem(attached, uploadLimits(app.state?.config)));
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+  const attach = (list: File[]) => { attached = [...attached, ...list]; };
+  function onpaste(e: ClipboardEvent) {
+    const list = [...(e.clipboardData?.files ?? [])];
+    if (!list.length) return;
+    e.preventDefault();
+    attach(list);
+  }
+  function ondragover(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dropping = true;
+  }
+  function ondrop(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dropping = false;
+    attach([...(e.dataTransfer?.files ?? [])]);
+  }
+
   const sourceOk = $derived(isProject ? projectOk : input !== '' && !repoBad);
-  const ready = $derived(nameFine && !ticketBad && modelOk && sourceOk && !deviceAll && (f.flow !== 'none' || f.prompt.trim() !== ''));
+  const ready = $derived(nameFine && !ticketBad && modelOk && sourceOk && !deviceAll && !attachedBad && (f.flow !== 'none' || f.prompt.trim() !== ''));
 
   // Escape leaves (not while typing or with a dialog open), Ctrl/⌘+Enter starts the job.
   let form = $state<HTMLFormElement>();
@@ -296,7 +323,14 @@
     if (own && f.runtime) body.runtime = f.runtime;
     if (own && canModel && f.model.trim()) body.model = f.model.trim();
     try {
-      const r = await post<{ job: Job }>(agent ? `/agents/${agent.id}/jobs` : '/jobs', body);
+      const path = agent ? `/agents/${agent.id}/jobs` : '/jobs';
+      let r: { job: Job };
+      if (attached.length) {
+        const form = new FormData();
+        form.append('job', new Blob([JSON.stringify(body)], { type: 'application/json' }));
+        for (const file of attached) form.append('files', file, file.name);
+        r = await postForm<{ job: Job }>(path, form);
+      } else r = await post<{ job: Job }>(path, body);
       upsertJob(r.job);
       go(`/jobs/${r.job.name}`);
     } catch (err) {
@@ -404,9 +438,19 @@
     {:else if repo.data}<span class="hint">No profile for this repository, so the global settings apply.
       <a href={href('/settings', { tab: 'profiles', new: repo.data.suggestedMatch })}>Create one</a> for a base branch, test command or sensitive paths.</span>{/if}
     {/if}
-    <label class="f">{f.flow === 'none' ? 'Instructions' : 'Instructions (optional)'}
-      <textarea rows="4" bind:value={f.prompt} required={f.flow === 'none'}
-        placeholder={f.flow === 'none' ? 'Typed into the agent as its first message' : 'Context for the spec step'}></textarea></label>
+    <label class="f" class:dropping {ondragover} {ondrop} ondragleave={() => (dropping = false)}>{f.flow === 'none' ? 'Instructions' : 'Instructions (optional)'}
+      <textarea rows="4" bind:value={f.prompt} required={f.flow === 'none'} {onpaste}
+        placeholder={f.flow === 'none' ? 'Typed into the agent as its first message' : 'Context for the spec step'}></textarea>
+      {#if attachedBad}<span class="hint err">✕ {attachedBad}</span>
+      {:else}<span class="hint">Drop or paste files to attach them: their paths end the first message.</span>{/if}</label>
+    {#if attached.length}
+      <ul class="attached" aria-label="Attached files">
+        {#each attached as file, i (i)}
+          <li><span class="mono wrap-any">{file.name}</span><span class="hint num">{sizeLabel(file.size)}</span>
+            <button type="button" class="btn ghost sm" aria-label="Remove {file.name}" onclick={() => { attached = attached.filter((_, j) => j !== i); }}>Remove</button></li>
+        {/each}
+      </ul>
+    {/if}
     {#if moreShown}
     <div class="more">
       <span class="mono hint">{summary}{prof ? ` (profile ${prof.name})` : ''}</span>
