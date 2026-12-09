@@ -199,6 +199,7 @@
           {/if}
           {#if agent.base}<span class="mono">{agent.branch} ← {shortBase(agent)}</span>{/if}
           <span>{agent.runtime ?? 'claude-code'}</span>
+          {#if curAgent?.provider ?? agent.provider}<span class="mono" title="Model provider">via {curAgent?.provider ?? agent.provider}</span>{/if}
           {#if !canModel && agent.model}<span class="mono">{agent.model}</span>{/if}
           {#if owned}
             {#if canModel && agent.model}<span class="mono" title="Model">{agent.model}</span>{/if}

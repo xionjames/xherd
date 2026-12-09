@@ -32,7 +32,7 @@ const AG = [
   ['triager', 'Reproduces a bug and finds the root cause before any fix', 'claude-code', 'sonnet', 'working', 1, 1, 'BIL-77', 96000],
   ['docs-writer', 'Keeps the docs and the changelog in step with the code', 'opencode', '', 'working', 1, 1, 'WS-160', 33000],
 ].map(([name, description, runtime, model, status, liveJobs, maxLiveJobs, lastJob, tokensToday], i) => ({
-  id: `ag${i + 1}`, name, description, version: 2 + (i % 3), runtime, models: model ? { [runtime]: model } : {}, status, liveJobs, maxLiveJobs, lastJob, tokensToday, skills: [],
+  id: `ag${i + 1}`, name, description, version: 2 + (i % 3), runtime, models: model ? { [runtime]: model } : {}, provider: name === 'builder' ? 'openrouter' : undefined, status, liveJobs, maxLiveJobs, lastJob, tokensToday, skills: [],
 }));
 const byName = Object.fromEntries(AG.map((a) => [a.name, a]));
 const ASSIGN = {
@@ -49,7 +49,7 @@ const T = (id, title, status, extra = {}) => ({ id, title, status, depends: [], 
 function job(o) {
   const stages = FLOWS[o.flow]; const idx = o.stage ? stages.findIndex((s) => s.id === o.stage) : -1;
   const agents = {}; const stageAgents = {};
-  stages.forEach((s, i) => { const a = byName[ASSIGN[o.flow][i]]; agents[a.id] = { id: a.id, name: a.name, version: a.version, runtime: a.runtime }; stageAgents[s.id] = { agent: a.id, human: false }; });
+  stages.forEach((s, i) => { const a = byName[ASSIGN[o.flow][i]]; agents[a.id] = { id: a.id, name: a.name, version: a.version, runtime: a.runtime, provider: a.provider }; stageAgents[s.id] = { agent: a.id, human: false }; });
   const cur = idx >= 0 ? byName[ASSIGN[o.flow][idx]] : byName[ASSIGN[o.flow][0]];
   const [ticketKey] = [o.ticket];
   return {
