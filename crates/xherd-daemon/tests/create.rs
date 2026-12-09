@@ -1866,3 +1866,87 @@ async fn agents_on_different_runtimes_and_unknown_stages_are_refused() {
     // nothing was left behind by the refused ones
     assert!(t.d.store.list_jobs().await.unwrap().is_empty());
 }
+
+/// A fake file manager: writes the folder it got to `<dir>/got`, prints
+/// `boom` on stderr and exits with `code`.
+fn fake_opener(dir: &Path, code: i32) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("opener.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf %s \"$1\" > '{}'\necho boom >&2\nexit {code}\n",
+            dir.join("got").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    vec![script.to_string_lossy().into_owned()]
+}
+
+#[tokio::test]
+async fn open_in_files_runs_the_opener_with_the_worktree() {
+    let bin = tempfile::tempdir().unwrap();
+    let opener = fake_opener(bin.path(), 0);
+    let t = setup_with(|o| o.file_opener = Some(opener)).await;
+    let a = t.d.new_job(req(&t, "SC-7")).await.unwrap();
+    t.d.open_files("SC-7").await.unwrap();
+    let got = std::fs::read_to_string(bin.path().join("got")).unwrap();
+    assert_eq!(Some(got.as_str()), a.workdir.as_deref());
+    // Hiding the entry in Settings only hides the menu item.
+    let patch =
+        serde_json::from_value(serde_json::json!({"openIn": {"hidden": ["files"]}})).unwrap();
+    t.d.save_config(patch).unwrap();
+    std::fs::remove_file(bin.path().join("got")).unwrap();
+    t.d.open_files("SC-7").await.unwrap();
+    assert!(bin.path().join("got").exists());
+}
+
+#[tokio::test]
+async fn open_in_files_reports_a_failing_opener() {
+    let bin = tempfile::tempdir().unwrap();
+    let opener = fake_opener(bin.path(), 3);
+    let t = setup_with(|o| o.file_opener = Some(opener)).await;
+    t.d.new_job(req(&t, "SC-7")).await.unwrap();
+    let e = t.d.open_files("SC-7").await.unwrap_err();
+    assert_eq!(e.code, "open_failed");
+    assert!(
+        e.message.contains("exit 3") && e.message.contains("boom"),
+        "{}",
+        e.message
+    );
+    // An opener that cannot start is an io error.
+    let t = setup_with(|o| o.file_opener = Some(vec!["/nonexistent/opener".into()])).await;
+    t.d.new_job(req(&t, "SC-7")).await.unwrap();
+    assert_eq!(t.d.open_files("SC-7").await.unwrap_err().code, "io");
+}
+
+#[tokio::test]
+async fn open_in_files_is_native_only_and_needs_a_worktree() {
+    let bin = tempfile::tempdir().unwrap();
+    let opener = fake_opener(bin.path(), 0);
+    let t = setup_with(|o| {
+        o.file_opener = Some(opener.clone());
+        o.sandbox = true;
+    })
+    .await;
+    assert_eq!(
+        t.d.open_files("SC-7").await.unwrap_err().code,
+        "native_only"
+    );
+    assert!(!bin.path().join("got").exists());
+    let t = setup_with(|o| o.file_opener = Some(opener)).await;
+    t.d.new_job(req(&t, "SC-7")).await.unwrap();
+    t.d.action(
+        "SC-7",
+        UserAction::Cancel {
+            remove_worktree: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        t.d.open_files("SC-7").await.unwrap_err().code,
+        "worktree_removed"
+    );
+}

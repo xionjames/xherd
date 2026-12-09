@@ -317,6 +317,60 @@ impl Daemon {
         ))
     }
 
+    /// `POST /jobs/:id/open-files` (native only): shows the job's worktree in
+    /// the OS file manager. The caller has checked that the request is local;
+    /// `openIn.hidden` does not matter, it only hides the menu entry.
+    pub async fn open_files(&self, who: &str) -> Result<(), ActionError> {
+        if self.sandbox {
+            return Err(ActionError {
+                code: "native_only",
+                message: "xherd runs in a container: open the folder from your computer".into(),
+            });
+        }
+        let a = self.action(who, UserAction::Get).await?;
+        let dir = crate::workdir_of(&a)?.to_string_lossy().into_owned();
+        let os = std::env::consts::OS;
+        let argv = match &self.file_opener {
+            Some(prefix) => prefix.iter().cloned().chain([dir]).collect(),
+            None => opener_argv(os, &dir),
+        };
+        let mut cmd = xherd_core::exec::Cmd::new(argv).timeout(std::time::Duration::from_secs(10));
+        // Not in the allowlist, but the desktop's opener reads them.
+        for k in [
+            "XDG_DATA_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CURRENT_DESKTOP",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+        ] {
+            if let Ok(v) = std::env::var(k) {
+                cmd = cmd.env(k, v);
+            }
+        }
+        let out = xherd_core::exec::run(cmd).await.map_err(|e| ActionError {
+            code: "io",
+            message: format!("could not run the file manager: {e}"),
+        })?;
+        if !out.timed_out && opener_succeeded(os, out.code) {
+            return Ok(());
+        }
+        let lines: Vec<&str> = out.stderr.lines().collect();
+        let tail = lines[lines.len().saturating_sub(20)..].join("\n");
+        let why = if out.timed_out {
+            "timed out".to_string()
+        } else {
+            match out.code {
+                Some(c) => format!("exit {c}"),
+                None => "killed".into(),
+            }
+        };
+        Err(ActionError {
+            code: "open_failed",
+            message: format!("the file manager failed ({why}): {tail}"),
+        })
+    }
+
     /// The container id (its hostname), in the container only (R-702).
     fn container(&self) -> Option<String> {
         self.sandbox
