@@ -1,8 +1,9 @@
 <script lang="ts">
   // Settings → Open in (R-706, R-707): the terminal on this computer (an
   // `xherd-term://` link handler installed once), your own app links, and
-  // which entries the agent's Open in menu shows. Every entry is a link the
-  // browser opens: this page can never make your computer run a command.
+  // which entries the agent's Open in menu shows. Every entry here is a link the
+  // browser opens, except the file manager, which the daemon opens itself for
+  // a request from this computer: this page never makes it run your command.
   import { get, post, put } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
   import { setup, loadConfig } from '../lib/setup.svelte';
@@ -69,6 +70,7 @@
 
   const entries = $derived([
     ...(view?.links ?? []).map((l) => ({ id: l.id, label: l.label, where: 'editor link' })),
+    ...(view?.native ? [{ id: 'files', label: view.filesLabel, where: 'opens the worktree in the file manager, from this computer only' }] : []),
     { id: 'terminal', label: 'Terminal', where: hstate === 'missing' || !hstate ? 'shown once the terminal is set up on this computer' : 'your terminal app' },
     ...links.filter((l) => l.label).map((l) => ({ id: `link:${l.id}`, label: l.label, where: 'your link' })),
   ]);

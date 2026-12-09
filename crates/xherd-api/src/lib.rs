@@ -96,6 +96,10 @@ pub fn router(d: Daemon) -> Router {
             get(get_viewed).post(post_viewed),
         )
         .route("/api/v1/jobs/{id}/open-targets", get(open_targets))
+        .route(
+            "/api/v1/jobs/{id}/open-files",
+            axum::routing::post(open_files),
+        )
         // Job actions (R28). Static paths before the catch-all below.
         .route("/api/v1/jobs/{id}/actions", get(actions_get))
         .route("/api/v1/jobs/{id}/profile-draft", get(profile_draft))
@@ -343,7 +347,9 @@ impl From<ActionError> for ApiError {
             "chat_unsupported" | "acp_no_terminal" => StatusCode::CONFLICT,
             "bad_path" | "bad_config" | "bad_catalog_url" | "bad_answer" | "bad_host"
             | "bad_cleanup" => StatusCode::BAD_REQUEST,
-            "plugin_install_off" | "steer_only" | "device_limit" => StatusCode::FORBIDDEN,
+            "plugin_install_off" | "steer_only" | "device_limit" | "local_only" => {
+                StatusCode::FORBIDDEN
+            }
             "unknown_plugin" => StatusCode::NOT_FOUND,
             "bad_plugin_source"
             | "bad_plugin_folder"
@@ -356,7 +362,7 @@ impl From<ActionError> for ApiError {
             "no_such_doc" | "no_such_file" => StatusCode::NOT_FOUND,
             "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
             "not_an_image" => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "io" | "git" | "install" => StatusCode::INTERNAL_SERVER_ERROR,
+            "io" | "git" | "install" | "open_failed" => StatusCode::INTERNAL_SERVER_ERROR,
             "store" | "driver" | "ledger" | "flow" => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::CONFLICT,
         };
@@ -1710,11 +1716,52 @@ async fn fix_check(
 // ---- open in ---------------------------------------------------------------------
 
 async fn open_targets(
-    _: User,
+    auth: Auth,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"targets": d.open_targets(&id).await?})))
+    if matches!(auth, Auth::Device { .. }) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "steer_only",
+            "a paired device may not do this",
+        ));
+    }
+    let local = matches!(auth, Auth::Local);
+    Ok(Json(json!({"targets": d.open_targets(&id, local).await?})))
+}
+
+/// Shows the job's worktree in the OS file manager: only for a request made
+/// from this computer (a bearer token proves a credential, not the address),
+/// never for a paired device.
+async fn open_files(
+    auth: Auth,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    if matches!(auth, Auth::Device { .. }) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "steer_only",
+            "a paired device may not do this",
+        ));
+    }
+    if !matches!(auth, Auth::Local) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "local_only",
+            "the file manager opens only from the computer that runs xherd",
+        ));
+    }
+    match d.open_files(&id).await {
+        Err(e) if e.code == "native_only" => {
+            Err(ApiError::new(StatusCode::FORBIDDEN, e.code, e.message))
+        }
+        r => {
+            r?;
+            Ok(Json(json!({"ok": true})))
+        }
+    }
 }
 
 /// Settings → Open in (R-706): the link entries and the handler's state.
