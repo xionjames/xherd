@@ -46,6 +46,8 @@ pub fn builtins() -> Vec<Manifest> {
         include_str!("../../../plugins/go/xherd-plugin.json"),
         include_str!("../../../plugins/rustup/xherd-plugin.json"),
         include_str!("../../../plugins/herd-tiles/xherd-plugin.json"),
+        include_str!("../../../plugins/custom-provider/xherd-plugin.json"),
+        include_str!("../../../plugins/openrouter/xherd-plugin.json"),
     ]
     .into_iter()
     .map(|json| Manifest::parse(json).expect("built-in plugin manifest is valid (tested)"))
@@ -464,4 +466,68 @@ pub async fn run_checks(p: &Plugin, ctx: &Context) -> Vec<CheckResult> {
 /// e.g. to read the installed version; `Err` is the last stderr line (R-603).
 pub async fn probe(p: &Plugin, ctx: &Context, r: &manifest::Requirement) -> Result<String, String> {
     check_cmd(p, &r.as_check().argv, ctx).await
+}
+
+#[cfg(test)]
+mod provider_builtins {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn provider(name: &str) -> provider::Provider {
+        let m = builtins().into_iter().find(|m| m.name == name).unwrap();
+        provider::Provider::of(&m).unwrap()
+    }
+
+    fn values(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn openrouter_renders_the_env_for_both_runtimes() {
+        let p = provider("openrouter");
+        let v = values(&[("apiKey", "sk-or")]);
+        let env = p
+            .render_env("claude-code", &v, Some("vendor/model"))
+            .unwrap();
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("ANTHROPIC_BASE_URL"), Some("https://openrouter.ai/api"));
+        assert_eq!(get("ANTHROPIC_AUTH_TOKEN"), Some("sk-or"));
+        assert_eq!(get("ANTHROPIC_API_KEY"), Some(""));
+        for slot in ["SONNET", "OPUS", "HAIKU"] {
+            assert_eq!(
+                get(&format!("ANTHROPIC_DEFAULT_{slot}_MODEL")),
+                Some("vendor/model")
+            );
+        }
+        let env = p.render_env("opencode", &v, Some("ignored")).unwrap();
+        assert_eq!(
+            env,
+            [("OPENROUTER_API_KEY".to_string(), "sk-or".to_string())]
+        );
+        assert!(!p.supports("codex"));
+    }
+
+    #[test]
+    fn custom_provider_needs_a_url_and_a_key() {
+        let p = provider("custom-provider");
+        assert_eq!(p.missing(&values(&[])), ["baseUrl", "apiKey"]);
+        let v = values(&[("baseUrl", "http://localhost:4000"), ("apiKey", "k")]);
+        let env = p.render_env("opencode", &v, None).unwrap();
+        assert_eq!(
+            env,
+            [
+                ("OPENAI_API_KEY".to_string(), "k".to_string()),
+                (
+                    "OPENAI_BASE_URL".to_string(),
+                    "http://localhost:4000".to_string()
+                ),
+            ]
+        );
+        let env = p.render_env("claude-code", &v, None).unwrap();
+        assert!(env.contains(&("ANTHROPIC_BASE_URL".into(), "http://localhost:4000".into())));
+        assert!(p.notes("opencode").contains("Not confirmed"));
+    }
 }
