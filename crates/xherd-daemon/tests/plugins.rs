@@ -1074,6 +1074,7 @@ fn new_on(a: &Acme, name: &str, pack: Option<&str>, flow: Option<&str>) -> xherd
         provider: None,
         new_project: None,
         by_device: None,
+        files: Vec::new(),
         continues: None,
     }
 }

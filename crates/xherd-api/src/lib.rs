@@ -7,7 +7,9 @@ use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::connect_info::ConnectInfo;
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
+use axum::extract::{
+    DefaultBodyLimit, FromRequest, FromRequestParts, Multipart, Path, Query, Request, State,
+};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -61,7 +63,12 @@ pub fn router(d: Daemon) -> Router {
             "/api/v1/storage/cleanup",
             get(cleanup_status).post(start_cleanup),
         )
-        .route("/api/v1/jobs", get(list_jobs).post(new_job))
+        .route(
+            "/api/v1/jobs",
+            get(list_jobs)
+                .post(new_job)
+                .layer(DefaultBodyLimit::disable()),
+        )
         .route("/api/v1/jobs/pause-all", post(pause_all))
         .route("/api/v1/jobs/{id}", get(get_job))
         .route("/api/v1/jobs/{id}/diff", get(diff))
@@ -233,7 +240,9 @@ pub fn router(d: Daemon) -> Router {
         )
         .route(
             "/api/v1/agents/{id}/jobs",
-            get(agent_jobs).post(agent_new_job),
+            get(agent_jobs)
+                .post(agent_new_job)
+                .layer(DefaultBodyLimit::disable()),
         )
         .route("/api/v1/agents/{id}/{*rest}", any(gone_job))
         // Which saved agent runs which stage of a workflow (R35).
@@ -697,13 +706,16 @@ const DEVICE_ACTIONS: [&str; 15] = [
 
 /// What the UI needs of the config to show jobs and fill the New job form; a
 /// device sees nothing more (R5, R-672).
-const DEVICE_CONFIG_KEYS: [&str; 6] = [
+const DEVICE_CONFIG_KEYS: [&str; 9] = [
     "ui",
     "maxConcurrentJobs",
     "freshSessions",
     "defaultRuntime",
     "permissionMode",
     "runtimeModels",
+    "uploadMaxBytes",
+    "uploadMaxJobBytes",
+    "uploadMaxFiles",
 ];
 
 /// The local user: full rights.
@@ -863,8 +875,15 @@ async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
         c.remove("userToken");
         // `d.config` is the config at daemon start; `ui` applies live, so show
         // the saved value or the job page keeps the old view until a restart.
+        // The upload limits apply live too (the New job page checks them).
         if let Ok(saved) = d.saved_config() {
             c.insert("ui".into(), json!(saved.ui));
+            c.insert("uploadMaxBytes".into(), json!(saved.upload_max_bytes));
+            c.insert(
+                "uploadMaxJobBytes".into(),
+                json!(saved.upload_max_job_bytes),
+            );
+            c.insert("uploadMaxFiles".into(), json!(saved.upload_max_files));
         }
         if steer.device {
             c.retain(|k, _| DEVICE_CONFIG_KEYS.contains(&k.as_str()));
@@ -990,12 +1009,129 @@ async fn device_name(d: &Daemon, steer: &Steer) -> ApiResult<Option<String>> {
     Ok(Some(name.map_or_else(|| "device".into(), |x| x.name)))
 }
 
-/// Create an agent (spec §5.1). Body: `NewJob`, unknown fields refused. A
-/// paired device may too, never with tool permissions `all` (R-672).
+/// The body of a create route: `NewJob` as JSON, or multipart with a `job` part
+/// (the same JSON) and one `files` part per attached file (R1, R2). The global
+/// body limit is off on these routes: JSON and the `job` part are capped at
+/// `BODY_LIMIT` here, and files against the live upload limits as the parts
+/// arrive (R4, `too_large`).
+struct NewJobBody(xherd_core::new::NewJob);
+
+impl FromRequest<Daemon> for NewJobBody {
+    type Rejection = Response;
+
+    async fn from_request(req: Request, d: &Daemon) -> Result<Self, Response> {
+        let multipart = req
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| {
+                v.trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("multipart/")
+            });
+        if multipart {
+            let parts = Multipart::from_request(req, d)
+                .await
+                .map_err(|e| ApiError::new(e.status(), "usage", e.body_text()).into_response())?;
+            return create_from_multipart(d, parts)
+                .await
+                .map(NewJobBody)
+                .map_err(IntoResponse::into_response);
+        }
+        let (head, body) = req.into_parts();
+        let bytes = axum::body::to_bytes(body, BODY_LIMIT)
+            .await
+            .map_err(|_| too_large("the request body is too large").into_response())?;
+        Json::<xherd_core::new::NewJob>::from_request(Request::from_parts(head, bytes.into()), d)
+            .await
+            .map(|Json(j)| NewJobBody(j))
+            .map_err(IntoResponse::into_response)
+    }
+}
+
+fn too_large(message: impl Into<String>) -> ApiError {
+    ActionError {
+        code: "too_large",
+        message: message.into(),
+    }
+    .into()
+}
+
+fn bad_part(message: &str) -> ApiError {
+    ApiError::new(StatusCode::BAD_REQUEST, "usage", message)
+}
+
+async fn create_from_multipart(
+    d: &Daemon,
+    mut parts: Multipart,
+) -> ApiResult<xherd_core::new::NewJob> {
+    let limits = d.saved_config()?;
+    let mut job: Option<xherd_core::new::NewJob> = None;
+    let mut files: Vec<xherd_core::new::NewFile> = Vec::new();
+    let mut total = 0u64;
+    while let Some(mut field) = parts.next_field().await.map_err(multipart_error)? {
+        let is_job = match field.name() {
+            Some("job") => true,
+            Some("files") => false,
+            _ => return Err(bad_part("a part must be named job or files")),
+        };
+        let name = field.file_name().map(str::to_owned);
+        if !is_job && name.is_none() {
+            return Err(bad_part("every files part must have a file name"));
+        }
+        if is_job && job.is_some() {
+            return Err(bad_part("there is more than one job part"));
+        }
+        if !is_job && files.len() >= limits.upload_max_files {
+            return Err(too_large(format!(
+                "a job takes at most {} uploaded files",
+                limits.upload_max_files
+            )));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
+            let (len, max) = if is_job {
+                (bytes.len(), BODY_LIMIT as u64)
+            } else {
+                (bytes.len(), limits.upload_max_bytes)
+            };
+            if len as u64 + chunk.len() as u64 > max {
+                return Err(too_large(if is_job {
+                    "the job part is too large".to_string()
+                } else {
+                    format!(
+                        "{} is larger than the upload limit",
+                        name.as_deref().unwrap_or("a file")
+                    )
+                }));
+            }
+            if !is_job && total + len as u64 + chunk.len() as u64 > limits.upload_max_job_bytes {
+                return Err(too_large("the files are larger than a job's upload limit"));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if is_job {
+            job = Some(serde_json::from_slice(&bytes).map_err(|e| bad_part(&e.to_string()))?);
+        } else {
+            total += bytes.len() as u64;
+            files.push(xherd_core::new::NewFile {
+                name: name.unwrap_or_default(),
+                bytes,
+            });
+        }
+    }
+    let mut job = job.ok_or_else(|| bad_part("the request has no job part"))?;
+    job.files = files;
+    Ok(job)
+}
+
+/// Create an agent (spec §5.1). Body: `NewJob` (JSON, or multipart with
+/// attached files), unknown fields refused. A paired device may too, never with
+/// tool permissions `all` (R-672).
 async fn new_job(
     steer: Steer,
     State(d): State<Daemon>,
-    Json(mut req): Json<xherd_core::new::NewJob>,
+    NewJobBody(mut req): NewJobBody,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     req.by_device = device_name(&d, &steer).await?;
     let agent = d.new_job(req).await?;
@@ -3429,7 +3565,7 @@ async fn agent_new_job(
     steer: Steer,
     State(d): State<Daemon>,
     Path(id): Path<String>,
-    Json(mut req): Json<xherd_core::new::NewJob>,
+    NewJobBody(mut req): NewJobBody,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     if !d.is_agent(&id).await {
         return Err(not_an_agent(&d, &id, "jobs").await);

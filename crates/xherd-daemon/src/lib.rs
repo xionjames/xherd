@@ -1038,6 +1038,7 @@ impl Daemon {
             provider: old.provider.clone(),
             new_project: None,
             by_device: None,
+            files: Vec::new(),
             continues: Some(xherd_core::new::Continues {
                 job_id: old.id.clone(),
                 name: old.name.clone(),

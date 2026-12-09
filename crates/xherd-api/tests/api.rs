@@ -4719,7 +4719,10 @@ async fn a_device_sees_a_reduced_state() {
             "freshSessions",
             "defaultRuntime",
             "permissionMode",
-            "runtimeModels"
+            "runtimeModels",
+            "uploadMaxBytes",
+            "uploadMaxJobBytes",
+            "uploadMaxFiles"
         ]
         .contains(&k.as_str())),
         "{keys:?}"

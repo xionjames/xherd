@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { pastePaths, shellQuote } from './upload';
+import { attachedProblem, pastePaths, shellQuote, sizeLabel, uploadLimits } from './upload';
+
+describe('attachedProblem', () => {
+  const l = { maxBytes: 100, maxJobBytes: 150, maxFiles: 2 };
+  it('accepts files inside every limit', () => {
+    expect(attachedProblem([{ name: 'a', size: 100 }, { name: 'b', size: 50 }], l)).toBeNull();
+  });
+  it('names the limit that is passed', () => {
+    expect(attachedProblem([{ name: 'a', size: 1 }, { name: 'b', size: 1 }, { name: 'c', size: 1 }], l)).toMatch(/At most 2/);
+    expect(attachedProblem([{ name: 'big.bin', size: 101 }], l)).toMatch(/big\.bin is larger/);
+    expect(attachedProblem([{ name: 'a', size: 100 }, { name: 'b', size: 100 }], l)).toMatch(/in all/);
+  });
+  it('checks nothing without limits', () => {
+    expect(attachedProblem([{ name: 'a', size: 1e12 }], uploadLimits({}))).toBeNull();
+  });
+});
+
+describe('sizeLabel', () => {
+  it('uses B, KiB and MiB', () => {
+    expect(sizeLabel(512)).toBe('512 B');
+    expect(sizeLabel(1536)).toBe('1.5 KiB');
+    expect(sizeLabel(5 * 1024 * 1024)).toBe('5.0 MiB');
+  });
+});
 
 describe('shellQuote', () => {
   it('wraps a plain path in single quotes', () => {

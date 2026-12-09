@@ -569,6 +569,7 @@ fn main() -> ExitCode {
                 provider: None,
                 new_project,
                 by_device: None,
+                files: Vec::new(),
                 continues: None,
             },
         ),

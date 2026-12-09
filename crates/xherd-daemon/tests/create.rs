@@ -7,6 +7,7 @@ use std::time::Duration;
 use xherd_core::new::NewJob;
 use xherd_core::paths::Paths;
 use xherd_core::{Job, Status};
+use xherd_daemon::settings::ConfigPatch;
 use xherd_daemon::*;
 
 struct T {
@@ -106,6 +107,7 @@ fn req(t: &T, key: &str) -> NewJob {
         provider: None,
         new_project: None,
         by_device: None,
+        files: Vec::new(),
         continues: None,
     }
 }
@@ -911,6 +913,7 @@ async fn refuses_without_a_runtime_plugin() {
         provider: None,
         new_project: None,
         by_device: None,
+        files: Vec::new(),
         continues: None,
     };
     assert_eq!(d.new_job(r).await.unwrap_err().code, "runtime_unusable");
@@ -1869,6 +1872,129 @@ async fn agents_on_different_runtimes_and_unknown_stages_are_refused() {
     assert_eq!(t.d.new_job(r).await.unwrap_err().code, "unknown_agent");
     // nothing was left behind by the refused ones
     assert!(t.d.store.list_jobs().await.unwrap().is_empty());
+}
+
+fn attached(name: &str, bytes: &[u8]) -> xherd_core::new::NewFile {
+    xherd_core::new::NewFile {
+        name: name.into(),
+        bytes: bytes.to_vec(),
+    }
+}
+
+/// Nothing a refused request may leave: worktree, branch (R3).
+fn nothing_left(t: &T, name: &str, branch: &str) {
+    assert!(
+        !t.ws
+            .path()
+            .join("worktrees")
+            .join(repo_name(t))
+            .join(name)
+            .exists()
+    );
+    assert!(
+        !git(
+            t.repo.path(),
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}")
+            ]
+        )
+        .status
+        .success()
+    );
+}
+
+/// R2: attached files are stored in the new worktree and their paths end the
+/// first prompt, after the flow's own start command.
+#[tokio::test]
+async fn attached_files_are_stored_and_listed_at_the_end_of_the_prompt() {
+    let t = setup().await;
+    let mut r = req(&t, "SC-20");
+    r.files = vec![attached("shot.png", b"one"), attached("notes.txt", b"two")];
+    let a = t.d.new_job(r).await.unwrap();
+    let up = worktree(&a).join(".xherd/uploads");
+    assert_eq!(std::fs::read(up.join("shot.png")).unwrap(), b"one");
+    assert_eq!(std::fs::read(up.join("notes.txt")).unwrap(), b"two");
+    let p = a.next_prompt.clone().unwrap();
+    assert!(p.starts_with("/xherd:feature SC-20 add login\n\n"), "{p}");
+    let (shot, notes) = (up.join("shot.png"), up.join("notes.txt"));
+    assert!(
+        p.ends_with(&format!("- {}\n- {}", shot.display(), notes.display())),
+        "{p}"
+    );
+    // The folder is private, never part of the branch.
+    let status = git(
+        worktree(&a),
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    assert!(status.stdout.is_empty());
+}
+
+/// R2, R5: files with no text still start the job (the flow's command comes
+/// first, then the paths).
+#[tokio::test]
+async fn files_without_text_still_list_their_paths() {
+    let t = setup().await;
+    let mut r = req(&t, "SC-21");
+    r.prompt = None;
+    r.files = vec![attached("a.txt", b"x")];
+    let a = t.d.new_job(r).await.unwrap();
+    let p = a.next_prompt.unwrap();
+    assert!(p.starts_with("/xherd:feature SC-21"), "{p}");
+    assert!(p.contains("Files the user attached"), "{p}");
+    assert!(p.ends_with("a.txt"), "{p}");
+
+    // `flow: none` has no command: the paths alone are the prompt's tail,
+    // but text is still required (R5).
+    let mut r = req(&t, "SC-22");
+    r.flow = Some("none".into());
+    r.prompt = None;
+    r.files = vec![attached("a.txt", b"x")];
+    assert_eq!(t.d.new_job(r).await.unwrap_err().code, "prompt_required");
+    nothing_left(&t, "sc-22", "SC-22");
+}
+
+/// R3, R4: a file over the live limits is refused before anything exists.
+#[tokio::test]
+async fn files_over_the_limits_are_refused_before_anything_is_made() {
+    let t = setup().await;
+    t.d.save_config(ConfigPatch {
+        upload_max_bytes: Some(4),
+        upload_max_job_bytes: Some(100),
+        upload_max_files: Some(2),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut r = req(&t, "SC-23");
+    r.files = vec![attached("big.bin", b"12345")];
+    assert_eq!(t.d.new_job(r).await.unwrap_err().code, "too_large");
+    nothing_left(&t, "sc-23", "SC-23");
+
+    let mut r = req(&t, "SC-24");
+    r.files = vec![
+        attached("a", b"1"),
+        attached("b", b"1"),
+        attached("c", b"1"),
+    ];
+    assert_eq!(t.d.new_job(r).await.unwrap_err().code, "too_large");
+    nothing_left(&t, "sc-24", "SC-24");
+    assert!(t.d.store.list_jobs().await.unwrap().is_empty());
+}
+
+/// R7: a paired device that asks for mode `all` is refused before any file is
+/// stored.
+#[tokio::test]
+async fn a_device_with_mode_all_is_refused_before_storing_files() {
+    use xherd_core::permission::PermissionMode;
+    let t = setup().await;
+    let mut r = req(&t, "SC-25");
+    r.by_device = Some("phone".into());
+    r.permission_mode = Some(PermissionMode::All);
+    r.files = vec![attached("a.txt", b"x")];
+    assert_eq!(t.d.new_job(r).await.unwrap_err().code, "device_limit");
+    nothing_left(&t, "sc-25", "SC-25");
 }
 
 fn continuing(t: &T, old: &Job, memory: Option<&str>) -> NewJob {

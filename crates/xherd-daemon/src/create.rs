@@ -504,6 +504,9 @@ impl Daemon {
                 "a paired device cannot start a job with tool permissions all",
             ));
         }
+        // Attached files over a live limit are refused before any worktree,
+        // branch or job exists (R3, R4).
+        self.check_files(&req.files)?;
         let rt_name = eff.runtime.as_str();
         let rt = self.runtime_terminal(rt_name)?;
         self.runtime_ready(rt_name).await?;
@@ -726,6 +729,25 @@ impl Daemon {
             }
             if let Some(snap) = a.agent_mut() {
                 snap.skills = self.install_skills(&workdir, rt_name, &rt, &wanted).await?;
+            }
+            // Files attached to the request go into the new worktree's
+            // uploads folder; their paths end the first prompt (R2).
+            if !req.files.is_empty() {
+                let mut up = self.begin_upload_in(&workdir).await?;
+                for f in &req.files {
+                    if let Err(e) = up.add(&f.name, &f.bytes).await {
+                        up.abort().await;
+                        return Err(e);
+                    }
+                }
+                let block = crate::uploads::attached_block(&up.finish());
+                let block = block.trim_end();
+                a.next_prompt = Some(
+                    match a.next_prompt.take().filter(|p| !p.trim().is_empty()) {
+                        Some(p) => format!("{p}\n\n{block}"),
+                        None => block.to_string(),
+                    },
+                );
             }
             self.create_job(a).await
         }
