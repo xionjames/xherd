@@ -269,6 +269,11 @@ export const canPromote = (job: Pick<Job, 'pack' | 'flow' | 'status' | 'prUrl' |
   job.pack === 'xherd' && job.flow === 'quick' && !job.prUrl && !job.noOrigin && job.worktreeRemovedAt == null
   && ['idle', 'waiting-input', 'paused', 'error'].includes(job.status);
 
+/** A done or cancelled job can start a new auto-flow job from its branch.
+ *  Mirrors `Daemon::continue_job`. */
+export const canContinue = (job: Pick<Job, 'status'>): boolean =>
+  job.status === 'done' || job.status === 'cancelled';
+
 /** The "Save as agent" form, pre-filled from what the job ran with (R31): the
  *  effective settings, a name and description from the repository and the flow,
  *  and the job's own draft (name, description, instructions) over them. */
