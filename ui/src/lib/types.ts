@@ -164,6 +164,8 @@ export interface AgentDef {
   sensitivePaths?: string[];
   maxDiffLines?: number;
   skills?: string[];
+  /** MCP tools the job's agent may call without asking, `mcp__server__tool` (issue #292). */
+  mcpTools?: string[];
   maxLiveJobs: number;
   createdAt: number;
   updatedAt: number;
@@ -190,6 +192,8 @@ export interface Job {
   /** `<KEY>-<name>` with a ticket key, else the name. */
   branch: string;
   status: Status;
+  /** Why the job's MCP tools were not pre-approved; shown on the job page (issue #292). */
+  mcpWarning?: string;
   createdAt: number;
   statusSince: number;
   lastActivity: number;

@@ -156,6 +156,13 @@ describe('the edit form', () => {
     expect(body).toMatchObject({ name: 'reviewer', runtime: 'claude-code', models: { 'claude-code': 'opus', opencode: 'big' }, skills: ['lint'], autonomy: 'ask', sensitivePaths: ['a', 'b'], maxDiffLines: 300, fallbackRuntime: 'opencode', maxLiveJobs: 1 });
   });
 
+  it('MCP tools go one per line, blanks dropped', () => {
+    const a = def({ mcpTools: ['mcp__jira__get_issue', 'mcp__gh__list'] });
+    expect(toForm(a).mcpTools).toBe('mcp__jira__get_issue\nmcp__gh__list');
+    expect(fromForm({ ...toForm(a), mcpTools: ' mcp__a__b \n\n  \nmcp__c__d' }, a).mcpTools).toEqual(['mcp__a__b', 'mcp__c__d']);
+    expect(fromForm(toForm(), undefined).mcpTools).toEqual([]);
+  });
+
   it('an emptied field is cleared, a cleared model leaves the others', () => {
     const a = def({ models: { 'claude-code': 'opus', opencode: 'big' }, autonomy: 'important', instructions: 'x', fallbackRuntime: 'opencode' });
     const f = { ...toForm(a), autonomy: '', instructions: ' ', fallbackRuntime: '', model: '' };
