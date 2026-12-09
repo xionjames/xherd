@@ -1487,6 +1487,117 @@ async fn terminal_handler_install_is_native_only() {
     assert!(s.is_client_error(), "{s}");
 }
 
+/// The ids `open-targets` lists for SC-2 (an agent with a worktree), or the
+/// error code.
+async fn open_target_ids(app: axum::Router, req: axum::http::request::Builder) -> Vec<String> {
+    let (s, v) = call(app, req.body(Body::empty()).unwrap()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    v["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn open_targets_job(d: &Daemon) {
+    let mut a = Job::new("SC-2", 2);
+    a.workdir = Some(format!("{}/app/sc-2", d.worktrees_root()));
+    d.create_job(a).await.unwrap();
+}
+
+fn user_token(d: &Daemon) -> String {
+    xherd_core::config::Config::load(&d.paths.config())
+        .unwrap()
+        .0
+        .user_token
+        .unwrap()
+}
+
+#[tokio::test]
+async fn open_targets_lists_files_only_to_a_local_request_on_a_native_install() {
+    let (_dir, d, _a) = setup().await;
+    open_targets_job(&d).await;
+    let local = || {
+        xherd_api::router(d.clone())
+            .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))))
+    };
+    let uri = "/api/v1/jobs/SC-2/open-targets";
+    let token = format!("Bearer {}", user_token(&d));
+
+    let ids = open_target_ids(local(), get(uri)).await;
+    assert!(ids.contains(&"files".to_string()), "{ids:?}");
+    // Its kind tells the UI to post, not to follow a link.
+    let (_, v) = call(local(), get(uri).body(Body::empty()).unwrap()).await;
+    let files = v["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "files")
+        .unwrap();
+    assert_eq!(files["kind"], "run");
+    assert!(files.get("url").is_none());
+
+    // A bearer token proves a credential, not that the browser is on this
+    // computer: no entry, even from the loopback address.
+    let ids = open_target_ids(local(), get(uri).header("authorization", &token)).await;
+    assert!(!ids.contains(&"files".to_string()), "{ids:?}");
+    // A proxy header, with a credential: not local either.
+    let ids = open_target_ids(
+        local(),
+        get(uri)
+            .header("authorization", &token)
+            .header("x-forwarded-for", "203.0.113.9"),
+    )
+    .await;
+    assert!(!ids.contains(&"files".to_string()), "{ids:?}");
+    // A non-local Host with a credential, from another address.
+    let remote = xherd_api::router(d.clone())
+        .layer(MockConnectInfo(SocketAddr::from(([10, 0, 0, 9], 5555))));
+    let ids = open_target_ids(
+        remote,
+        Request::get(uri)
+            .header("host", "xherd.example.com")
+            .header("authorization", &token),
+    )
+    .await;
+    assert!(!ids.contains(&"files".to_string()), "{ids:?}");
+}
+
+#[tokio::test]
+async fn open_targets_has_no_files_entry_in_the_container() {
+    let (_dir, d, _a) = setup().await;
+    open_targets_job(&d).await;
+    let mut c = d.clone();
+    c.sandbox = true;
+    // In the container a loopback request has no local rights (only the
+    // gateway counts), so ask the daemon as the API would for a local one.
+    let ids: Vec<String> = c
+        .open_targets("SC-2", true)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert!(!ids.contains(&"files".to_string()), "{ids:?}");
+    assert!(ids.contains(&"vscode".to_string()), "{ids:?}");
+}
+
+#[tokio::test]
+async fn open_targets_has_no_files_entry_when_hidden() {
+    let (_dir, d, _a) = setup_with(|p| {
+        let (mut cfg, _) = xherd_core::config::Config::load(&p.config()).unwrap();
+        cfg.open_in.hidden = vec!["files".into()];
+        cfg.save(&p.config()).unwrap();
+    })
+    .await;
+    open_targets_job(&d).await;
+    let local =
+        xherd_api::router(d).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))));
+    let ids = open_target_ids(local, get("/api/v1/jobs/SC-2/open-targets")).await;
+    assert!(!ids.contains(&"files".to_string()), "{ids:?}");
+}
+
 /// R3: the old `/agents/…` routes answer `410 moved` for a job and `404`
 /// for anything else.
 #[tokio::test]

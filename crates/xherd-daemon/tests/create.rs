@@ -1166,7 +1166,7 @@ async fn cancel_can_remove_the_worktree_and_keeps_the_branch() {
     );
     assert_eq!(t.d.docs("SC-7").await.unwrap_err().code, "worktree_removed");
     assert_eq!(
-        t.d.open_targets("SC-7").await.unwrap_err().code,
+        t.d.open_targets("SC-7", true).await.unwrap_err().code,
         "worktree_removed"
     );
     assert_eq!(

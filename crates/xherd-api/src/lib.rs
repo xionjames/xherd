@@ -1710,11 +1710,19 @@ async fn fix_check(
 // ---- open in ---------------------------------------------------------------------
 
 async fn open_targets(
-    _: User,
+    auth: Auth,
     State(d): State<Daemon>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"targets": d.open_targets(&id).await?})))
+    if matches!(auth, Auth::Device { .. }) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "steer_only",
+            "a paired device may not do this",
+        ));
+    }
+    let local = matches!(auth, Auth::Local);
+    Ok(Json(json!({"targets": d.open_targets(&id, local).await?})))
 }
 
 /// Settings → Open in (R-706): the link entries and the handler's state.

@@ -19,7 +19,8 @@ pub const HANDLER_VERSION: u32 = 2;
 pub struct Target {
     pub id: String,
     pub label: String,
-    /// Always `url` (a link the browser opens); kept for the UI and later kinds.
+    /// `url` (a link the browser opens) or `run` (the UI posts to the daemon,
+    /// which opens the folder on this computer).
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -264,16 +265,32 @@ pub fn user_links(dir: &str, agent: &str, links: &[OpenLink]) -> Vec<Target> {
         .collect()
 }
 
-/// Every entry for an agent's worktree: editors, the terminal (only once a
-/// handler reported, R-707), the user's links, minus the hidden ids.
+/// The file-manager entry: the UI posts to `open-files` instead of following
+/// a link.
+pub fn files_target() -> Target {
+    Target {
+        id: "files".into(),
+        label: files_label(std::env::consts::OS).into(),
+        kind: "run",
+        url: None,
+    }
+}
+
+/// Every entry for an agent's worktree: editors, the file manager (`files`:
+/// a local request on a native install), the terminal (only once a handler
+/// reported, R-707), the user's links, minus the hidden ids.
 pub fn agent_targets(
     dir: &str,
     agent: &str,
     container: Option<&str>,
     cfg: &OpenIn,
     handler: bool,
+    files: bool,
 ) -> Vec<Target> {
     let mut out = url_targets(dir, container);
+    if files {
+        out.push(files_target());
+    }
     if handler {
         out.push(terminal_link(dir, cfg.terminal.as_deref()));
     }
@@ -284,8 +301,10 @@ pub fn agent_targets(
 
 impl Daemon {
     /// `GET /jobs/:id/open-targets`: what works for this agent from a
-    /// local browser (R-671), minus what Settings hides (R-706).
-    pub async fn open_targets(&self, who: &str) -> Result<Vec<Target>, ActionError> {
+    /// local browser (R-671), minus what Settings hides (R-706). `local`: the
+    /// request came from this computer; only then (and not in the container)
+    /// is the file manager listed.
+    pub async fn open_targets(&self, who: &str, local: bool) -> Result<Vec<Target>, ActionError> {
         let a = self.action(who, UserAction::Get).await?;
         let dir = crate::workdir_of(&a)?.to_string_lossy().into_owned();
         Ok(agent_targets(
@@ -294,6 +313,7 @@ impl Daemon {
             self.container().as_deref(),
             &self.live_config().open_in,
             self.handler_record().is_some(),
+            local && !self.sandbox,
         ))
     }
 
@@ -399,6 +419,7 @@ impl Daemon {
             .is_some_and(|r| r.root != self.worktrees_root());
         serde_json::json!({
             "links": links,
+            "filesLabel": files_label(std::env::consts::OS),
             "native": !self.sandbox,
             "handler": {
                 "shipped": HANDLER_VERSION,
@@ -501,17 +522,33 @@ mod tests {
             ..OpenIn::default()
         };
         assert_eq!(
-            ids(agent_targets("/w/a/b", "b", None, &cfg, false)),
+            ids(agent_targets("/w/a/b", "b", None, &cfg, false, false)),
             ["vscode", "cursor", "zed", "link:idea"]
         );
         assert_eq!(
-            ids(agent_targets("/w/a/b", "b", None, &cfg, true)),
+            ids(agent_targets("/w/a/b", "b", None, &cfg, true, false)),
             ["vscode", "cursor", "zed", "terminal", "link:idea"]
         );
         cfg.hidden = vec!["zed".into(), "terminal".into(), "link:idea".into()];
         assert_eq!(
-            ids(agent_targets("/w/a/b", "b", None, &cfg, true)),
+            ids(agent_targets("/w/a/b", "b", None, &cfg, true, false)),
             ["vscode", "cursor"]
+        );
+    }
+
+    #[test]
+    fn the_files_entry_is_a_run_entry_and_can_be_hidden() {
+        let ids = |t: Vec<Target>| t.into_iter().map(|t| t.id).collect::<Vec<_>>();
+        let mut cfg = OpenIn::default();
+        let t = agent_targets("/w/a/b", "b", None, &cfg, false, true);
+        let f = t.iter().find(|t| t.id == "files").unwrap();
+        assert_eq!((f.kind, f.url.as_deref()), ("run", None));
+        assert_eq!(f.label, files_label(std::env::consts::OS));
+        assert_eq!(ids(t), ["vscode", "cursor", "zed", "files"]);
+        cfg.hidden = vec!["files".into()];
+        assert_eq!(
+            ids(agent_targets("/w/a/b", "b", None, &cfg, false, true)),
+            ["vscode", "cursor", "zed"]
         );
     }
 
