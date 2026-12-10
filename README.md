@@ -37,7 +37,7 @@ I got overwhelmed running several coding tasks at once: terminals piled up and a
 
 ## What is xherd?
 
-https://github.com/user-attachments/assets/5aa5d032-f6d0-4cef-89fd-4d08455678f5
+https://github.com/user-attachments/assets/2469045a-aa1d-4d9a-b32f-44315519b1ac
 
 *A short tour with mocked data: a team of agents, the Jobs page with a pill per stage, the Team and its flows, the Inbox, a job as a chat or a live terminal, a screenshot dropped on the terminal, a design with a diagram, comments on diff lines, approving a commit, resolving merge conflicts, fixing failing checks, a paired phone answering a job, and keyboard shortcuts. More screens and the CLI: [the tour](doc/user/tour.md).*
 
