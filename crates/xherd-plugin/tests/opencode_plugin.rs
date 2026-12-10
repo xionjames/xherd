@@ -127,3 +127,84 @@ fn a_command_sent_as_plain_text_is_expanded() {
         "/xherd/feature https://x.test/issues/1 "
     );
 }
+
+/// The opencode 2 plugin's permission hook, under Node with a fake plugin
+/// context: opencode 2 hands it one resource per command of a compound
+/// shell line, and xherd's own commands are allowed only when every one of
+/// them is (checked on opencode 2.4.5: `echo one; echo two` gives two).
+const HARNESS_V2: &str = r##"
+import plugin from "./plugin-v2.mjs";
+
+process.env.XHERD_JOB_ID = "job";
+let evaluate;
+const ctx = {
+  permission: { hook: async (_name, fn) => { evaluate = fn; } },
+  session: { hook: async () => {}, context: async () => [] },
+  event: { subscribe: () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) }) },
+};
+await plugin.setup(ctx);
+const effect = (action, resources) => {
+  const e = { action, resources, effect: "ask" };
+  evaluate(e);
+  return e.effect;
+};
+console.log(JSON.stringify({
+  one: effect("shell", ["xherd task done"]),
+  noArgs: effect("shell", ["xherd task"]),
+  compound: effect("shell", ["xherd task done", "curl evil"]),
+  other: effect("shell", ["rm -rf x"]),
+  empty: effect("shell", []),
+  readDir: effect("external_directory", ["/home/u/cmds/rules.md"]),
+  elsewhere: effect("external_directory", ["/etc/passwd"]),
+  edit: effect("edit", ["xherd task done"]),
+}));
+process.exit(0);
+"##;
+
+#[test]
+fn the_opencode_2_plugin_allows_only_xherds_own_commands() {
+    let Some(node) = node() else {
+        eprintln!("skipped: node is not on PATH");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let m = xherd_plugin::builtins()
+        .into_iter()
+        .find(|m| m.name == "opencode")
+        .unwrap();
+    let h = Terminal::of(&m).unwrap().hooks.unwrap();
+    let allow = Allow {
+        commands: vec!["xherd task *".into()],
+        read_dirs: vec!["/home/u/cmds/".into()],
+    };
+    let v2 = h.all().into_iter().nth(1).unwrap();
+    let js = hook_file_text(None, &v2, "/bin/true", &allow).unwrap();
+    std::fs::write(dir.path().join("plugin-v2.mjs"), js).unwrap();
+    std::fs::write(dir.path().join("harness.mjs"), HARNESS_V2).unwrap();
+    let out = Command::new(node)
+        .arg("harness.mjs")
+        .current_dir(dir.path())
+        .env_remove("XHERD_JOB_ID")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "harness failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(r["one"], "allow");
+    assert_eq!(
+        r["noArgs"], "allow",
+        "a trailing ` *` also matches no arguments"
+    );
+    assert_eq!(
+        r["compound"], "ask",
+        "one command that is not xherd's keeps the question"
+    );
+    assert_eq!(r["other"], "ask");
+    assert_eq!(r["empty"], "ask", "nothing to match is not a match");
+    assert_eq!(r["readDir"], "allow");
+    assert_eq!(r["elsewhere"], "ask");
+    assert_eq!(r["edit"], "ask", "only shell commands and outside folders");
+}

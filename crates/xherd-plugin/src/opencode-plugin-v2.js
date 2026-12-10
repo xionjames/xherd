@@ -66,7 +66,7 @@ export default {
     // What xherd's commands read and run needs no question (opencode 1 does
     // this in its `config` hook).
     await ctx.permission.hook("evaluate", (e) => {
-      const every = (list) => e.resources.every((r) => list.some((p) => wildcard(p, r)));
+      const every = (list) => e.resources.length > 0 && e.resources.every((r) => list.some((p) => wildcard(p, r)));
       if (e.action === "shell" && COMMANDS.length && every(COMMANDS)) e.effect = "allow";
       if (e.action === "external_directory" && READ_DIRS.length && every(READ_DIRS.map((d) => d + "/*"))) e.effect = "allow";
     });

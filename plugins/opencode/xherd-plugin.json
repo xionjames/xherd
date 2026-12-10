@@ -51,12 +51,12 @@
       "hooks": {
         "file": ".opencode/plugin/xherd.js",
         "format": "opencode-plugin",
-      "also": [
-        {
-          "file": ".opencode/plugins/xherd/index.js",
-          "format": "opencode-plugin-v2"
-        }
-      ],
+        "also": [
+          {
+            "file": ".opencode/plugins/xherd/index.js",
+            "format": "opencode-plugin-v2"
+          }
+        ],
         "events": {
           "start": "session-start",
           "chat.message": "user-prompt-submit",
