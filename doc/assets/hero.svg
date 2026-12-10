@@ -17,16 +17,12 @@
   <text x="40" y="276" font-size="17" fill="#a8b3cb">Each job gets its own worktree, branch and tmux session.</text>
   <text x="40" y="302" font-size="17" fill="#a8b3cb">Agents work in parallel and stop at gates for you to approve.</text>
 
-  <g>
-    <rect x="40" y="350" width="150" height="86" rx="14" fill="#101a33" stroke="#2a3860"/>
-    <text x="58" y="396" font-size="36" font-weight="700" fill="#eef2fb">4</text>
-    <circle cx="62" cy="418" r="4" fill="#7a9cff"/><text x="72" y="422" font-size="13" fill="#a8b3cb">runtimes</text>
-    <rect x="205" y="350" width="150" height="86" rx="14" fill="#101a33" stroke="#2a3860"/>
-    <text x="223" y="396" font-size="36" font-weight="700" fill="#eef2fb">4</text>
-    <circle cx="227" cy="418" r="4" fill="#8ad8ff"/><text x="237" y="422" font-size="13" fill="#a8b3cb">built-in flows</text>
-    <rect x="370" y="350" width="150" height="86" rx="14" fill="#101a33" stroke="#2a3860"/>
-    <text x="388" y="396" font-size="36" font-weight="700" fill="#eef2fb">3</text>
-    <circle cx="392" cy="418" r="4" fill="#ff8a4c"/><text x="402" y="422" font-size="13" fill="#a8b3cb">issue trackers</text>
+  <text x="42" y="366" font-size="13" fill="#909cb6" letter-spacing="2">WORKS WITH</text>
+  <g font-size="15" font-weight="600" fill="#eef2fb">
+    <rect x="40" y="384" width="124" height="40" rx="20" fill="#101a33" stroke="#2a3860"/><text x="102" y="409" text-anchor="middle">Claude Code</text>
+    <rect x="174" y="384" width="84" height="40" rx="20" fill="#101a33" stroke="#2a3860"/><text x="216" y="409" text-anchor="middle">Codex</text>
+    <rect x="268" y="384" width="104" height="40" rx="20" fill="#101a33" stroke="#2a3860"/><text x="320" y="409" text-anchor="middle">opencode</text>
+    <rect x="382" y="384" width="118" height="40" rx="20" fill="none" stroke="#2a3860" stroke-dasharray="4 4"/><text x="441" y="409" text-anchor="middle" fill="#a8b3cb" font-weight="400">and more…</text>
   </g>
   <text x="42" y="492" font-size="13" fill="#909cb6" letter-spacing="2">LINUX · MACOS · DOCKER · GPL-3.0</text>
 
