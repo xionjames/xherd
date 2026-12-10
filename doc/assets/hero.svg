@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+  <title>xherd: a herd of coding agents, in parallel, under your control</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0d1730"/><stop offset="1" stop-color="#060a16"/></linearGradient>
+    <linearGradient id="hl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7a9cff"/><stop offset="1" stop-color="#8ad8ff"/></linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1a2644"/><stop offset="1" stop-color="#101a33"/></linearGradient>
+  </defs>
+  <rect width="1200" height="560" rx="20" fill="url(#bg)"/>
+
+  <!-- left -->
+  <rect x="40" y="40" width="190" height="40" rx="20" fill="#151d33" stroke="#2a3860"/>
+  <circle cx="64" cy="60" r="5" fill="#ff8a4c"/>
+  <text x="80" y="65" font-size="14" fill="#a8b3cb" letter-spacing=".5">You stay in control</text>
+
+  <text x="40" y="170" font-size="50" font-weight="700" fill="#eef2fb">A herd of agents,</text>
+  <text x="40" y="228" font-size="50" font-weight="700" fill="url(#hl)">one screen, your call.</text>
+  <text x="40" y="276" font-size="17" fill="#a8b3cb">Each job gets its own worktree, branch and tmux session.</text>
+  <text x="40" y="302" font-size="17" fill="#a8b3cb">Agents work in parallel and stop at gates for you to approve.</text>
+
+  <text x="42" y="366" font-size="13" fill="#909cb6" letter-spacing="2">WORKS WITH</text>
+  <g font-size="15" font-weight="600" fill="#eef2fb">
+    <rect x="40" y="384" width="124" height="40" rx="20" fill="#101a33" stroke="#2a3860"/><text x="102" y="409" text-anchor="middle">Claude Code</text>
+    <rect x="174" y="384" width="84" height="40" rx="20" fill="#101a33" stroke="#2a3860"/><text x="216" y="409" text-anchor="middle">Codex</text>
+    <rect x="268" y="384" width="104" height="40" rx="20" fill="#101a33" stroke="#2a3860"/><text x="320" y="409" text-anchor="middle">opencode</text>
+    <rect x="382" y="384" width="118" height="40" rx="20" fill="none" stroke="#2a3860" stroke-dasharray="4 4"/><text x="441" y="409" text-anchor="middle" fill="#a8b3cb" font-weight="400">and more…</text>
+  </g>
+  <text x="42" y="492" font-size="13" fill="#909cb6" letter-spacing="2">LINUX · MACOS · DOCKER · GPL-3.0</text>
+
+  <!-- right: cards -->
+  <g>
+    <rect x="590" y="40" width="285" height="230" rx="20" fill="url(#card)" stroke="#2a3860"/>
+    <rect x="608" y="58" width="32" height="24" rx="12" fill="#1c2f66"/><text x="624" y="75" font-size="12" font-weight="700" fill="#7a9cff" text-anchor="middle">01</text>
+    <text x="857" y="75" font-size="11" font-weight="700" fill="#7a9cff" text-anchor="end" letter-spacing="1.5">ISOLATE</text>
+    <text x="608" y="126" font-size="22" font-weight="700" fill="#eef2fb">One job, one sandbox</text>
+    <text x="608" y="158" font-size="14" fill="#a8b3cb">A git worktree, a branch and a</text>
+    <text x="608" y="180" font-size="14" fill="#a8b3cb">tmux session per job. Jobs never</text>
+    <text x="608" y="202" font-size="14" fill="#a8b3cb">step on each other or on your</text>
+    <text x="608" y="224" font-size="14" fill="#a8b3cb">checkout.</text>
+
+    <rect x="895" y="40" width="265" height="230" rx="20" fill="url(#card)" stroke="#2a3860"/>
+    <rect x="913" y="58" width="32" height="24" rx="12" fill="#3a2314"/><text x="929" y="75" font-size="12" font-weight="700" fill="#ff8a4c" text-anchor="middle">02</text>
+    <text x="1142" y="75" font-size="11" font-weight="700" fill="#ff8a4c" text-anchor="end" letter-spacing="1.5">GATES</text>
+    <text x="913" y="126" font-size="22" font-weight="700" fill="#eef2fb">You approve by hash</text>
+    <text x="913" y="158" font-size="14" fill="#a8b3cb">Spec, design, tasks, commits, PR.</text>
+    <text x="913" y="180" font-size="14" fill="#a8b3cb">You approve exactly what you</text>
+    <text x="913" y="202" font-size="14" fill="#a8b3cb">read; xherd makes the commit.</text>
+
+    <rect x="590" y="290" width="285" height="230" rx="20" fill="url(#card)" stroke="#2a3860"/>
+    <rect x="608" y="308" width="32" height="24" rx="12" fill="#1c2f66"/><text x="624" y="325" font-size="12" font-weight="700" fill="#7a9cff" text-anchor="middle">03</text>
+    <text x="857" y="325" font-size="11" font-weight="700" fill="#7a9cff" text-anchor="end" letter-spacing="1.5">TEAM</text>
+    <text x="608" y="376" font-size="22" font-weight="700" fill="#eef2fb">Agents with a job each</text>
+    <text x="608" y="408" font-size="14" fill="#a8b3cb">Save agents (runtime, model,</text>
+    <text x="608" y="430" font-size="14" fill="#a8b3cb">instructions, autonomy) and give</text>
+    <text x="608" y="452" font-size="14" fill="#a8b3cb">each its stages: one specs, one</text>
+    <text x="608" y="474" font-size="14" fill="#a8b3cb">builds, one reviews.</text>
+
+    <rect x="895" y="290" width="265" height="230" rx="20" fill="url(#card)" stroke="#2a3860"/>
+    <rect x="913" y="308" width="32" height="24" rx="12" fill="#1c2f66"/><text x="929" y="325" font-size="12" font-weight="700" fill="#7a9cff" text-anchor="middle">04</text>
+    <text x="1142" y="325" font-size="11" font-weight="700" fill="#7a9cff" text-anchor="end" letter-spacing="1.5">GUARD</text>
+    <text x="913" y="376" font-size="22" font-weight="700" fill="#eef2fb">Guardrails built in</text>
+    <text x="913" y="408" font-size="14" fill="#a8b3cb">Tripwires for secrets, sensitive</text>
+    <text x="913" y="430" font-size="14" fill="#a8b3cb">paths and big diffs; token</text>
+    <text x="913" y="452" font-size="14" fill="#a8b3cb">budgets; a kill switch.</text>
+  </g>
+</svg>

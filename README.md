@@ -6,6 +6,28 @@
 
 <p align="center"><b>Run a herd of coding agents in parallel. Stay in control.</b></p>
 
+<p align="center">Each job gets its own worktree, branch and tmux session. Your agents take it through a spec-driven flow and stop at gates for you to approve. All the jobs are on one screen.</p>
+
+<p align="center">
+  <a href="https://github.com/xionjames/xherd/stargazers"><img src="https://img.shields.io/github/stars/xionjames/xherd?style=for-the-badge&logo=github&color=2a5cf0" alt="Stars"></a>
+  <a href="https://github.com/xionjames/xherd/forks"><img src="https://img.shields.io/github/forks/xionjames/xherd?style=for-the-badge&logo=github&color=2a5cf0" alt="Forks"></a>
+  <a href="https://github.com/xionjames/xherd/releases"><img src="https://img.shields.io/github/v/release/xionjames/xherd?include_prereleases&style=for-the-badge&color=ff8a4c" alt="Release"></a>
+  <a href="https://github.com/xionjames/xherd/issues"><img src="https://img.shields.io/github/issues/xionjames/xherd?style=for-the-badge&color=555" alt="Open issues"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-2ea44f?style=for-the-badge" alt="License"></a>
+</p>
+
+<p align="center">
+  <a href="doc/user/getting-started.md"><b>Get started</b></a> ·
+  <a href="doc/user/tour.md">Tour</a> ·
+  <a href="doc/user/guide.md">Guide</a> ·
+  <a href="doc/README.md">Docs</a> ·
+  <a href="ROADMAP.md">Roadmap</a>
+</p>
+
+<p align="center">
+  <img src="doc/assets/hero.svg" alt="xherd: one job one sandbox, you approve by hash, agents with a job each, guardrails built in" width="100%">
+</p>
+
 > [!WARNING]
 > **Early releases (0.x).** xherd is under active development. Expect breaking changes between versions, missing features and rough edges, and back up anything you care about (`xherd backup create`) before updating.
 
