@@ -19,6 +19,12 @@ describe('waitsAtGate and needsYou (R4)', () => {
       expect(needsYou(a({ status, gate: docs }))).toBe(true);
     }
   });
+  it('a cancelled or done job with a leftover gate does not need you', () => {
+    for (const status of ['cancelled', 'done'] as const) {
+      expect(waitsAtGate(a({ status, gate: docs }))).toBe(false);
+      expect(needsYou(a({ status, gate: docs }))).toBe(false);
+    }
+  });
   it('a gate autonomy will approve at the stop does not', () => {
     const x = a({ gate: docs, autoApprovePending: true });
     expect(waitsAtGate(x)).toBe(false);

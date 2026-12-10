@@ -44,10 +44,11 @@ export function agentRunning(s: Status): boolean {
 /**
  * An open gate for the user: not one autonomy will approve at the next stop (R4),
  * and only once the agent has stopped there. While the job is `running` the daemon
- * refuses approval (`not_waiting`), so the gate does not wait for you yet.
+ * refuses approval (`not_waiting`), so the gate does not wait for you yet. A
+ * cancelled or done job keeps its last gate but nothing waits at it any more.
  */
 export function waitsAtGate(a: Job): boolean {
-  return !!a.gate && !a.autoApprovePending && a.status !== 'running';
+  return !!a.gate && !a.autoApprovePending && !['running', 'cancelled', 'done'].includes(a.status);
 }
 
 /** Needs you = waiting for input, blocked, or an open gate (R-007). */
