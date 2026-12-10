@@ -7,6 +7,9 @@
   "data": {
     "terminal": {
       "launch": [
+        "sh",
+        "-c",
+        "case \"$(opencode --version 2>/dev/null | sed 's/^[^0-9]*//')\" in\n2.*) ;;\n*) exec opencode \"$@\" ;;\nesac\nmodel=\nn=$#\nwhile [ \"$n\" -gt 0 ]; do\n  a=$1; shift; n=$((n - 1))\n  if [ \"$a\" = --model ] && [ \"$n\" -gt 0 ]; then model=$1; shift; n=$((n - 1)); else set -- \"$@\" \"$a\"; fi\ndone\ncfg=\n[ -n \"$model\" ] && cfg=\"\\\"model\\\":\\\"$model\\\"\"\n[ -n \"${OPENCODE_PERMISSION-}\" ] && cfg=\"${cfg:+$cfg,}\\\"permission\\\":$OPENCODE_PERMISSION\"\nunset OPENCODE_PERMISSION\nexport OPENCODE_CONFIG_CONTENT=\"{$cfg}\"\nexec opencode --standalone \"$@\"",
         "opencode"
       ],
       "permissionModes": {
@@ -48,6 +51,12 @@
       "hooks": {
         "file": ".opencode/plugin/xherd.js",
         "format": "opencode-plugin",
+      "also": [
+        {
+          "file": ".opencode/plugins/xherd/index.js",
+          "format": "opencode-plugin-v2"
+        }
+      ],
         "events": {
           "start": "session-start",
           "chat.message": "user-prompt-submit",
@@ -71,7 +80,7 @@
         "export": [
           "sh",
           "-c",
-          "exec opencode export \"$0\" > \"$1\"",
+          "case \"$(opencode --version 2>/dev/null | sed 's/^[^0-9]*//')\" in 2.*) exec opencode session export \"$0\" > \"$1\";; *) exec opencode export \"$0\" > \"$1\";; esac",
           "{session}",
           "{file}"
         ],
@@ -84,6 +93,9 @@
         "argv": [
           "env",
           "OPENCODE_PERMISSION={\"*\":\"deny\",\"read\":\"allow\",\"glob\":\"allow\",\"grep\":\"allow\",\"list\":\"allow\",\"webfetch\":\"allow\",\"edit\":\"deny\",\"task\":\"deny\",\"todowrite\":\"deny\",\"external_directory\":\"deny\",\"doom_loop\":\"deny\",\"bash\":{\"*\":\"deny\",\"gh pr view\":\"allow\",\"gh pr view *\":\"allow\",\"gh pr checks\":\"allow\",\"gh pr checks *\":\"allow\",\"gh pr list\":\"allow\",\"gh pr list *\":\"allow\",\"gh issue view\":\"allow\",\"gh issue view *\":\"allow\",\"git log\":\"allow\",\"git log *\":\"allow\",\"git status\":\"allow\",\"git status *\":\"allow\",\"git diff\":\"allow\",\"git diff *\":\"allow\",\"git show\":\"allow\",\"git show *\":\"allow\"}}",
+          "sh",
+          "-c",
+          "case \"$(opencode --version 2>/dev/null | sed 's/^[^0-9]*//')\" in\n2.*) ;;\n*) exec opencode \"$@\" ;;\nesac\nmodel=\nn=$#\nwhile [ \"$n\" -gt 0 ]; do\n  a=$1; shift; n=$((n - 1))\n  if [ \"$a\" = --model ] && [ \"$n\" -gt 0 ]; then model=$1; shift; n=$((n - 1)); else set -- \"$@\" \"$a\"; fi\ndone\ncfg=\n[ -n \"$model\" ] && cfg=\"\\\"model\\\":\\\"$model\\\"\"\n[ -n \"${OPENCODE_PERMISSION-}\" ] && cfg=\"${cfg:+$cfg,}\\\"permission\\\":$OPENCODE_PERMISSION\"\nunset OPENCODE_PERMISSION\nexport OPENCODE_CONFIG_CONTENT=\"{$cfg}\"\nexec opencode --standalone \"$@\"",
           "opencode",
           "run",
           "{system}\n\n{prompt}"
@@ -105,6 +117,9 @@
     },
     "acp": {
       "command": [
+        "sh",
+        "-c",
+        "case \"$(opencode --version 2>/dev/null | sed 's/^[^0-9]*//')\" in\n2.*) ;;\n*) exec opencode \"$@\" ;;\nesac\nmodel=\nn=$#\nwhile [ \"$n\" -gt 0 ]; do\n  a=$1; shift; n=$((n - 1))\n  if [ \"$a\" = --model ] && [ \"$n\" -gt 0 ]; then model=$1; shift; n=$((n - 1)); else set -- \"$@\" \"$a\"; fi\ndone\ncfg=\n[ -n \"$model\" ] && cfg=\"\\\"model\\\":\\\"$model\\\"\"\n[ -n \"${OPENCODE_PERMISSION-}\" ] && cfg=\"${cfg:+$cfg,}\\\"permission\\\":$OPENCODE_PERMISSION\"\nunset OPENCODE_PERMISSION\nexport OPENCODE_CONFIG_CONTENT=\"{$cfg}\"\nexec opencode --standalone \"$@\"",
         "opencode",
         "acp"
       ],

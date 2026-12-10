@@ -894,7 +894,9 @@ impl Daemon {
                 })
                 .unwrap_or_default();
             let allow = permission_rules(pack, &files, rt_name);
-            wrote |= install_hooks(git, workdir, h, &self.xherd_bin, &allow).await?;
+            for h in h.all() {
+                wrote |= install_hooks(git, workdir, &h, &self.xherd_bin, &allow).await?;
+            }
         }
         Ok(wrote)
     }
