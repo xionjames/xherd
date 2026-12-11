@@ -990,15 +990,23 @@ async fn opencode_agents_get_its_plugin_file_and_mode() {
     let launch = a.launch.clone().unwrap();
     assert_eq!(launch[0], "env");
     assert!(launch[1].starts_with("OPENCODE_PERMISSION="), "{launch:?}");
-    assert_eq!(launch[2..], ["opencode"]);
+    // Through the version shim, which tells opencode 1 from 2.
+    assert_eq!(launch[2..4], ["sh", "-c"]);
+    assert_eq!(launch[5..], ["opencode"]);
     let wt = Path::new(a.workdir.as_deref().unwrap());
-    let js = std::fs::read_to_string(wt.join(".opencode/plugin/xherd.js")).unwrap();
-    assert!(js.starts_with("// Written by xherd"));
-    assert!(js.contains(r#""session.idle":"stop""#));
-    assert!(js.contains(r#""xherd task *""#));
+    // One plugin file for each opencode version, both kept out of git.
+    for file in [
+        ".opencode/plugin/xherd.js",
+        ".opencode/plugins/xherd/index.js",
+    ] {
+        let js = std::fs::read_to_string(wt.join(file)).unwrap();
+        assert!(js.starts_with("// Written by xherd"), "{file}");
+        assert!(js.contains(r#""session.idle":"stop""#), "{file}");
+        assert!(js.contains(r#""xherd task *""#), "{file}");
+        let ignored = git(wt, &["check-ignore", file]);
+        assert!(ignored.status.success(), "{file} kept out of git");
+    }
     assert!(!wt.join(".claude/settings.local.json").exists());
-    let ignored = git(wt, &["check-ignore", ".opencode/plugin/xherd.js"]);
-    assert!(ignored.status.success(), "kept out of git");
 }
 
 #[tokio::test]

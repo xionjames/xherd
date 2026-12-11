@@ -709,6 +709,36 @@ pub struct HookFile {
     pub events: BTreeMap<String, String>,
     #[serde(default)]
     pub format: HookFormat,
+    /// More files for the same events: a runtime whose versions load plugins
+    /// differently (opencode 1 and 2) gets one file per version.
+    #[serde(default)]
+    pub also: Vec<AlsoHookFile>,
+}
+
+/// `data.terminal.hooks.also[]`: another file written with the hook file's
+/// events.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlsoHookFile {
+    pub file: String,
+    pub format: HookFormat,
+}
+
+impl HookFile {
+    /// The hook file and each of its `also` files, as plain hook files.
+    pub fn all(&self) -> Vec<HookFile> {
+        let first = HookFile {
+            also: Vec::new(),
+            ..self.clone()
+        };
+        let rest = self.also.iter().map(|a| HookFile {
+            file: a.file.clone(),
+            format: a.format,
+            events: self.events.clone(),
+            also: Vec::new(),
+        });
+        std::iter::once(first).chain(rest).collect()
+    }
 }
 
 /// How the hook file is written.
@@ -722,6 +752,9 @@ pub enum HookFormat {
     /// A JavaScript plugin file owned by xherd (opencode loads every file in
     /// `.opencode/plugin/`); events are the triggers in `OPENCODE_TRIGGERS`.
     OpencodePlugin,
+    /// The same for opencode 2, whose plugin API is another one (it loads
+    /// `.opencode/plugins/<name>/index.js`; opencode 1 does not look there).
+    OpencodePluginV2,
     /// Codex's `.codex/hooks.json`: the same `hooks` map as Claude Code's,
     /// the user's entries kept, but no `permissions` (Codex has its own
     /// sandbox and approval policy, set by the permission mode).
@@ -1019,12 +1052,14 @@ pub fn hook_file_text(
     match h.format {
         HookFormat::ClaudeSettings => merge_hooks(existing, h, xherd_bin, allow),
         HookFormat::OpencodePlugin => owned_js(existing, h, xherd_bin, allow, OPENCODE_PLUGIN),
+        HookFormat::OpencodePluginV2 => owned_js(existing, h, xherd_bin, allow, OPENCODE_PLUGIN_V2),
         HookFormat::PiExtension => owned_js(existing, h, xherd_bin, allow, PI_EXTENSION),
         HookFormat::CodexHooks => merge_hooks(existing, h, xherd_bin, &Allow::default()),
     }
 }
 
 const OPENCODE_PLUGIN: &str = include_str!("opencode-plugin.js");
+const OPENCODE_PLUGIN_V2: &str = include_str!("opencode-plugin-v2.js");
 const PI_EXTENSION: &str = include_str!("pi-extension.js");
 
 /// A JavaScript hook file (opencode's plugin, Pi's extension): xherd's own, so
@@ -1371,8 +1406,11 @@ mod tests {
             .find(|m| m.name == "opencode")
             .unwrap();
         let a = Acp::of(&m).unwrap().unwrap();
-        assert_eq!(a.command, ["opencode", "acp"]);
         let t = Terminal::of(&m).unwrap();
+        // The version shim, then the command.
+        assert_eq!(a.command[..2], ["sh", "-c"]);
+        assert_eq!(a.command[3..], ["opencode", "acp"]);
+        assert_eq!(a.command[2], t.launch[2]);
         let keys = |m: &BTreeMap<String, ModeArgs>| m.keys().cloned().collect::<Vec<_>>();
         assert_eq!(keys(&a.permission_modes), keys(&t.permission_modes));
         assert!(a.permission_modes["all"].args.is_empty());
@@ -1788,7 +1826,8 @@ mod opencode_tests {
         all.sort();
         assert_eq!(keys, all);
         let ask = t.argv("ask").unwrap();
-        assert_eq!(ask[2..], ["opencode"]);
+        assert_eq!(ask[2..4], ["sh", "-c"]);
+        assert_eq!(ask[5..], ["opencode"]);
         let p = permission(&ask);
         assert_eq!(
             (p["edit"].as_str(), p["bash"].as_str()),
@@ -1803,8 +1842,48 @@ mod opencode_tests {
             (Some("allow"), Some("ask"))
         );
         let all = t.argv("all").unwrap();
-        assert_eq!(all[2..], ["opencode", "--auto"]);
+        assert_eq!(all[5..], ["opencode", "--auto"]);
         assert_eq!(permission(&all)["external_directory"], "allow");
+    }
+
+    #[test]
+    fn opencode_writes_a_plugin_file_for_each_version() {
+        let h = opencode().hooks.unwrap();
+        let files: Vec<(String, HookFormat)> =
+            h.all().into_iter().map(|f| (f.file, f.format)).collect();
+        assert_eq!(
+            files,
+            [
+                (
+                    ".opencode/plugin/xherd.js".to_string(),
+                    HookFormat::OpencodePlugin
+                ),
+                (
+                    ".opencode/plugins/xherd/index.js".to_string(),
+                    HookFormat::OpencodePluginV2
+                ),
+            ]
+        );
+        let allow = Allow {
+            commands: vec!["xherd task *".into()],
+            read_dirs: vec!["/home/u/.config/opencode/command/xherd/".into()],
+        };
+        for f in h.all() {
+            let js = hook_file_text(None, &f, "/bin/xherd", &allow).unwrap();
+            assert!(js.starts_with("// Written by xherd"), "{}", f.file);
+            assert!(
+                js.contains(r#"const COMMANDS = ["xherd task *"];"#),
+                "{}",
+                f.file
+            );
+            assert!(!js.contains("__"), "{}: placeholder left", f.file);
+        }
+        // Each version gets its own API only: opencode 1 calls every export
+        // of its file as a plugin, opencode 2 reads the default export.
+        let v1 = hook_file_text(None, &h.all()[0], "/bin/xherd", &allow).unwrap();
+        let v2 = hook_file_text(None, &h.all()[1], "/bin/xherd", &allow).unwrap();
+        assert!(v1.contains("export const XherdPlugin") && !v1.contains("export default"));
+        assert!(v2.contains("export default") && !v2.contains("XherdPlugin"));
     }
 
     #[test]
@@ -1905,8 +1984,10 @@ mod opencode_tests {
     fn the_check_is_read_only() {
         let c = opencode().check.unwrap();
         let argv = c.command("PROMPT", "SYSTEM", Some("opencode/m"));
-        assert_eq!(argv[2..5], ["opencode", "run", "SYSTEM\n\nPROMPT"]);
-        assert_eq!(argv[5..], ["--model", "opencode/m"]);
+        assert_eq!(argv[2..4], ["sh", "-c"]);
+        assert_eq!(argv[4], opencode().launch[2], "one shim for every command");
+        assert_eq!(argv[5..8], ["opencode", "run", "SYSTEM\n\nPROMPT"]);
+        assert_eq!(argv[8..], ["--model", "opencode/m"]);
         let p = permission(&argv);
         assert_eq!(p["*"], "deny");
         assert_eq!(p["edit"], "deny");
