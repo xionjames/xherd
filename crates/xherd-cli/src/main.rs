@@ -743,13 +743,17 @@ fn run_runner(
 /// `Authorization` included, at trace level, so it stays at `info` whatever
 /// `spec` says (R-1521).
 fn log_filter(spec: Option<String>) -> tracing_subscriber::EnvFilter {
-    let filter = spec
+    let mut filter = spec
         .and_then(|s| tracing_subscriber::EnvFilter::try_new(s).ok())
         .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info"));
-    match "ureq_proto=info".parse() {
-        Ok(directive) => filter.add_directive(directive),
-        Err(_) => filter,
+    // `ureq_proto::util` writes the bytes: a directive naming it would win
+    // over the crate's.
+    for cap in ["ureq_proto=info", "ureq_proto::util=info"] {
+        if let Ok(directive) = cap.parse() {
+            filter = filter.add_directive(directive);
+        }
     }
+    filter
 }
 
 fn run_daemon() -> i32 {
@@ -1713,7 +1717,12 @@ fn action(agent: &str, what: &str, body: Option<Value>) -> i32 {
 mod tests {
     #[test]
     fn log_filter_never_traces_request_bytes() {
-        for spec in ["trace", "ureq_proto=trace", "debug,ureq_proto=trace"] {
+        for spec in [
+            "trace",
+            "ureq_proto=trace",
+            "debug,ureq_proto=trace",
+            "info,ureq_proto::util=trace",
+        ] {
             let subscriber = tracing_subscriber::fmt()
                 .with_env_filter(super::log_filter(Some(spec.into())))
                 .finish();
