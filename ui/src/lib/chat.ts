@@ -35,6 +35,30 @@ export function fold(events: ChatEvent[]): { items: Item[]; plan: PlanItem[] | n
   return { items, plan };
 }
 
+export type ToolItem = Extract<Item, { kind: 'tool' }>;
+export type Row = Exclude<Item, ToolItem> | { kind: 'tools'; id: string; calls: ToolItem[] };
+
+/** Consecutive tool calls as one row; its id is the first call's, so it stays
+ * the same while the run grows. */
+export function groupTools(items: Item[]): Row[] {
+  const rows: Row[] = [];
+  for (const e of items) {
+    const prev = rows[rows.length - 1];
+    if (e.kind !== 'tool') rows.push(e);
+    else if (prev?.kind === 'tools') prev.calls.push(e);
+    else rows.push({ kind: 'tools', id: e.id, calls: [e] });
+  }
+  return rows;
+}
+
+/** The line a group of calls folds into. */
+export function toolsLabel(calls: ToolItem[]): string {
+  const running = calls.some((c) => c.status === 'running');
+  const failed = calls.filter((c) => c.status === 'error').length;
+  const label = `${running ? 'Running' : 'Ran'} ${calls.length} command${calls.length === 1 ? '' : 's'}`;
+  return failed ? `${label} · ${failed} failed` : label;
+}
+
 /** The tool the agent is running now, for the "working…" line. */
 export function runningTool(items: Item[]): string | null {
   for (let i = items.length - 1; i >= 0; i--) {

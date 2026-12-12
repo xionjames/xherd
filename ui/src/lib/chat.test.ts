@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cardButtons, cardFromEvent, cardFromWaiting, cardNote, deviceLink, fold, jobView, linkPaths, resolutionText, runningTool, saveJobView, slashMatches } from './chat';
+import { cardButtons, cardFromEvent, cardFromWaiting, cardNote, deviceLink, fold, groupTools, jobView, linkPaths, resolutionText, runningTool, saveJobView, slashMatches, toolsLabel } from './chat';
 import type { ChatBody, ChatEvent } from './types';
 
 let seq = 0;
@@ -43,6 +43,18 @@ describe('runningTool', () => {
     const { items } = fold([tool('a', 'running'), tool('b', 'ok'), tool('c', 'running')]);
     expect(runningTool(items)).toBe('Bash: c');
     expect(runningTool(fold([tool('a', 'ok')]).items)).toBeNull();
+  });
+});
+
+describe('groupTools', () => {
+  it('folds consecutive calls into one row, split by anything else', () => {
+    const { items } = fold([tool('a', 'ok'), tool('b', 'error'), ev({ kind: 'assistant', text: 'x' }), tool('c', 'running')]);
+    const rows = groupTools(items);
+    expect(rows.map((r) => r.kind)).toEqual(['tools', 'assistant', 'tools']);
+    expect(rows.flatMap((r) => (r.kind === 'tools' ? [[r.id, toolsLabel(r.calls)]] : []))).toEqual([
+      ['a', 'Ran 2 commands · 1 failed'],
+      ['c', 'Running 1 command'],
+    ]);
   });
 });
 
