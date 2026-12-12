@@ -210,7 +210,7 @@ impl Daemon {
                 http_status: None,
                 models: Vec::new(),
                 dropped: 0,
-                message: test.message,
+                message: "this provider cannot list models".into(),
             });
         };
         let runtime = runtime.map(str::to_string);

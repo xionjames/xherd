@@ -1,4 +1,4 @@
-//! `xherd provider add|ls|rm|test|models` (issue #267, R12, R-1525): model
+//! `xherd provider add|ls|rm|test|models` (issue #267, R-1525): model
 //! provider connections over the API. A secret is read from stdin (one line per
 //! `--secret` field, in flag order), never a flag, and is never printed.
 

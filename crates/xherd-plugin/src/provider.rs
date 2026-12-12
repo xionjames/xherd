@@ -368,12 +368,12 @@ impl Provider {
         values: &BTreeMap<String, String>,
         host_alias: Option<&str>,
     ) -> Result<Option<ApiRequests>, String> {
-        let Some(api) = &self.api else {
-            return Ok(None);
-        };
         if let Some(id) = self.missing(values).first() {
             return Err(format!("required value {id:?} is missing"));
         }
+        let Some(api) = &self.api else {
+            return Ok(None);
+        };
         let fill = |template: &str| {
             PLACEHOLDER
                 .replace_all(template, |c: &regex::Captures| {
@@ -890,6 +890,9 @@ mod tests {
                 .api_requests(&v, None)
                 .is_ok_and(|r| r.is_none())
         );
+        // A missing value is reported even when there is nothing to request.
+        let e = provider(GOOD).api_requests(&values(&[]), None).err();
+        assert!(e.is_some_and(|e| e.contains("apiKey")));
     }
 
     #[test]

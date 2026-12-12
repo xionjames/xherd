@@ -1,7 +1,7 @@
 // HTTP calls to the daemon. Local browsers are trusted by address (design §7.2),
 // so no token is sent.
 
-import type { ProviderConnection, ProviderModels, ProviderPreset, ProviderTest,InstalledPlugin, Job, PluginCatalog, PluginPreview, PluginsList, PluginUpdatePreview, UploadResult } from './types';
+import type { ProviderConnection, ProviderModels, ProviderPreset, ProviderTest, InstalledPlugin, Job, PluginCatalog, PluginPreview, PluginsList, PluginUpdatePreview, UploadResult } from './types';
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
