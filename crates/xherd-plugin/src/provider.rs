@@ -1,5 +1,6 @@
 //! Model providers (R1): a plugin that only says how a connection's values
-//! become environment variables for a runtime. Pure: no I/O, no secrets kept.
+//! become environment variables, launch arguments and a model name for a
+//! runtime. Pure: no I/O, no secrets kept.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -95,8 +96,10 @@ fn authority(url: &str) -> std::ops::Range<usize> {
     start..end
 }
 
+/// Any `@`, not only one in the authority: a password with an unencoded `/`,
+/// `?` or `#` ends the authority early.
 fn has_userinfo(url: &str) -> bool {
-    url[authority(url)].contains('@')
+    url.contains('@')
 }
 
 /// `url` with `alias` as its host when the host is exactly `localhost`,
@@ -355,7 +358,7 @@ impl Provider {
                 }
                 if field(id).is_some_and(|f| f.url) && has_userinfo(&value) {
                     return Err(format!(
-                        "value {id:?} cannot go into an argument: the URL has a user or password"
+                        "value {id:?} cannot go into an argument: the URL has an @ (a user or password)"
                     ));
                 }
             }
@@ -608,14 +611,15 @@ mod tests {
             "http://SECRET\nx",
             "http://SECRET:pw@h/v1",
             "SECRET@h",
+            "http://SECRET:pa/ss@h",
+            "http://SECRET:pa?ss@h",
+            "http://SECRET:pa#ss@h",
+            "http://h/SECRET@b",
         ] {
             let v = values(&[("baseUrl", url)]);
             let e = p.render("codex", &v, None, None).unwrap_err();
             assert!(e.contains("baseUrl") && !e.contains("SECRET"), "{e}");
         }
-        // An `@` after the host is not a user.
-        let v = values(&[("baseUrl", "http://h/a@b")]);
-        assert!(p.render("codex", &v, None, None).is_ok());
     }
 
     #[test]
