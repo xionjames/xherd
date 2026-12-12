@@ -1430,6 +1430,11 @@ async fn models_are_merged_from_the_requests_that_have_a_list() {
     let m = t.d.provider_models("late", None).await.unwrap();
     assert_eq!(m.status, ProviderStatus::KeyRefused);
     assert!(m.models.is_empty());
+    // A test is done at the first list: the request after it is not sent.
+    assert_eq!(late.paths(), ["/v1/models", "/models"]);
+    let r = t.d.test_provider("late").await.unwrap();
+    assert_eq!(r.status, ProviderStatus::Ok);
+    assert_eq!(late.paths()[2..], ["/v1/models"]);
 }
 
 #[tokio::test]

@@ -103,7 +103,8 @@ fn get(url: &str, headers: &[(String, String)]) -> Result<(u16, Option<Value>), 
 
 /// The ids of every `models` request, merged in order. A 404, or a 2xx answer
 /// without the list, skips that request; it is a failure when none has one.
-fn list(requests: &ApiRequests) -> Result<Vec<String>, Failure> {
+/// With `first_only`, nothing is sent after the first list.
+fn list(requests: &ApiRequests, first_only: bool) -> Result<Vec<String>, Failure> {
     let mut ids = Vec::new();
     let mut listed = false;
     let mut last = None;
@@ -116,6 +117,9 @@ fn list(requests: &ApiRequests) -> Result<Vec<String>, Failure> {
         if let Some(found) = body.and_then(|b| model_ids(&b, source)) {
             listed = true;
             ids.extend(found);
+            if first_only {
+                break;
+            }
         }
     }
     if listed {
@@ -134,7 +138,7 @@ fn run_test(requests: &ApiRequests) -> ProviderTest {
                 Err((ProviderStatus::Unexpected, Some(code)))
             }
         }),
-        None => list(requests).map(|_| ()),
+        None => list(requests, true).map(|_| ()),
     };
     test_of(result.err().unwrap_or((ProviderStatus::Ok, None)))
 }
@@ -144,7 +148,7 @@ fn run_models(
     runtime: Option<&str>,
     requests: &ApiRequests,
 ) -> ProviderModels {
-    let (failure, ids) = match list(requests) {
+    let (failure, ids) = match list(requests, false) {
         Ok(ids) => ((ProviderStatus::Ok, None), ids),
         Err(failure) => (failure, Vec::new()),
     };
