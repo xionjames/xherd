@@ -629,6 +629,62 @@ async fn a_keyless_ollama_connection_runs_opencode_only_with_a_model() {
 }
 
 #[tokio::test]
+async fn an_acp_job_takes_no_provider_on_its_next_session() {
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    let spec = repo.path().join(".xherd/spec");
+    std::fs::create_dir_all(&spec).unwrap();
+    std::fs::write(
+        spec.join("memory.md"),
+        "## State\n## Decisions\n## Code map\n## Watch out\n",
+    )
+    .unwrap();
+    std::fs::write(spec.join("spec.md"), "# Spec\n").unwrap();
+    // opencode needs a model for this connection, but over ACP it takes none.
+    let mut a = xherd_core::job::Job::new("acp", 1);
+    a.driver = xherd_core::job::Driver::Acp;
+    a.runtime = Some("opencode".into());
+    a.provider = Some("work".into());
+    a.launch = Some(vec!["rt".into()]);
+    a.workdir = Some(repo.path().to_string_lossy().into_owned());
+    a.pack = Some("xherd".into());
+    a.flow = Some("feature".into());
+    a.base = Some("main".into());
+    let a = t.d.create_job(a).await.unwrap();
+    started(&t, "acp").await;
+    let gate = serde_json::from_value(serde_json::json!({
+        "id": "c1", "jobId": a.id, "cmd": "gate.open", "args": {"stage": "spec"}, "at": 1
+    }))
+    .unwrap();
+    t.d.xap(gate).await.unwrap();
+    t.d.report(xherd_core::report::Report {
+        id: "stop".into(),
+        job_id: a.id.clone(),
+        event: xherd_core::report::ReportEvent::Stop,
+        payload: serde_json::Value::Null,
+        seq: 1,
+        at: 0,
+    })
+    .await;
+    t.d.action(
+        "acp",
+        UserAction::Approve {
+            reason: None,
+            expect: Default::default(),
+            message: None,
+        },
+    )
+    .await
+    .unwrap();
+    // Not behind the provider's launcher, which would start with `sh`.
+    let calls = t.fake.calls();
+    assert!(
+        calls.iter().any(|c| c.starts_with("respawn acp rt")),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_job_without_a_provider_starts_as_before_and_leaves_no_env_file() {
     let (t, repo) = job_setup().await;
     let j = t.d.new_job(new_req(&repo, "j1")).await.unwrap();

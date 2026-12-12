@@ -6211,8 +6211,13 @@ impl Actor {
             .clone()
             .filter(|a| !a.is_empty())
             .ok_or_else(|| refuse("no_launch", "no runtime command to start"))?;
-        // Before the prompt is stored: a refused respawn changes nothing.
-        let argv = self.provider_argv(argv).await?;
+        // Before the prompt is stored: a refused respawn changes nothing. An
+        // ACP job takes no provider, as at its launch.
+        let argv = if self.job.driver == xherd_core::job::Driver::Acp {
+            argv
+        } else {
+            self.provider_argv(argv).await?
+        };
         self.job.next_prompt = Some(cmd.to_string());
         let argv = self.with_launch_prompt(argv);
         self.apply_mcp_allow().await;
