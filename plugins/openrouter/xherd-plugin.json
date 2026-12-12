@@ -7,7 +7,7 @@
   "data": {
     "fields": [
       { "id": "apiKey", "label": "API key", "secret": true, "required": true },
-      { "id": "baseUrl", "label": "Base URL", "default": "https://openrouter.ai/api" }
+      { "id": "baseUrl", "label": "Base URL", "default": "https://openrouter.ai/api", "url": true }
     ],
     "runtimes": {
       "claude-code": {
@@ -31,6 +31,21 @@
         "modelEnv": [],
         "models": [],
         "notes": "opencode reads the key from OPENROUTER_API_KEY. Name the model as openrouter/<vendor>/<model>."
+      },
+      "codex": {
+        "env": {
+          "OPENROUTER_API_KEY": "{apiKey}"
+        },
+        "args": [
+          "-c", "model_provider=\"xherd\"",
+          "-c", "model_providers.xherd.name=\"xherd\"",
+          "-c", "model_providers.xherd.base_url=\"{baseUrl}/v1\"",
+          "-c", "model_providers.xherd.env_key=\"OPENROUTER_API_KEY\"",
+          "-c", "model_providers.xherd.wire_api=\"responses\""
+        ],
+        "modelEnv": [],
+        "models": [],
+        "notes": "Codex is pointed at OpenRouter for this run only, through its Responses API. Name the model as <vendor>/<model>."
       }
     }
   }

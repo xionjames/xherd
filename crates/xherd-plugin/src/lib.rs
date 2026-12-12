@@ -485,8 +485,21 @@ mod provider_builtins {
             .collect()
     }
 
+    fn codex_args(base: &str, key: &str) -> Vec<String> {
+        [
+            "model_provider=\"xherd\"".to_string(),
+            "model_providers.xherd.name=\"xherd\"".to_string(),
+            format!("model_providers.xherd.base_url=\"{base}\""),
+            format!("model_providers.xherd.env_key=\"{key}\""),
+            "model_providers.xherd.wire_api=\"responses\"".to_string(),
+        ]
+        .into_iter()
+        .flat_map(|v| ["-c".to_string(), v])
+        .collect()
+    }
+
     #[test]
-    fn openrouter_renders_the_env_for_both_runtimes() {
+    fn openrouter_renders_each_runtime() {
         let p = provider("openrouter");
         let v = values(&[("apiKey", "sk-or")]);
         let env = p
@@ -508,7 +521,16 @@ mod provider_builtins {
             env,
             [("OPENROUTER_API_KEY".to_string(), "sk-or".to_string())]
         );
-        assert!(!p.supports("codex"));
+        let r = p.render("codex", &v, Some("vendor/model"), None).unwrap();
+        assert_eq!(
+            r.env,
+            [("OPENROUTER_API_KEY".to_string(), "sk-or".to_string())]
+        );
+        assert_eq!(
+            r.args,
+            codex_args("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY")
+        );
+        assert_eq!(r.model, None);
     }
 
     #[test]
@@ -530,5 +552,14 @@ mod provider_builtins {
         let env = p.render("claude-code", &v, None, None).unwrap().env;
         assert!(env.contains(&("ANTHROPIC_BASE_URL".into(), "http://localhost:4000".into())));
         assert!(p.notes("opencode").contains("Not confirmed"));
+        let r = p.render("codex", &v, None, None).unwrap();
+        assert_eq!(
+            r.env,
+            [("LLM_PROVIDER_API_KEY".to_string(), "k".to_string())]
+        );
+        assert_eq!(
+            r.args,
+            codex_args("http://localhost:4000", "LLM_PROVIDER_API_KEY")
+        );
     }
 }

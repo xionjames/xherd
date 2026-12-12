@@ -228,7 +228,7 @@ async fn an_agent_needs_a_known_connection_that_supports_its_runtime() {
             .unwrap_err();
     assert_eq!(e.code, "unknown_provider");
     let e =
-        t.d.create_agent(agent("b", "codex", Some("work")))
+        t.d.create_agent(agent("b", "pi", Some("work")))
             .await
             .unwrap_err();
     assert_eq!(e.code, "provider_unsupported");
@@ -259,7 +259,7 @@ async fn the_env_is_read_from_the_current_connection() {
     assert!(env.iter().any(|(_, v)| v == "sk-rotated-77"));
     assert!(!env.iter().any(|(_, v)| v == SENTINEL));
 
-    let e = t.d.resolve_provider_env("work", "codex", None).unwrap_err();
+    let e = t.d.resolve_provider_env("work", "pi", None).unwrap_err();
     assert_eq!(e.code, "provider_unavailable");
     let e =
         t.d.resolve_provider_env("ghost", "claude-code", None)
@@ -406,22 +406,20 @@ async fn an_unknown_or_unsupported_choice_is_refused_and_an_unsupported_default_
     let mut r = new_req(&repo, "j1");
     r.provider = Some("ghost".into());
     assert_eq!(t.d.new_job(r).await.unwrap_err().code, "unknown_provider");
-    // the connection supports claude-code and opencode, not codex
+    // the connection has no entry for pi
     assert_eq!(
-        t.d.check_provider_for("work", "codex").unwrap_err().code,
+        t.d.check_provider_for("work", "pi").unwrap_err().code,
         "provider_unsupported"
     );
-    assert_eq!(t.d.resolve_provider(None, "codex").unwrap(), None);
+    assert_eq!(t.d.resolve_provider(None, "pi").unwrap(), None);
     t.d.save_config(ConfigPatch {
         default_provider: Some("work".into()),
         ..Default::default()
     })
     .unwrap();
-    assert_eq!(t.d.resolve_provider(None, "codex").unwrap(), None);
+    assert_eq!(t.d.resolve_provider(None, "pi").unwrap(), None);
     assert_eq!(
-        t.d.resolve_provider(Some("work"), "codex")
-            .unwrap_err()
-            .code,
+        t.d.resolve_provider(Some("work"), "pi").unwrap_err().code,
         "provider_unsupported"
     );
     assert_eq!(
@@ -508,6 +506,35 @@ async fn the_runtime_starts_through_the_launcher_and_the_key_is_only_in_the_env_
     assert!(secrets.contains(SENTINEL));
     seen = seen.replace(&secrets, "");
     assert!(!seen.contains(SENTINEL), "the key leaked");
+}
+
+#[tokio::test]
+async fn codex_gets_the_endpoint_as_arguments_and_the_key_only_in_the_env_file() {
+    let t = setup().await;
+    connect(&t, "work").await;
+    let argv =
+        t.d.provider_env()
+            .wrap(
+                "jobx",
+                Some("work"),
+                "codex",
+                Some("m1"),
+                ["codex", "--model", "m1"].map(String::from).to_vec(),
+            )
+            .await
+            .unwrap()
+            .join(" ");
+    assert!(
+        argv.contains("codex --model m1 -c model_provider=\"xherd\""),
+        "{argv}"
+    );
+    assert!(
+        argv.contains("model_providers.xherd.base_url=\"https://llm.example.com\""),
+        "{argv}"
+    );
+    assert!(!argv.contains(SENTINEL), "the key is in the argv: {argv}");
+    let file = std::fs::read_to_string(t.ws.join(".xherd-providers/jobx.env")).unwrap();
+    assert!(file.contains(&format!("LLM_PROVIDER_API_KEY='{SENTINEL}'")));
 }
 
 #[tokio::test]
