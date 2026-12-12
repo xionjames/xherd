@@ -245,6 +245,22 @@ enum Cmd {
     Changes { job: String, comment: String },
     /// Show the open commit proposal's diff, the branch at a ship gate, else every uncommitted change.
     Diff { job: String },
+    /// Commit your own edits in a job's worktree (made outside xherd), with no agent session: all of them, or the ones in `--files`.
+    CommitChanges {
+        job: String,
+        /// List the changes and commit nothing.
+        #[arg(long, conflicts_with_all = ["files", "subject", "accept"])]
+        list: bool,
+        /// Only these files (comma-separated).
+        #[arg(long, value_delimiter = ',')]
+        files: Vec<String>,
+        /// The commit message.
+        #[arg(short = 'm', long, required_unless_present = "list")]
+        subject: Option<String>,
+        /// Commit although there are warnings (a secret, a sensitive path, a large diff).
+        #[arg(long)]
+        accept: bool,
+    },
     /// git credential helper: answers `get` with the token of Settings → Git access.
     Credential { op: String },
     /// Git access.
@@ -628,6 +644,16 @@ fn main() -> ExitCode {
             Some(serde_json::json!({"comment": comment})),
         ),
         Cmd::Diff { job } => diff(&job, json),
+        Cmd::CommitChanges {
+            job,
+            list,
+            files,
+            subject,
+            accept,
+        } => with_client(|c| match subject {
+            Some(subject) if !list => commit_changes(c, &job, files, &subject, accept, json),
+            _ => changes_list(c, &job, json),
+        }),
         Cmd::Toolchain(ToolchainCmd::Exec { argv }) => toolchain::exec(argv),
         Cmd::Credential { op } => git::credential(&op),
         Cmd::Guard(GuardCmd::PrePush { branch, .. }) => guard::pre_push(&branch),
@@ -1058,7 +1084,11 @@ impl Client {
         if ok {
             Ok(v)
         } else {
-            Err(v["error"].as_str().unwrap_or("request failed").to_string())
+            let mut e = v["error"].as_str().unwrap_or("request failed").to_string();
+            if v["code"] == "needs_accept" {
+                e.push_str(" (pass --accept to commit anyway)");
+            }
+            Err(e)
         }
     }
 }
@@ -1442,6 +1472,93 @@ fn diff(agent: &str, json: bool) -> i32 {
     let d = v["diff"].as_str().unwrap_or("");
     if !d.is_empty() {
         println!("{d}");
+    }
+    0
+}
+
+/// `xherd commit-changes <job> --list` (#296, R8).
+fn changes_list(c: &Client, job: &str, json: bool) -> i32 {
+    let v = match c.call("GET", &format!("/jobs/{job}/changes"), None) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    if json {
+        println!("{v}");
+        return 0;
+    }
+    if v["merging"] == true {
+        eprintln!("a merge is in progress: commit every file it changes together");
+    }
+    let files = v["files"].as_array().cloned().unwrap_or_default();
+    if files.is_empty() {
+        println!("No changes.");
+    }
+    for f in &files {
+        println!(
+            "{:<10} {}{}",
+            f["status"].as_str().unwrap_or("?"),
+            f["path"].as_str().unwrap_or("?"),
+            if f["new"] == true { " (new)" } else { "" }
+        );
+    }
+    0
+}
+
+/// `xherd commit-changes <job> -m "…"` (#296, R8): without `--files`, every
+/// change in the job's set.
+fn commit_changes(
+    c: &Client,
+    job: &str,
+    mut files: Vec<String>,
+    subject: &str,
+    accept: bool,
+    json: bool,
+) -> i32 {
+    let fail = |e: String| {
+        eprintln!("{e}");
+        2
+    };
+    if files.is_empty() {
+        let v = match c.call("GET", &format!("/jobs/{job}/changes"), None) {
+            Ok(v) => v,
+            Err(e) => return fail(e),
+        };
+        files = v["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f["path"].as_str().map(str::to_string))
+            .collect();
+        if files.is_empty() {
+            return fail("no changes to commit".into());
+        }
+    }
+    let body = serde_json::json!({"files": files, "subject": subject, "accept": accept});
+    // Git hooks may take minutes.
+    let v = match c.call_slow("POST", &format!("/jobs/{job}/commit-changes"), Some(body)) {
+        Ok(v) => v,
+        Err(e) => return fail(e),
+    };
+    if json {
+        println!("{v}");
+        return 0;
+    }
+    let commit = v["job"]["commits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rfind(|c| c["id"].as_str().is_some_and(|i| i.starts_with('U')));
+    match commit {
+        Some(c) => println!(
+            "committed {} {:.7} ({} files)",
+            c["id"].as_str().unwrap_or("?"),
+            c["sha"].as_str().unwrap_or("?"),
+            c["files"].as_array().map_or(0, Vec::len)
+        ),
+        None => println!("committed"),
     }
     0
 }

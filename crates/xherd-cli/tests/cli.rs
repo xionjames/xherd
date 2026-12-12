@@ -704,41 +704,56 @@ async fn plugin_install_with_several_plugins_asks_for_a_path() {
 /// One-shot HTTP server on a free port: answers the first request with
 /// `status` and `body`, and returns the request (head and body) it got.
 fn canned_server(status: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
+    let (url, h) = canned_replies(&[(status, body)]);
+    (url, std::thread::spawn(move || h.join().unwrap().remove(0)))
+}
+
+/// The same for several requests in a row, one reply each.
+fn canned_replies(replies: &[(&str, &str)]) -> (String, std::thread::JoinHandle<Vec<String>>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let reply = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
+    let replies: Vec<String> = replies
+        .iter()
+        .map(|(status, body)| {
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        })
+        .collect();
     let h = std::thread::spawn(move || {
-        let (mut s, _) = listener.accept().unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut got = Vec::new();
-        let mut buf = [0u8; 4096];
-        loop {
-            let n = s.read(&mut buf).unwrap_or(0);
-            got.extend_from_slice(&buf[..n]);
-            let text = String::from_utf8_lossy(&got).into_owned();
-            if let Some((head, rest)) = text.split_once("\r\n\r\n") {
-                let len = head
-                    .lines()
-                    .find_map(|l| {
-                        l.to_ascii_lowercase()
-                            .strip_prefix("content-length:")
-                            .map(|v| v.trim().parse::<usize>().unwrap())
-                    })
-                    .unwrap_or(0);
-                if rest.len() >= len {
+        let mut requests = Vec::new();
+        for reply in replies {
+            let (mut s, _) = listener.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = s.read(&mut buf).unwrap_or(0);
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).into_owned();
+                if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                    let len = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if rest.len() >= len {
+                        break;
+                    }
+                }
+                if n == 0 {
                     break;
                 }
             }
-            if n == 0 {
-                break;
-            }
+            s.write_all(reply.as_bytes()).unwrap();
+            requests.push(String::from_utf8_lossy(&got).into_owned());
         }
-        s.write_all(reply.as_bytes()).unwrap();
-        String::from_utf8_lossy(&got).into_owned()
+        requests
     });
     (url, h)
 }
@@ -917,4 +932,70 @@ fn user_token_rotate_asks_the_daemon_then_prints_the_new_token() {
     );
     assert_eq!(o.status.code(), Some(1), "{o:?}");
     assert!(o.stdout.is_empty());
+}
+
+#[test]
+fn commit_changes_lists_and_commits_the_users_edits() {
+    let home = tempfile::tempdir().unwrap();
+    let run =
+        |url: &str, args: &[&str]| xherd(home.path(), home.path(), args, &[("XHERD_URL", url)], "");
+    let set = r#"{"job":"feat","merging":false,"files":[{"path":"a b.svg","status":"modified","new":true},{"path":"c.md","status":"added","new":false}]}"#;
+    let done =
+        r#"{"job":{"commits":[{"id":"U01","sha":"0123456789ab","files":["a b.svg","c.md"]}]}}"#;
+    let body = |req: &str| -> serde_json::Value {
+        serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+
+    let (url, h) = canned_server("200 OK", set);
+    let o = run(&url, &["commit-changes", "feat", "--list"]);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("modified   a b.svg (new)"), "{out}");
+    assert!(out.contains("added      c.md\n"), "{out}");
+    assert!(
+        h.join()
+            .unwrap()
+            .starts_with("GET /api/v1/jobs/feat/changes ")
+    );
+
+    // Without --files the whole set is read, then committed.
+    let (url, h) = canned_replies(&[("200 OK", set), ("200 OK", done)]);
+    let o = run(&url, &["commit-changes", "feat", "-m", "Update art"]);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("committed U01 0123456 (2 files)"), "{out}");
+    let req = h.join().unwrap();
+    assert!(req[1].starts_with("POST /api/v1/jobs/feat/commit-changes "));
+    assert_eq!(
+        body(&req[1]),
+        serde_json::json!({"files": ["a b.svg", "c.md"], "subject": "Update art", "accept": false})
+    );
+
+    // Chosen files go as given; a warning says how to accept it.
+    let (url, h) = canned_server(
+        "409 Conflict",
+        r#"{"error":"possible secret","code":"needs_accept"}"#,
+    );
+    let o = run(
+        &url,
+        &["commit-changes", "feat", "--files", "c.md,d", "-m", "x"],
+    );
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .contains("possible secret (pass --accept to commit anyway)")
+    );
+    assert_eq!(
+        body(&h.join().unwrap())["files"],
+        serde_json::json!(["c.md", "d"])
+    );
+
+    let (url, _) = canned_server("200 OK", r#"{"job":"feat","files":[]}"#);
+    let o = run(&url, &["commit-changes", "feat", "-m", "x"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("no changes to commit"));
+
+    // A message is required unless only listing.
+    let o = run("http://127.0.0.1:9", &["commit-changes", "feat"]);
+    assert_eq!(o.status.code(), Some(64), "{o:?}");
 }
