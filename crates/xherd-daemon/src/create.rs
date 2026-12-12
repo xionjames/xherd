@@ -211,7 +211,7 @@ impl Daemon {
 
     /// Refuses `model_required` when what `connection` gives `runtime` needs a
     /// model and none is set (R8): the spawn could not be made.
-    fn require_model(
+    pub(crate) fn require_model(
         &self,
         connection: Option<&str>,
         runtime: &str,

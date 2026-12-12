@@ -629,6 +629,35 @@ async fn a_keyless_ollama_connection_runs_opencode_only_with_a_model() {
 }
 
 #[tokio::test]
+async fn a_model_the_connection_needs_cannot_be_removed() {
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    let mut r = new_req(&repo, "j1");
+    r.runtime = Some("opencode".into());
+    r.provider = Some("work".into());
+    r.model = Some("m1".into());
+    t.d.new_job(r).await.unwrap();
+    // the connection of an agent's job is the agent's
+    let mut def = agent("writer", "opencode", Some("work"));
+    def.models.insert("opencode".into(), "m1".into());
+    t.d.create_agent(def).await.unwrap();
+    t.d.new_agent_job("writer", new_req(&repo, "j2"))
+        .await
+        .unwrap();
+    for job in ["j1", "j2"] {
+        let e = t.d.set_model(job, None).await.unwrap_err();
+        assert_eq!(e.code, "model_required", "{job}");
+        t.d.set_model(job, Some("m2")).await.unwrap();
+    }
+    // Claude Code needs none.
+    let mut r = new_req(&repo, "j3");
+    r.provider = Some("work".into());
+    r.model = Some("m1".into());
+    t.d.new_job(r).await.unwrap();
+    assert_eq!(t.d.set_model("j3", None).await.unwrap().model, None);
+}
+
+#[tokio::test]
 async fn an_acp_job_takes_no_provider_on_its_next_session() {
     let (t, repo) = job_setup().await;
     connect(&t, "work").await;
