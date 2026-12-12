@@ -494,11 +494,25 @@ export interface DiffAnswer {
   job: string;
   head: string;
   commit?: Commit;
-  view?: 'uncommitted' | 'branch' | 'commit';
+  view?: 'uncommitted' | 'branch' | 'commit' | 'yours';
   branch?: string;
   files: string[];
   others: string[];
   diff: string;
+}
+
+/** One file of "Your changes" (#296); `new`: written after the job last stopped. */
+export interface YourChange {
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'conflicted';
+  new: boolean;
+}
+
+/** `GET /jobs/:id/changes`. */
+export interface ChangesAnswer {
+  job: string;
+  merging: boolean;
+  files: YourChange[];
 }
 
 /** `GET /jobs/:id/diff/source`: the new side of one file of a diff. */

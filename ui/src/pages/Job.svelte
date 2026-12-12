@@ -26,6 +26,8 @@
   import ModelInput from '../components/ModelInput.svelte';
   import { canChooseModel, validModel } from '../lib/models';
   import NoOrigin from '../components/NoOrigin.svelte';
+  import { loadChanges, yourChanges } from '../lib/changes.svelte';
+  import { bandText } from '../lib/changes';
   import { agentLabel, agentOf, canContinue, canMarkDone, canPromote, canShipWithoutOrigin, changedSince, hasAgents, jobAgent, waitsForAgent } from '../lib/agents';
   import ActionPanel from '../panels/Action.svelte';
   import SaveActions from '../components/SaveActions.svelte';
@@ -43,6 +45,16 @@
     }, 30000);
     return () => clearInterval(t);
   });
+  // "Your changes" (#296, R2): read again when the job moves (a stop, a gate, a
+  // commit) and when the user comes back from another program.
+  const changesKey = $derived(
+    `${agent.id}|${agent.status}|${agent.lastActivity}|${JSON.stringify(agent.gate ?? null)}|${JSON.stringify(agent.commits ?? [])}|${agent.worktreeRemovedAt}`,
+  );
+  $effect(() => { void changesKey; loadChanges(timeId); });
+  const yoursCount = $derived(
+    app.device || agent.worktreeRemovedAt || agent.status === 'running' || agent.status === 'queued'
+      ? 0 : (yourChanges(agent.id)?.files.length ?? 0),
+  );
   let confirmCancel = $state(false);
   let saveOpen = $state(false);
   let menu = $state(false);
@@ -185,6 +197,8 @@
   function openCancel() { menu = false; removeWithCancel = false; confirmCancel = true; }
 </script>
 
+<svelte:window onfocus={() => loadChanges(agent.id)} />
+
 {#if needsYou(agent)}<YourCallBand {agent} {flow} tabId={tab?.id} />{/if}
 {#if !app.device}
   <TicketPrompt {agent} />
@@ -194,6 +208,9 @@
 {#if curAgent?.skills?.some((s) => !s.installed)}
   <Callout tone="info">{#each curAgent.skills.filter((s) => !s.installed) as s (s.name)}<div>
     Skill <b>{s.name}</b> was not installed: {s.skipped ?? 'skipped'}.</div>{/each}</Callout>
+{/if}
+{#if yoursCount}
+  <Callout tone="info">{bandText(yoursCount)}. <a href={href(`/jobs/${agent.name}`, { s: 'changes', view: 'yours' })}>See your changes</a></Callout>
 {/if}
 {#if agent.mcpWarning}
   <Callout tone="info">{agent.mcpWarning}</Callout>
