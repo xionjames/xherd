@@ -163,6 +163,13 @@ pub enum UserAction {
         text: Option<String>,
     },
     MemoryDismiss,
+    /// Commit the user's own edits (#296, R3): exactly `files`, with `subject`
+    /// as the whole message. `accept`: the user has seen the warnings (R5).
+    CommitChanges {
+        files: Vec<String>,
+        subject: String,
+        accept: bool,
+    },
     /// Drop the pending agent-memory proposal (R29): after an accept, which
     /// `Daemon::agent_memory_accept` wrote, or a dismiss. Memory is untouched.
     AgentMemoryClear,
@@ -3241,27 +3248,14 @@ impl Actor {
             if self.env.git.merge_in_progress(&wd).await {
                 hits.push("merges the base branch: check the conflict resolution".to_string());
             }
-            match self.env.git.diff_proposed(&wd, files).await {
-                Ok(diff) => {
-                    hits.extend(tw::summary(&tw::scan_diff(&diff)));
-                    // A quick job's hold also says what to do about it (R4).
-                    let quick = self.job.flow.as_deref() == Some(xherd_core::new::FLOW_QUICK);
-                    hits.extend(tw::size_summary(&diff, max_lines).map(|s| {
-                        if quick {
-                            format!(
-                                "{s}; a change this size may need the feature flow: promote the job"
-                            )
-                        } else {
-                            s
-                        }
-                    }));
-                    // A file too large to read was not scanned: a human looks.
-                    hits.extend(
-                        diff.lines()
-                            .filter_map(|l| l.strip_prefix(xherd_git::TOO_LARGE))
-                            .map(|t| format!("not checked for secrets: {t}")),
-                    );
-                }
+            // A quick job's hold also says what to do about it (R4).
+            let size_hint = if self.job.flow.as_deref() == Some(xherd_core::new::FLOW_QUICK) {
+                "; a change this size may need the feature flow: promote the job"
+            } else {
+                ""
+            };
+            match self.diff_tripwires(&wd, files, max_lines, size_hint).await {
+                Ok(found) => hits.extend(found),
                 Err(e) => {
                     tracing::debug!(agent = %self.job.name, %e, "commit tripwires: no diff");
                 }
@@ -3289,6 +3283,29 @@ impl Actor {
                 None => why,
             });
         }
+    }
+
+    /// The tripwires that read the diff of `files` (R-115, R-117): secrets
+    /// (masked), size (`size_hint` ends that message) and files too large to
+    /// be read.
+    async fn diff_tripwires(
+        &self,
+        wd: &Path,
+        files: &[String],
+        max_lines: usize,
+        size_hint: &str,
+    ) -> Result<Vec<String>, xherd_git::GitError> {
+        use xherd_core::tripwire as tw;
+        let diff = self.env.git.diff_proposed(wd, files).await?;
+        let mut hits: Vec<String> = tw::summary(&tw::scan_diff(&diff)).into_iter().collect();
+        hits.extend(tw::size_summary(&diff, max_lines).map(|s| format!("{s}{size_hint}")));
+        // A file too large to read was not scanned: a human looks.
+        hits.extend(
+            diff.lines()
+                .filter_map(|l| l.strip_prefix(xherd_git::TOO_LARGE))
+                .map(|t| format!("not checked for secrets: {t}")),
+        );
+        Ok(hits)
     }
 
     /// The limits this job runs under: the profile's (else the global
@@ -3881,6 +3898,15 @@ impl Actor {
                     let _ = self.env.store.put_memory_declined(&repo, "AGENTS.md").await;
                 }
                 "user.memory-dismiss"
+            }
+            UserAction::CommitChanges {
+                files,
+                subject,
+                accept,
+            } => {
+                self.commit_changes(files, subject, *accept).await?;
+                self.check_branch_commits();
+                "user.commit-changes"
             }
             UserAction::AgentMemoryClear => {
                 if self.job.agent_memory_proposal.take().is_none() {
@@ -6151,6 +6177,114 @@ impl Actor {
             None,
             "memory-accepted",
             Some(json!({"sha": sha, "files": files})),
+        )
+        .await;
+        Ok(())
+    }
+
+    /// *Commit my changes* (#296, R3–R6): commit exactly the chosen files of
+    /// the "Your changes" set as a `Unn` row, which also keeps the commit from
+    /// being listed as made outside xherd (R10). No session, no status change.
+    async fn commit_changes(
+        &mut self,
+        files: &[String],
+        subject: &str,
+        accept: bool,
+    ) -> Result<(), ActionError> {
+        let name = self.job.name.clone();
+        if matches!(self.job.status, Status::Running | Status::Queued) {
+            return Err(refuse(
+                "not_allowed",
+                format!("{name} is {}: commit when it stops", self.job.status),
+            ));
+        }
+        let wd = self.workdir()?;
+        let message = subject.trim();
+        if files.is_empty() || message.is_empty() {
+            return Err(refuse("usage", "choose files and give a subject"));
+        }
+        let mut chosen = files.to_vec();
+        chosen.sort();
+        chosen.dedup();
+        // Hooks (lint, tests) can take a while.
+        let git = self.env.git.clone().with_timeout(Duration::from_secs(300));
+        let git_err = |e: xherd_git::GitError| refuse("git", e.to_string());
+        let entries = git.status(&wd).await.map_err(git_err)?;
+        let set =
+            xherd_core::changes::your_changes(entries.clone(), |e| &e.path, &self.job.commits);
+        for f in &chosen {
+            match set.iter().find(|e| &e.path == f) {
+                None => {
+                    return Err(refuse(
+                        "not_changed",
+                        format!("{f} is not one of your changes"),
+                    ));
+                }
+                // `git add` would commit the conflict markers.
+                Some(e) if e.kind == xherd_git::ChangeKind::Conflicted => {
+                    return Err(refuse("not_allowed", format!("{f} has conflicts")));
+                }
+                Some(_) => {}
+            }
+        }
+        // A merge is committed whole (R4): checked before anything is staged.
+        if git.merge_in_progress(&wd).await {
+            let left: Vec<&str> = entries
+                .iter()
+                .filter(|e| e.staged || e.kind == xherd_git::ChangeKind::Conflicted)
+                .map(|e| e.path.as_str())
+                .filter(|p| !chosen.iter().any(|c| c == p))
+                .collect();
+            if !left.is_empty() {
+                return Err(refuse(
+                    "not_allowed",
+                    format!(
+                        "a merge is in progress and also changes {}",
+                        left.join(", ")
+                    ),
+                ));
+            }
+        }
+        let guard = self.guardrails(&self.env.settings.get()).await;
+        let mut hits: Vec<String> =
+            xherd_core::tripwire::sensitive_summary(&chosen, &guard.sensitive_paths)
+                .into_iter()
+                .collect();
+        hits.extend(
+            self.diff_tripwires(&wd, &chosen, guard.max_diff_lines, "")
+                .await
+                .map_err(git_err)?,
+        );
+        if !accept && !hits.is_empty() {
+            return Err(refuse("needs_accept", hits.join("; ")));
+        }
+        let error_file = wd.join(".xherd/commit-error.txt");
+        let sha = match git.commit_paths(&wd, &chosen, message).await {
+            Ok(sha) => sha,
+            Err(e) => {
+                let text = e.to_string();
+                let _ = xherd_core::paths::write_atomic(&error_file, text.as_bytes(), None);
+                self.log(None, "commit-failed", Some(json!({"error": text})))
+                    .await;
+                return Err(refuse("commit_failed", text));
+            }
+        };
+        let id = xherd_core::domain::next_id(&self.job.commits, 'U');
+        self.job.commits.push(Commit {
+            id: id.clone(),
+            subject: message.lines().next().unwrap_or_default().to_string(),
+            message: Some(message.to_string()),
+            files: chosen.clone(),
+            status: CommitStatus::Done,
+            tasks: vec![],
+            sha: Some(sha.clone()),
+            needs_human: None,
+            pushed: None,
+        });
+        self.log(
+            None,
+            "commit-made",
+            Some(json!({"id": id, "sha": sha, "files": chosen})),
         )
         .await;
         Ok(())

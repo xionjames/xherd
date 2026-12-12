@@ -1697,6 +1697,181 @@ async fn changes_lists_the_users_edits_and_diffs_them() {
     assert_eq!(v["text"], "new\n");
 }
 
+fn commit_changes(files: &[&str], subject: &str, accept: bool) -> UserAction {
+    UserAction::CommitChanges {
+        files: files.iter().map(|f| f.to_string()).collect(),
+        subject: subject.into(),
+        accept,
+    }
+}
+
+/// A job with `.xherd/` excluded and a git identity, stopped unless asked not to.
+async fn setup_hand_edits(stopped: bool) -> T {
+    let t = setup().await;
+    std::fs::write(t.wt.path().join(".git/info/exclude"), ".xherd/\n").unwrap();
+    git(t.wt.path(), &["config", "user.email", "t@t"]);
+    git(t.wt.path(), &["config", "user.name", "t"]);
+    if stopped {
+        stop(&t, 1).await;
+    }
+    t
+}
+
+fn write(t: &T, file: &str, text: &str) {
+    std::fs::write(t.wt.path().join(file), text).unwrap();
+}
+
+/// *Commit my changes* (#296, R3, R4, R10): exactly the chosen files, a `Unn`
+/// row and no session; the commit is never taken for an outside one.
+#[tokio::test]
+async fn commit_changes_commits_exactly_the_chosen_files() {
+    let t = setup_hand_edits(false).await;
+    write(&t, "a.txt", "a\n");
+    write(&t, "b.txt", "b\n");
+    let e = act(&t, commit_changes(&["a.txt"], "Add a", false))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_allowed");
+    stop(&t, 1).await;
+    // On a branch off the base, with a commit made outside xherd.
+    git(t.wt.path(), &["checkout", "-q", "-b", "feature"]);
+    git(
+        t.wt.path(),
+        &["commit", "-q", "--allow-empty", "-m", "outside"],
+    );
+
+    for (files, subject, code) in [
+        (&[][..], "Add a", "usage"),
+        (&["a.txt"][..], "  ", "usage"),
+        (&["a.txt", "nope.txt"][..], "Add a", "not_changed"),
+    ] {
+        let e = act(&t, commit_changes(files, subject, false))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, code, "{e}");
+    }
+
+    let before = get(&t).await;
+    let sent = sends(&t).len();
+    let a = act(&t, commit_changes(&["a.txt"], "Add a\n\nBy hand.", false))
+        .await
+        .unwrap();
+    let sha = git(t.wt.path(), &["rev-parse", "HEAD"]);
+    let c = &a.commits[0];
+    assert_eq!(
+        (c.id.as_str(), c.subject.as_str(), c.status),
+        ("U01", "Add a", CommitStatus::Done)
+    );
+    assert_eq!(c.message.as_deref(), Some("Add a\n\nBy hand."));
+    assert_eq!(c.files, ["a.txt"]);
+    assert_eq!(c.sha.as_deref(), Some(sha.as_str()));
+    assert_eq!(
+        git(t.wt.path(), &["show", "--name-only", "--format=", "HEAD"]),
+        "a.txt"
+    );
+    assert_eq!(git(t.wt.path(), &["status", "--porcelain"]), "?? b.txt");
+    assert_eq!((a.status, sends(&t).len()), (before.status, sent));
+    let events = t.d.store.events(&t.a.id, 50).await.unwrap();
+    assert!(events.iter().any(|e| e.kind == "commit-made"));
+
+    // The branch check that follows lists the outside commit, not ours (R10).
+    for _ in 0..200 {
+        if get(&t).await.commits.len() > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let ids: Vec<String> = get(&t).await.commits.into_iter().map(|c| c.id).collect();
+    assert_eq!(ids, ["U01", "X01"]);
+}
+
+#[tokio::test]
+async fn commit_changes_needs_accept_for_a_secret() {
+    let t = setup_hand_edits(true).await;
+    let token = format!("ghp_{}", "a1".repeat(18));
+    write(&t, "key.txt", &format!("token = {token}\n"));
+    let head = git(t.wt.path(), &["rev-parse", "HEAD"]);
+    let e = act(&t, commit_changes(&["key.txt"], "Add the key", false))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "needs_accept", "{e}");
+    assert!(!e.message.contains(&token), "{e}");
+    assert_eq!(git(t.wt.path(), &["rev-parse", "HEAD"]), head);
+    assert!(get(&t).await.commits.is_empty());
+
+    let a = act(&t, commit_changes(&["key.txt"], "Add the key", true))
+        .await
+        .unwrap();
+    assert_eq!(a.commits[0].status, CommitStatus::Done);
+    assert_eq!(a.commits[0].needs_human, None);
+}
+
+#[tokio::test]
+async fn commit_changes_reports_a_refusing_hook() {
+    let t = setup_hand_edits(true).await;
+    let hook = t.wt.path().join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho 'lint failed: a.txt' >&2\nexit 1\n").unwrap();
+    std::process::Command::new("chmod")
+        .arg("+x")
+        .arg(&hook)
+        .status()
+        .unwrap();
+    write(&t, "a.txt", "a\n");
+    let head = git(t.wt.path(), &["rev-parse", "HEAD"]);
+
+    let e = act(&t, commit_changes(&["a.txt"], "Add a", false))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "commit_failed");
+    assert!(e.message.contains("lint failed"), "{e}");
+    let err = std::fs::read_to_string(t.wt.path().join(".xherd/commit-error.txt")).unwrap();
+    assert!(err.contains("lint failed"), "{err}");
+    assert!(get(&t).await.commits.is_empty());
+    assert_eq!(git(t.wt.path(), &["rev-parse", "HEAD"]), head);
+    assert!(!git(t.wt.path(), &["status", "--porcelain"]).is_empty());
+    let events = t.d.store.events(&t.a.id, 50).await.unwrap();
+    assert!(events.iter().any(|e| e.kind == "commit-failed"));
+}
+
+/// During a merge every file it stages must be chosen (R4); a staged rename
+/// is committed as delete + add.
+#[tokio::test]
+async fn commit_changes_takes_a_whole_merge_and_a_staged_rename() {
+    let t = setup_hand_edits(true).await;
+    write(&t, "old.txt", "old\n");
+    git(t.wt.path(), &["add", "old.txt"]);
+    git(t.wt.path(), &["commit", "-q", "-m", "old"]);
+    git(t.wt.path(), &["mv", "old.txt", "new.txt"]);
+    let a = act(&t, commit_changes(&["new.txt", "old.txt"], "Rename", false))
+        .await
+        .unwrap();
+    assert_eq!(a.commits[0].status, CommitStatus::Done);
+    assert_eq!(git(t.wt.path(), &["status", "--porcelain"]), "");
+
+    git(t.wt.path(), &["checkout", "-q", "-b", "other"]);
+    write(&t, "m1.txt", "1\n");
+    write(&t, "m2.txt", "2\n");
+    git(t.wt.path(), &["add", "m1.txt", "m2.txt"]);
+    git(t.wt.path(), &["commit", "-q", "-m", "other"]);
+    git(t.wt.path(), &["checkout", "-q", "main"]);
+    git(
+        t.wt.path(),
+        &["merge", "-q", "--no-ff", "--no-commit", "other"],
+    );
+    let e = act(&t, commit_changes(&["m1.txt"], "Merge", true))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "not_allowed", "{e}");
+    assert!(e.message.contains("m2.txt"), "{e}");
+
+    let a = act(&t, commit_changes(&["m1.txt", "m2.txt"], "Merge", true))
+        .await
+        .unwrap();
+    assert_eq!(a.commits[1].id, "U02");
+    git(t.wt.path(), &["rev-parse", "--verify", "HEAD^2"]);
+}
+
 #[tokio::test]
 async fn diff_source_reads_the_new_side() {
     let t = setup().await;
