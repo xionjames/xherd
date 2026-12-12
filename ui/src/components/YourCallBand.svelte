@@ -239,7 +239,7 @@
         <textarea bind:value={text} placeholder="Or tell the agent what to change…" aria-label="What to change"></textarea>
         <button class="btn lg" disabled={busy || !text.trim()}
           onclick={() => requestChanges('Could not request changes')}>Request changes</button>
-        <button class="btn gate lg" disabled={busy || decision?.disabled} onclick={decide}><Icon name="check" />{decision?.label ?? approveLabel}</button>
+        <button class="btn gate lg" disabled={busy || decision?.disabled || (decision?.action === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name="check" />{decision?.label ?? approveLabel}</button>
       {:else if picking}
         <!-- the flow choice is below, see .ganswer -->
       {:else if answering}
