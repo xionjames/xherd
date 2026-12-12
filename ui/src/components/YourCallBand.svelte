@@ -9,6 +9,8 @@
   import { showError } from '../lib/errors.svelte';
   import { ago } from '../lib/format';
   import { prGate, stageLabel } from '../lib/flow';
+  import { reviewDecision, fixMessage } from '../lib/review';
+  import { reviews, loadFindings, findingsKey, clearChoices } from '../lib/reviewState.svelte';
   import { href } from '../lib/router.svelte';
 
   let { agent, flow, tabId }: { agent: Job; flow?: FlowInfo; tabId?: string } = $props();
@@ -56,6 +58,21 @@
     const i = flow.stages.findIndex((s) => s.id === g.stage);
     return i >= 0 ? flow.stages[i + 1] : undefined;
   });
+  // The review gate has one button, which follows the fix/skip choices. The
+  // band loads the findings itself: the table may not be open.
+  const atReview = $derived(g?.kind === 'docs' && g.role === 'review');
+  const key = $derived(findingsKey(agent));
+  $effect(() => { if (atReview) loadFindings(agentId, key); });
+  const review = $derived(reviews[agentId]);
+  // Findings of an older round count as still loading.
+  const current = $derived(review?.loaded === key ? review : undefined);
+  const decision = $derived(atReview ? reviewDecision({
+    findings: current?.findings ?? null,
+    error: current?.error ?? null,
+    choices: current?.choices ?? {},
+    next: nextStage && stageLabel(nextStage),
+    fresh,
+  }) : undefined);
   const answering = $derived(!g || g.kind === 'question');
   // Triage (R6, R10): an `auto` job's flow is chosen by confirming the agent's
   // pick (flow-pick gate) or, on its question, by picking one here.
@@ -105,6 +122,7 @@
   const line = $derived.by(() => {
     const wait = `Waiting ${ago(agent.statusSince)}.`;
     if (!g) return wait;
+    if (decision) return `${decision.line} ${wait}`;
     if (g.kind === 'docs') {
       const how = fresh ? ' in a fresh session' : '';
       if (prRound) return `Check fix, reply or skip on each comment, then send the decisions: replies are posted on the PR, fixes go to the agent${how}. ${wait}`;
@@ -134,6 +152,18 @@
     } finally {
       busy = false;
     }
+  }
+
+  /** The typed text, with the fix and skip lists when findings are on fix. */
+  const changes = () =>
+    decision?.action === 'fix' && current ? fixMessage(current.findings, current.choices, text) : text.trim();
+  async function requestChanges(label: string) {
+    const id = agent.id;
+    if (await run('request-changes', { comment: changes() }, label)) clearChoices(id);
+  }
+  function decide() {
+    if (decision?.action === 'fix') requestChanges('Could not send the findings');
+    else approve();
   }
 
   function approve() {
@@ -196,8 +226,8 @@
       {:else if approvable}
         <textarea bind:value={text} placeholder="Or tell the agent what to change…" aria-label="What to change"></textarea>
         <button class="btn lg" disabled={busy || !text.trim()}
-          onclick={() => run('request-changes', { comment: text.trim() }, 'Could not request changes')}>Request changes</button>
-        <button class="btn gate lg" disabled={busy} onclick={approve}><Icon name="check" />{approveLabel}</button>
+          onclick={() => requestChanges('Could not request changes')}>Request changes</button>
+        <button class="btn gate lg" disabled={busy || decision?.disabled} onclick={decide}><Icon name="check" />{decision?.label ?? approveLabel}</button>
       {:else if picking}
         <!-- the flow choice is below, see .ganswer -->
       {:else if answering}
