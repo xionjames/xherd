@@ -1,7 +1,7 @@
 <script lang="ts">
   // The plugin view of Welcome step 2 and Settings → Plugins (R1): search, broken
-  // plugins, then an Enabled / Available switch and a kind filter, cards grouped by kind. A card switches its
-  // plugin on or off; Options (and Log in) open PluginDetail in a dialog. Available also lists the
+  // plugins, then an Enabled / Available switch and a kind filter, cards grouped by kind. Only a card's checkbox
+  // switches its plugin on or off; Options (and Log in) open PluginDetail in a dialog. Available also lists the
   // catalogue's plugins that are not installed (the daemon refreshes it in the background); Install
   // opens PluginAdd on that entry.
   import { onMount, untrack } from 'svelte';
@@ -161,12 +161,12 @@
         {@const st = pstate(p)}
         {@const last = lastOn(p, plugins)}
         <div class="tool" class:on={p.enabled}>
-          <label class="tp"><input type="checkbox" checked={p.enabled}
-              disabled={last} title={last ? 'At least one is needed' : ''} onchange={() => toggle(p)} />
-            <span class="tick" aria-hidden="true">✓</span>
+          <div class="tp"><label class="sw" title={last ? 'At least one is needed' : ''}><input type="checkbox" checked={p.enabled}
+              disabled={last} aria-label={p.label || p.name} onchange={() => toggle(p)} />
+              <span class="tick" aria-hidden="true">✓</span></label>
             <div><h3>{p.label || p.name}</h3><p class="hint">{p.description}</p>
               <p class="hint">{KIND_ONE[p.kind] ?? p.kind} · {p.version}{p.builtin ? ' · built in' : ''}</p>
-              {#if p.source}<p class="hint wrap-any">from {short(p.source)}</p>{:else if !p.builtin}<p class="hint">installed by hand, not pinned</p>{/if}</div></label>
+              {#if p.source}<p class="hint wrap-any">from {short(p.source)}</p>{:else if !p.builtin}<p class="hint">installed by hand, not pinned</p>{/if}</div></div>
           <div class="tf">
             <span class="ckst {st.tone === 'off' ? '' : st.tone}" aria-hidden="true">{st.tone === 'ok' ? '✓' : st.tone === 'bad' ? '✕' : st.tone === 'opt' ? '–' : '○'}</span>
             <span class="grow wrap-any" class:muted={st.tone === 'off'}>{st.text}</span>
