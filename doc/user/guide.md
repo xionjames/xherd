@@ -164,6 +164,8 @@ Files you edit in the worktree yourself (in a design tool, a document editor) ca
 
 Tick the files (all by default), keep or change the subject, and press **Commit**. Git hooks run; when one refuses, nothing is committed and its output is shown. A secret, a sensitive path, a file over 8 MiB or a large diff is listed first, and **Commit anyway** accepts it (the repository profile's lint and test commands are not run). The commit is recorded as `U01`, `U02`…; it is not pushed until the ship step or *Push*. A conflicted file cannot be committed here, and during a merge you must tick every file the merge changes. A paired device does not see the list.
 
+While such files exist, **Mark done**, **Finish locally** and approving a ship or pull request gate (including *Send decisions to the agent*) first say how many there are and offer **Commit my changes first**, which opens the list. **Continue** goes ahead: the files stay uncommitted in the worktree and are not part of the branch.
+
 ### Other tabs
 
 | Tab | Shows |

@@ -8,6 +8,7 @@
   import { showError } from '../lib/errors.svelte';
   import { prGate } from '../lib/flow';
   import Seg from './Seg.svelte';
+  import CommitFirst from './CommitFirst.svelte';
 
   let { agent }: { agent: Job } = $props();
   // Effects key on the id: the agent object is replaced on every update.
@@ -86,6 +87,7 @@
       sending = false;
     }
   }
+  let commitFirst = $state<CommitFirst>();
 </script>
 
 {#if error}
@@ -149,11 +151,12 @@
       <div class="cf">
         <span class="muted">{count('fix')} to fix · {count('reply')} to reply · {count('skip')} to skip{#if missing} · <span class="gtext">{missing} still need{missing === 1 ? 's' : ''} a decision or reply text</span>{/if}</span>
         <span class="grow"></span>
-        <button class="btn gate" disabled={sending || missing > 0 || agent.status === 'blocked'} onclick={send}>Send decisions to the agent</button>
+        <button class="btn gate" disabled={sending || missing > 0 || agent.status === 'blocked'} onclick={() => commitFirst?.before(send)}>Send decisions to the agent</button>
       </div>
     {/if}
   </section>
 {/if}
+<CommitFirst bind:this={commitFirst} {agent} />
 
 
 <style>

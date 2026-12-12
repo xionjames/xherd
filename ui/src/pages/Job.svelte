@@ -31,6 +31,7 @@
   import { agentLabel, agentOf, canContinue, canMarkDone, canPromote, canShipWithoutOrigin, changedSince, hasAgents, jobAgent, waitsForAgent } from '../lib/agents';
   import ActionPanel from '../panels/Action.svelte';
   import SaveActions from '../components/SaveActions.svelte';
+  import CommitFirst from '../components/CommitFirst.svelte';
   import { actionOfTab, defaultOpen, groups, headerMarks, headerText, lastResult, needsApproval, running, tabId as actionTab, visible, type GroupKind } from '../lib/actions';
 
   let { agent }: { agent: Job } = $props();
@@ -55,6 +56,7 @@
     app.device || agent.worktreeRemovedAt || agent.status === 'running' || agent.status === 'queued'
       ? 0 : (yourChanges(agent.id)?.files.length ?? 0),
   );
+  let commitFirst = $state<CommitFirst>();
   let confirmCancel = $state(false);
   let saveOpen = $state(false);
   let menu = $state(false);
@@ -322,7 +324,7 @@
         {#if menu}
           <div class="pop" role="menu">
             {#if canMarkDone(agent)}
-              <button role="menuitem" class="btn ghost" title="This job has no pull request to merge: end it here" onclick={() => act('mark-done', 'Could not mark it done')}>Mark done</button>
+              <button role="menuitem" class="btn ghost" title="This job has no pull request to merge: end it here" onclick={() => { menu = false; commitFirst?.before(() => act('mark-done', 'Could not mark it done')); }}>Mark done</button>
             {/if}
             {#if !hasAgents(agent)}
               <button role="menuitem" class="btn ghost" onclick={() => { menu = false; saveOpen = true; }}>Save as agent…</button>
@@ -389,6 +391,8 @@
 {#snippet removeWarning()}
   Uncommitted changes and the spec documents in <span class="mono">.xherd/</span> are deleted. The branch <span class="mono">{agent.branch}</span> and the agent's record are kept.
 {/snippet}
+
+<CommitFirst bind:this={commitFirst} {agent} />
 
 {#if confirmCancel}
   <Dialog title="Cancel {agent.name}?" onclose={() => (confirmCancel = false)}>

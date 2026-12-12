@@ -1,5 +1,5 @@
 // "Your changes" (#296): the worktree's uncommitted files the user may commit.
-import type { YourChange } from './types';
+import type { Job, YourChange } from './types';
 
 const GROUPS: [YourChange['status'], string][] = [
   ['conflicted', 'Conflicted'],
@@ -22,6 +22,11 @@ export function committable(files: YourChange[], unticked: Record<string, boolea
 export function defaultSubject(files: YourChange[]): string {
   if (!files.length) return '';
   return files.length === 1 ? `Update ${files[0].path}` : `Update ${files.length} files`;
+}
+
+/** Approving these gates sends the branch out, so uncommitted files would be left behind (R7). */
+export function offersCommitFirst(g: Job['gate']): boolean {
+  return g?.kind === 'docs' && (g.role === 'ship' || g.role === 'pr');
 }
 
 export function bandText(n: number): string {

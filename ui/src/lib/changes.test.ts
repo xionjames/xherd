@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { bandText, committable, defaultSubject, groupByStatus } from './changes';
-import type { YourChange } from './types';
+import { bandText, committable, defaultSubject, groupByStatus, offersCommitFirst } from './changes';
+import type { Job, Role, YourChange } from './types';
 
 const f = (path: string, status: YourChange['status'] = 'modified'): YourChange => ({ path, status, new: false });
 
@@ -24,6 +24,15 @@ describe('your changes', () => {
   it('never commits a conflicted file, nor one the user unticked', () => {
     const files = [f('a'), f('b'), f('c', 'conflicted')];
     expect(committable(files, { b: true }).map((x) => x.path)).toEqual(['a']);
+  });
+
+  it('offers to commit first only before approving a ship or pr gate', () => {
+    const docs = (role: Role) => ({ kind: 'docs' as const, stage: role, role, files: [] });
+    expect(offersCommitFirst(docs('ship'))).toBe(true);
+    expect(offersCommitFirst(docs('pr'))).toBe(true);
+    expect(offersCommitFirst(docs('spec'))).toBe(false);
+    expect(offersCommitFirst({ kind: 'question', text: '?' } as Job['gate'])).toBe(false);
+    expect(offersCommitFirst(undefined)).toBe(false);
   });
 
   it('words the band', () => {
