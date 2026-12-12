@@ -39,6 +39,24 @@ pub struct Worktree {
     pub branch: Option<String>,
 }
 
+/// How a file differs from `HEAD`; `Added` includes untracked files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Conflicted,
+}
+
+/// One file of [`Git::status`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusEntry {
+    pub path: String,
+    pub kind: ChangeKind,
+    /// The index differs from `HEAD` for this path.
+    pub staged: bool,
+}
+
 /// Working-tree files larger than this are left out of [`Git::diff_proposed`]
 /// (hashing them is slow, and their diff would pass `exec::run`'s 4 MiB
 /// output cap anyway).
@@ -648,6 +666,29 @@ impl Git {
         Ok(files)
     }
 
+    /// Every file that differs from `HEAD`, sorted by path; ignored files are
+    /// left out and a rename is its removal and its addition (issue #296, R1). The
+    /// index is not refreshed, so this takes no lock. A nested repository is
+    /// listed as its folder, with a trailing `/`.
+    pub async fn status(&self, dir: &Path) -> Result<Vec<StatusEntry>> {
+        let out = self
+            .run_bytes(
+                dir,
+                &[
+                    "--no-optional-locks",
+                    "status",
+                    "--porcelain=v1",
+                    "-z",
+                    "--untracked-files=all",
+                    "--no-renames",
+                ],
+                4 * 1024 * 1024,
+                None,
+            )
+            .await?;
+        Ok(parse_status(&String::from_utf8_lossy(&out)))
+    }
+
     /// Unified diff of HEAD against `paths` as they are in the working tree,
     /// as if exactly these files were staged: new (even untracked or ignored)
     /// and deleted files included, paths taken literally. A temporary index is
@@ -744,10 +785,8 @@ impl Git {
         message: &str,
     ) -> Result<String> {
         let lit = "--literal-pathspecs";
-        let mut add = vec![lit, "add", "--all", "--"];
-        add.extend(paths.iter().map(String::as_str));
         if self.merge_in_progress(dir).await {
-            self.run(dir, &add).await?;
+            self.add_paths(dir, paths).await?;
             let unmerged = nul_names(
                 &self
                     .run(dir, &["diff", "-z", "--name-only", "--diff-filter=U"])
@@ -774,11 +813,46 @@ impl Git {
             self.run(dir, &["commit", "-m", message]).await?;
             return self.rev_parse(dir, "HEAD").await;
         }
-        self.run(dir, &add).await?;
+        self.add_paths(dir, paths).await?;
         let mut commit = vec![lit, "commit", "--only", "-m", message, "--"];
         commit.extend(paths.iter().map(String::as_str));
         self.run(dir, &commit).await?;
         self.rev_parse(dir, "HEAD").await
+    }
+
+    /// Stage `paths`. A removal that is already staged (`git rm`, the old
+    /// name of a `git mv`) is left out: `git add` fails on a path that is in
+    /// neither the index nor the worktree.
+    async fn add_paths(&self, dir: &Path, paths: &[String]) -> Result<()> {
+        let removed = nul_names(
+            &self
+                .run(
+                    dir,
+                    &[
+                        "diff",
+                        "-z",
+                        "--cached",
+                        "--name-only",
+                        "--no-renames",
+                        "--diff-filter=D",
+                        "HEAD",
+                    ],
+                )
+                .await?,
+        );
+        let mut add = vec!["--literal-pathspecs", "add", "--all", "--"];
+        let first = add.len();
+        add.extend(
+            paths
+                .iter()
+                .filter(|p| !removed.contains(p) || dir.join(p).symlink_metadata().is_ok())
+                .map(String::as_str),
+        );
+        // With no path `add --all` would stage everything.
+        if add.len() > first {
+            self.run(dir, &add).await?;
+        }
+        Ok(())
     }
 
     /// Files touched by one commit; a merge commit's are those it changes
@@ -998,6 +1072,40 @@ fn nul_names(out: &str) -> Vec<String> {
     out.split('\0')
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+        .collect()
+}
+
+/// `status --porcelain=v1 -z --no-renames`: `XY path` entries.
+fn parse_status(out: &str) -> Vec<StatusEntry> {
+    let mut entries = std::collections::BTreeMap::<&str, (ChangeKind, bool)>::new();
+    for item in out.split('\0') {
+        let (Some(xy), Some(path)) = (item.get(..2), item.get(3..)) else {
+            continue;
+        };
+        let (x, y) = xy.split_at(1);
+        let kind = match xy {
+            "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => ChangeKind::Conflicted,
+            // Added to the index and removed again: same as `HEAD`.
+            "AD" => continue,
+            "??" => ChangeKind::Added,
+            _ if x == "A" || y == "A" => ChangeKind::Added,
+            _ if x == "D" || y == "D" => ChangeKind::Deleted,
+            _ => ChangeKind::Modified,
+        };
+        let staged = x != " " && x != "?";
+        entries
+            .entry(path)
+            // Removed from the index but still on disk: listed twice.
+            .and_modify(|e| *e = (ChangeKind::Modified, e.1 || staged))
+            .or_insert((kind, staged));
+    }
+    entries
+        .into_iter()
+        .map(|(path, (kind, staged))| StatusEntry {
+            path: path.to_string(),
+            kind,
+            staged,
+        })
         .collect()
 }
 
