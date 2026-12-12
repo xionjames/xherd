@@ -139,6 +139,7 @@ services:\n  \
       XHERD_GID: ${{XHERD_GID}}\n\
 {extra}    \
     ports: [\"127.0.0.1:${{XHERD_PORT}}:4740\"]\n    \
+    extra_hosts: [\"host.docker.internal:host-gateway\"]\n    \
     volumes:\n\
 {vols}\n\
 volumes:\n  \
@@ -730,6 +731,7 @@ mod tests {
         let c = compose_file(&setup(Some(VM_SSH_SOCK)));
         assert!(c.contains("ports: [\"127.0.0.1:${XHERD_PORT}:4740\"]"));
         assert!(c.contains("- ${XHERD_WORKSPACE}:${XHERD_WORKSPACE}"));
+        assert!(c.contains("    extra_hosts: [\"host.docker.internal:host-gateway\"]\n"));
         assert!(c.contains("- ${XHERD_SSH_SOCK}:/run/host-ssh-agent.sock"));
         assert!(c.contains("xherd-home: {}"));
         assert!(c.contains("xherd-data:/var/lib/xherd-daemon"));
