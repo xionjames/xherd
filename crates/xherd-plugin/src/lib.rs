@@ -538,20 +538,26 @@ mod provider_builtins {
         let p = provider("custom-provider");
         assert_eq!(p.missing(&values(&[])), ["baseUrl", "apiKey"]);
         let v = values(&[("baseUrl", "http://localhost:4000"), ("apiKey", "k")]);
-        let env = p.render("opencode", &v, None, None).unwrap().env;
+        assert!(p.needs_model("opencode"));
+        assert!(!p.needs_model("claude-code") && !p.needs_model("codex"));
+        let r = p.render("opencode", &v, Some("m1"), None).unwrap();
+        assert_eq!(r.model.as_deref(), Some("xherd/m1"));
+        assert_eq!(r.env[0], ("LLM_PROVIDER_API_KEY".into(), "k".into()));
+        assert_eq!(r.env[1].0, "LLM_PROVIDER_CONFIG");
+        assert_eq!(r.env.len(), 2);
         assert_eq!(
-            env,
-            [
-                ("OPENAI_API_KEY".to_string(), "k".to_string()),
-                (
-                    "OPENAI_BASE_URL".to_string(),
-                    "http://localhost:4000".to_string()
-                ),
-            ]
+            serde_json::from_str::<serde_json::Value>(&r.env[1].1).unwrap(),
+            serde_json::json!({"xherd": {
+                "npm": "@ai-sdk/openai-compatible",
+                "options": {
+                    "baseURL": "http://localhost:4000",
+                    "apiKey": "{env:LLM_PROVIDER_API_KEY}"
+                },
+                "models": {"m1": {}}
+            }})
         );
         let env = p.render("claude-code", &v, None, None).unwrap().env;
         assert!(env.contains(&("ANTHROPIC_BASE_URL".into(), "http://localhost:4000".into())));
-        assert!(p.notes("opencode").contains("Not confirmed"));
         let r = p.render("codex", &v, None, None).unwrap();
         assert_eq!(
             r.env,

@@ -26,12 +26,21 @@
       },
       "opencode": {
         "env": {
-          "OPENAI_BASE_URL": "{baseUrl}",
-          "OPENAI_API_KEY": "{apiKey}"
+          "LLM_PROVIDER_API_KEY": "{apiKey}"
         },
+        "jsonEnv": {
+          "LLM_PROVIDER_CONFIG": {
+            "xherd": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": { "baseURL": "{baseUrl}", "apiKey": "{env:LLM_PROVIDER_API_KEY}" },
+              "models": { "{model}": {} }
+            }
+          }
+        },
+        "model": "xherd/{model}",
         "modelEnv": [],
         "models": [],
-        "notes": "The endpoint must speak the OpenAI API. Not confirmed: opencode's openai provider may ignore OPENAI_BASE_URL in some versions; if the endpoint is not reached, opencode's own provider config is needed."
+        "notes": "The endpoint must speak the OpenAI Chat Completions API. The Base URL is used as it is, so it usually ends in /v1. A model is required: name it as the endpoint does."
       },
       "codex": {
         "env": {

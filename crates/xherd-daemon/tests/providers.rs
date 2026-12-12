@@ -538,6 +538,67 @@ async fn codex_gets_the_endpoint_as_arguments_and_the_key_only_in_the_env_file()
 }
 
 #[tokio::test]
+async fn opencode_gets_the_endpoint_as_its_own_provider_and_model() {
+    let t = setup().await;
+    connect(&t, "work").await;
+    let argv =
+        t.d.provider_env()
+            .wrap(
+                "jobx",
+                Some("work"),
+                "opencode",
+                Some("m1"),
+                ["opencode", "--model", "m1"].map(String::from).to_vec(),
+            )
+            .await
+            .unwrap()
+            .join(" ");
+    assert!(argv.ends_with("opencode --model xherd/m1"), "{argv}");
+    assert!(!argv.contains(SENTINEL), "the key is in the argv: {argv}");
+    let file = std::fs::read_to_string(t.ws.join(".xherd-providers/jobx.env")).unwrap();
+    assert!(file.contains(&format!("LLM_PROVIDER_API_KEY='{SENTINEL}'")));
+    assert!(file.contains("LLM_PROVIDER_CONFIG='{\"xherd\""), "{file}");
+    assert!(!file.contains("OPENAI_"), "{file}");
+    assert_eq!(file.matches(SENTINEL).count(), 1);
+}
+
+#[tokio::test]
+async fn a_connection_that_needs_a_model_refuses_a_job_without_one() {
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    let opencode = |name: &str| {
+        let mut r = new_req(&repo, name);
+        r.runtime = Some("opencode".into());
+        r
+    };
+    let mut r = opencode("j1");
+    r.provider = Some("work".into());
+    assert_eq!(t.d.new_job(r).await.unwrap_err().code, "model_required");
+    // the default connection is not skipped either
+    t.d.save_config(ConfigPatch {
+        default_provider: Some("work".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let e = t.d.new_job(opencode("j2")).await.unwrap_err();
+    assert_eq!(e.code, "model_required");
+    // an agent's snapshot is checked the same way
+    t.d.create_agent(agent("writer", "opencode", Some("work")))
+        .await
+        .unwrap();
+    let e =
+        t.d.new_agent_job("writer", new_req(&repo, "j3"))
+            .await
+            .unwrap_err();
+    assert_eq!(e.code, "model_required");
+    let mut r = opencode("j4");
+    r.model = Some("m1".into());
+    assert_eq!(t.d.new_job(r).await.unwrap().model.as_deref(), Some("m1"));
+    // Claude Code does not need one.
+    t.d.new_job(new_req(&repo, "j5")).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_job_without_a_provider_starts_as_before_and_leaves_no_env_file() {
     let (t, repo) = job_setup().await;
     let j = t.d.new_job(new_req(&repo, "j1")).await.unwrap();

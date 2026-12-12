@@ -13,6 +13,7 @@ use xherd_core::resolve::{Assignment, Effective};
 use xherd_core::xap::Refusal;
 use xherd_core::{Job, Status};
 use xherd_git::Git;
+use xherd_plugin::provider::Provider;
 use xherd_plugin::runtime::{self, Terminal};
 
 use crate::{ActionError, Daemon};
@@ -208,6 +209,33 @@ impl Daemon {
             .filter(|n| self.check_provider_for(n, runtime).is_ok()))
     }
 
+    /// Refuses `model_required` when what `connection` gives `runtime` needs a
+    /// model and none is set (R8): the spawn could not be made.
+    fn require_model(
+        &self,
+        connection: Option<&str>,
+        runtime: &str,
+        model: Option<&str>,
+    ) -> Result<(), ActionError> {
+        let Some(name) = connection.filter(|_| model.is_none()) else {
+            return Ok(());
+        };
+        let needs = self
+            .live_config()
+            .provider_connections
+            .get(name)
+            .and_then(|c| self.plugins.get(&c.provider))
+            .and_then(|p| Provider::of(&p.manifest).ok())
+            .is_some_and(|p| p.needs_model(runtime));
+        if needs {
+            return Err(refuse(
+                "model_required",
+                format!("connection {name} needs a model for {runtime}: choose one"),
+            ));
+        }
+        Ok(())
+    }
+
     /// One agent of a job, resolved once and kept (R37, R40): the runtime
     /// (the request's, else its own, else its fallback), autonomy, mode,
     /// model and the launch line. `new_job` and promote share it.
@@ -253,6 +281,7 @@ impl Daemon {
         snap.permission_mode = Some(eff.mode);
         snap.model = eff.model.clone();
         snap.provider = self.resolve_provider(eff.provider.as_deref(), &eff.runtime)?;
+        self.require_model(snap.provider.as_deref(), &eff.runtime, eff.model.as_deref())?;
         snap.launch = mode_launch(&term, eff.mode, eff.model.as_deref(), self.sandbox)?;
         // The skills it lists, not copied yet: the first stage's agent gets
         // them at creation, the others when the job switches to them (R39).
@@ -525,6 +554,10 @@ impl Daemon {
             None => self.resolve_provider(eff.provider.as_deref(), rt_name)?,
         };
         let driver = new::driver_for(req.driver, profile.as_ref(), &self.config, rt_name);
+        // An ACP job ignores the provider, so it needs no model for it.
+        if driver != xherd_core::job::Driver::Acp {
+            self.require_model(provider.as_deref(), rt_name, model.as_deref())?;
+        }
         let launch = if driver == xherd_core::job::Driver::Acp {
             // The ACP agent is its own process, started by the host (R8);
             // agents with their own launch line are not supported over it.
