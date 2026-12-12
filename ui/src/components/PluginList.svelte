@@ -161,7 +161,7 @@
         {@const st = pstate(p)}
         {@const last = lastOn(p, plugins)}
         <div class="tool" class:on={p.enabled}>
-          <div class="tp"><label class="sw" title={last ? 'At least one is needed' : ''}><input type="checkbox" checked={p.enabled}
+          <div class="tp"><label class="tickbox" title={last ? 'At least one is needed' : ''}><input type="checkbox" checked={p.enabled}
               disabled={last} aria-label={p.label || p.name} onchange={() => toggle(p)} />
               <span class="tick" aria-hidden="true">✓</span></label>
             <div><h3>{p.label || p.name}</h3><p class="hint">{p.description}</p>
