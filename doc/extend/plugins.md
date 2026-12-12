@@ -343,7 +343,7 @@ A provider plugin says how to point a runtime at another model endpoint (a gatew
 }
 ```
 
-- `data.fields`: `id`, `label`, `secret` (stored only in `secrets.json`, write-only everywhere), `required`, `default` and `url` (a URL: a trailing `/` is trimmed, in the container a loopback host becomes `host.docker.internal`, and one with a user or password may not go into `args`).
+- `data.fields`: `id`, `label`, `secret` (stored only in `secrets.json`, write-only everywhere), `required`, `default` and `url` (a URL: a trailing `/` is trimmed, in the container a loopback host becomes `host.docker.internal`, and one with any `@`, as in a user or password, may not go into `args`).
 - `data.runtimes.<runtime>`: a provider supports exactly the runtimes it has an entry for; an agent whose runtime has none is refused (`provider_unsupported`).
   - `env`: variable → value. `{field}` is replaced by the connection's value; an unknown placeholder is refused when the manifest loads. An empty value (`"ANTHROPIC_API_KEY": ""`) sets the variable empty, which hides one the user's own login would set. Names must match `[A-Z_][A-Z0-9_]*` and may not be `PATH`, `HOME` or `XHERD_*`.
   - `modelEnv`: variables that receive the agent's model when it has one (Claude Code has one per model slot, so all three get it).

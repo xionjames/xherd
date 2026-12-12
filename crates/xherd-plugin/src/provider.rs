@@ -33,7 +33,7 @@ pub struct Field {
     #[serde(default)]
     pub default: Option<String>,
     /// A URL: a trailing `/` is trimmed, a loopback host can be replaced, and
-    /// a user or password keeps it out of the arguments.
+    /// any `@` in it (as in a user or password) keeps it out of the arguments.
     #[serde(default)]
     pub url: bool,
 }

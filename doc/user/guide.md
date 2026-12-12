@@ -313,7 +313,7 @@ By default a runtime sends its requests to its own vendor with your own login. A
 | `Custom endpoint` (base URL, API key) | Endpoint speaks the Anthropic Messages API, with tool use | **Model required**, as the endpoint names it; OpenAI Chat Completions API; the base URL usually ends in `/v1` | Endpoint speaks the OpenAI Responses API; the base URL usually ends in `/v1` |
 
 - **Model required.** A job or agent for opencode with an `Ollama` or `Custom endpoint` connection and no model is refused (`model_required`), also when the connection is `defaultProvider`, so it cannot fall back to another backend. A TODO condition check in that case fails. An opencode agent saved with `openai/<model>` for a custom endpoint must be changed to `<model>`.
-- **Codex** is pointed at the endpoint for that run only, with `-c` arguments; your `config.toml` is not edited. A base URL with a user or password, a quote or a backslash is refused.
+- **Codex** is pointed at the endpoint for that run only, with `-c` arguments; your `config.toml` is not edited. A base URL with any `@` (as in a user or password), a quote or a backslash is refused.
 - **opencode** gets `Ollama` and `Custom endpoint` as a provider of its own, `xherd`, in the config passed for that run. On opencode 1 this replaces an `OPENCODE_CONFIG_CONTENT` you set yourself.
 - **In the container**, a base URL on `localhost`, `127.0.0.1` or `[::1]` means your own machine; see [Docker](docker.md#model-providers-on-your-machine).
 
