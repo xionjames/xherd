@@ -1,10 +1,22 @@
 import { describe, it, expect } from 'vitest';
-import { phoneInbox } from './inbox';
+import { phoneInbox, waitTitle } from './inbox';
 import type { Job } from './types';
 import type { Todo } from './attention.svelte';
 
 const job = (name: string, o: Partial<Job> = {}): Job => ({ id: name, name, status: 'running', statusSince: 0, ...o }) as Job;
 const todo = (id: string, due: number): Todo => ({ id, title: id, due, status: 'due' });
+
+describe('waitTitle', () => {
+  const docs = (stage: string, role?: string) => job('a', { gate: { kind: 'docs', stage, role } as Job['gate'] });
+
+  it('titles the review gate as a decision, by role', () => {
+    expect(waitTitle(docs('check', 'review'))).toBe('Decide the review');
+  });
+
+  it('keeps "Approve" for other documents gates', () => {
+    expect(waitTitle(docs('spec'))).toBe('Approve spec');
+  });
+});
 
 describe('phoneInbox', () => {
   it('lists what needs you oldest first', () => {
