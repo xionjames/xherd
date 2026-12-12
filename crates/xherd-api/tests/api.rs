@@ -5509,3 +5509,121 @@ async fn provider_routes_refuse_agents_and_devices() {
         );
     }
 }
+
+// ---- provider connection test and models (R-1519, R-1520) -------------------
+
+/// Answers `/v1/models` with a two-model list and everything else with 404.
+fn fake_models_server() -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                line.clear();
+            }
+            let (code, body) = match first.split_whitespace().nth(1) {
+                Some("/v1/models") => (200, r#"{"data":[{"id":"a"},{"id":"b"}]}"#),
+                _ => (404, ""),
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn provider_test_and_model_routes() {
+    const KEY: &str = "sk-SENTINEL-77";
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let local = xherd_api::router(r.d.clone())
+        .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))));
+    let url = fake_models_server();
+    for (name, secrets) in [("work", json!({"apiKey": KEY})), ("nokey", json!({}))] {
+        let (s, v) = call(
+            local.clone(),
+            post_json(
+                "/api/v1/providers",
+                json!({"name": name, "provider": "custom-provider",
+                       "values": {"baseUrl": url}, "secrets": secrets}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+
+    let test = |name: &str| send("POST", &format!("/api/v1/providers/{name}/test"), None);
+    let models = |name: &str, query: &str| {
+        send(
+            "GET",
+            &format!("/api/v1/providers/{name}/models{query}"),
+            None,
+        )
+    };
+
+    let (s, v) = call(local.clone(), test("work")).await;
+    assert_eq!((s, v["status"].clone()), (StatusCode::OK, json!("ok")));
+    assert!(!v.to_string().contains(KEY));
+    let (s, v) = call(local.clone(), models("work", "")).await;
+    assert_eq!(
+        (s, v["models"].clone()),
+        (StatusCode::OK, json!(["a", "b"]))
+    );
+    assert!(!v.to_string().contains(KEY));
+    let (s, v) = call(local.clone(), models("work", "?runtime=opencode")).await;
+    assert_eq!((s, v["status"].clone()), (StatusCode::OK, json!("ok")));
+
+    for (req, status, code) in [
+        (test("none"), StatusCode::NOT_FOUND, "unknown_provider"),
+        (
+            models("none", ""),
+            StatusCode::NOT_FOUND,
+            "unknown_provider",
+        ),
+        (
+            test("nokey"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "provider_unavailable",
+        ),
+        (
+            models("nokey", ""),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "provider_unavailable",
+        ),
+        (
+            models("work", "?runtime=nope"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "provider_unsupported",
+        ),
+    ] {
+        let (s, v) = call(local.clone(), req).await;
+        assert_eq!((s, v["code"].clone()), (status, json!(code)), "{v}");
+    }
+
+    // A paired device and a job's agent are refused.
+    let device = mint_device(&r, BOX).await;
+    let agent = mint_token(&r.d.store, TOKEN_AGENT, Some("x"), &[SCOPE_HOOKS], 1)
+        .await
+        .unwrap();
+    for (method, path) in [("POST", "test"), ("GET", "models")] {
+        let uri = format!("/api/v1/providers/work/{path}");
+        let (s, v) = status_of(&r.app, device_req(method, &uri, &device)).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only"))
+        );
+        let mut req = send(method, &uri, None);
+        req.headers_mut()
+            .insert("authorization", format!("Bearer {agent}").parse().unwrap());
+        assert_eq!(call(local.clone(), req).await.0, StatusCode::UNAUTHORIZED);
+    }
+}

@@ -343,7 +343,7 @@ A provider plugin says how to point a runtime at another model endpoint (a gatew
 }
 ```
 
-- `data.fields`: `id`, `label`, `secret` (stored only in `secrets.json`, write-only everywhere), `required`, `default` and `url` (a URL: a trailing `/` is trimmed, in the container a loopback host becomes `host.docker.internal`, and one with a user or password may not go into `args`).
+- `data.fields`: `id`, `label`, `secret` (stored only in `secrets.json`, write-only everywhere), `required`, `default` and `url` (a URL: a trailing `/` is trimmed, in the container a loopback host becomes `host.docker.internal`, and one with any `@`, as in a user or password, may not go into `args`).
 - `data.runtimes.<runtime>`: a provider supports exactly the runtimes it has an entry for; an agent whose runtime has none is refused (`provider_unsupported`).
   - `env`: variable → value. `{field}` is replaced by the connection's value; an unknown placeholder is refused when the manifest loads. An empty value (`"ANTHROPIC_API_KEY": ""`) sets the variable empty, which hides one the user's own login would set. Names must match `[A-Z_][A-Z0-9_]*` and may not be `PATH`, `HOME` or `XHERD_*`.
   - `modelEnv`: variables that receive the agent's model when it has one (Claude Code has one per model slot, so all three get it).
@@ -352,6 +352,21 @@ A provider plugin says how to point a runtime at another model endpoint (a gatew
   - `model`: the name the runtime is given in place of the agent's model (`"xherd/{model}"`). An entry with one needs a model: a job or agent without it is refused (`model_required`). `{model}` in `jsonEnv` requires this template.
   - `models`: suggestions for the agent form, in the same forms as a runtime's `models`; they replace the runtime's own list for an agent that uses the provider. Any name can still be typed.
   - `notes`: text shown under the Model provider select for that runtime.
+  - `suggest`: how a listed model id is written for this runtime, holding `{model}` (`"openrouter/{model}"`). Without it the id is suggested as listed.
+- `data.api` (optional): how to test a connection and list its models, as `GET` requests; no command or shell runs.
+
+  ```json
+  "api": {
+    "headers": { "Authorization": "Bearer {apiKey}" },
+    "test": "{baseUrl}/v1/key",
+    "models": [{ "url": "{baseUrl}/v1/models", "items": "/data", "id": "id" }]
+  }
+  ```
+
+  - `headers`: sent with every request, with `{field}` placeholders. A secret belongs here only. A value with a control character is refused.
+  - `test` (optional): a URL that only checks the connection. Without it the `models` requests are the test.
+  - `models`: one or more requests; `items` is a JSON pointer to the array in the answer and `id` the key that holds each entry's model id. An id that is not a valid model name is dropped.
+  - A URL starts with `https://`, `http://` or the `{field}` of a `url` field, and may not name a secret field. A field that is not a `url` field may only be letters, digits and `-` when filled into a URL, so it cannot change the host.
 - Delivery: at every spawn of the job's runtime (start, respawn at approval, resume, the headless export and TODO checks) xherd writes the rendered variables to a mode `0600` file outside the worktree and starts the runtime through a launcher that sources it, with `args` added to the command. Env values are quoted, so a value with `'` or `$(…)` stays literal. They never go in argv, the tmux environment, `.xherd/`, events or logs. See [Security](../user/security.md#secrets).
 - External providers are installed like any plugin; the preview shows the manifest. A provider's `env` runs nothing by itself, but it decides where the agent's requests and key go: read it before installing one.
 

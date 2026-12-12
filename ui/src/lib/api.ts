@@ -1,7 +1,7 @@
 // HTTP calls to the daemon. Local browsers are trusted by address (design §7.2),
 // so no token is sent.
 
-import type { ProviderConnection, ProviderPreset, InstalledPlugin, Job, PluginCatalog, PluginPreview, PluginsList, PluginUpdatePreview, UploadResult } from './types';
+import type { ProviderConnection, ProviderModels, ProviderPreset, ProviderTest, InstalledPlugin, Job, PluginCatalog, PluginPreview, PluginsList, PluginUpdatePreview, UploadResult } from './types';
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -40,6 +40,10 @@ export const providerCreate = (name: string, provider: string, values: Record<st
 export const providerUpdate = (name: string, provider: string, values: Record<string, string>, secrets: Record<string, string>) =>
   put<ProviderConnection>(`/providers/${encodeURIComponent(name)}`, { provider, values, secrets });
 export const providerDelete = (name: string) => del<{ ok: boolean }>(`/providers/${encodeURIComponent(name)}`);
+export const providerTest = (name: string) => post<ProviderTest>(`/providers/${encodeURIComponent(name)}/test`);
+/** With a runtime, the names are the ones that runtime takes. */
+export const providerModels = (name: string, runtime?: string) =>
+  get<ProviderModels>(`/providers/${encodeURIComponent(name)}/models${runtime ? `?runtime=${encodeURIComponent(runtime)}` : ''}`);
 
 // Installing plugins from a git URL (the CLI's `xherd plugin`). Install and
 // update send back the digest the user saw in the preview.

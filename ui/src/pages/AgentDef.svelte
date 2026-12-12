@@ -17,7 +17,7 @@
   import { showError } from '../lib/errors.svelte';
   import { MODE_HINT, modes } from '../lib/modes';
   import { runtimes, runtimeLabel } from '../lib/runtimes';
-  import { canChooseModel, compatibleProviders, providerRuntime, validModel } from '../lib/models';
+  import { canChooseModel, compatibleProviders, connectionModels, providerRuntime, validModel, type ConnectionModels } from '../lib/models';
   import { providers, providerPresets } from '../lib/api';
   import type { ProviderConnection, ProviderPreset } from '../lib/types';
   import { agoText } from '../lib/format';
@@ -71,6 +71,16 @@
   const chosen = $derived(form.provider ? providerRuntime(conns, presets, form.provider, form.runtime) : undefined);
   // A saved provider that cannot serve the runtime now is kept visible, not silently dropped.
   const providerGone = $derived(!!form.provider && !chosen);
+  // The chosen connection's own model names (R-1524); null while asking, or with none chosen.
+  const chosenConn = $derived(chosen ? conns.find((c) => c.name === form.provider) : undefined);
+  let listed = $state<ConnectionModels | null>(null);
+  $effect(() => {
+    const conn = chosenConn;
+    const rt = form.runtime;
+    listed = null;
+    if (!conn || !canModel) return;
+    connectionModels(conn, rt).then((l) => { if (conn === chosenConn && rt === form.runtime) listed = l; });
+  });
   const nameOk = $derived(/^[a-z0-9][a-z0-9-]{0,40}$/.test(form.name));
   const ready = $derived((!isNew || nameOk) && modelOk && form.runtime !== '' && Number(form.maxLiveJobs) >= 1);
 
@@ -241,8 +251,10 @@
       </div>
       {#if canModel}
         <label class="f">Model
-          <ModelInput runtime={form.runtime} bind:value={form.model} suggestions={chosen?.models} />
-          {#if !modelOk}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>{/if}</label>
+          <ModelInput runtime={form.runtime} bind:value={form.model} suggestions={listed?.models.length ? listed.models : chosen?.models} />
+          {#if !modelOk}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>
+          {:else if chosenConn && !listed}<span class="hint">Asking {form.provider} for its models…</span>
+          {:else if listed?.why}<span class="hint">No model list from {form.provider}: {listed.why}. Any name can be typed.</span>{/if}</label>
       {/if}
       <label class="f">Fallback runtime
         <select bind:value={form.fallbackRuntime}>

@@ -769,7 +769,7 @@ Memory has three levels: `memory.md` (one job, carried between its steps), the s
 |---|---|
 | R-708 | Files reach a job's agent terminal and come back. `POST /api/v1/jobs/{id}/files` (user only) stores each uploaded file in `<workdir>/.xherd/uploads/` and answers the absolute paths in upload order; names are cleaned to `[A-Za-z0-9._-]` (no folders, no leading `.`, at most 100 bytes), a taken name is numbered, a file is never overwritten and a symlink at the name never followed. `uploadMaxBytes` (25 MiB, at most 30 MiB), `uploadMaxJobBytes` (250 MiB) and `uploadMaxFiles` (200) are live config keys (Settings → General); a request over a limit is refused with `too_large` and keeps nothing. With a runner (R-1203) the files are written as the agents' user. A job without a worktree is refused (`no_workspace`, `worktree_removed`; a folder job uses its folder). `GET /api/v1/jobs/{id}/files?path=` downloads a regular file under the workdir (`bad_path`, `no_such_file` otherwise). In the agent terminal only, dropping or pasting files or an image uploads them with a progress chip and types their shell-quoted paths without Enter, and an absolute path under the workdir is a link that downloads it. `xherd upload` and `xherd download` do the same from the CLI; backups skip `.xherd/uploads/`. |
 
-### 16.8 Model providers (#267, phases 1 and 2)
+### 16.8 Model providers (#267)
 
 | ID | Requirement |
 |---|---|
@@ -780,18 +780,29 @@ Memory has three levels: `memory.md` (one job, carried between its steps), the s
 | R-1505 | `AgentDef.provider` is an optional connection name; empty = the runtime's own login. An unknown connection, or a provider with no entry for the agent's runtime, is refused. |
 | R-1506 | `resolve::effective` resolves the provider (request > agent > profile > `defaultProvider`); the job snapshots the connection name only. A default that does not support the runtime is ignored, an explicit choice is refused (`provider_unsupported`). Values are read at each spawn. |
 | R-1507 | The runtime gets the provider's env through a 0600 file outside the worktree that a launcher sources (not the tmux environment, not argv); the agent's model is set through `modelEnv`. The secret appears in no argv, worktree file, `.xherd/` file, launch record, event, log or API response. |
-| R-1508 | The same env applies at every spawn of the job's runtime: start, respawn, resume, export and TODO checks (which use `defaultProvider`). |
+| R-1508 | The same env applies at every spawn of the job's runtime: start, respawn, resume, export and TODO checks (which use `defaultProvider`). An ACP job gets none, at any spawn or export. |
 | R-1509 | The agent form's model suggestions come from the provider when one is chosen (any name can be typed) and its notes show inline. |
 | R-1510 | Settings → Model providers: connections with status, add from a preset, a form generated from `fields`, masked write-only secrets, delete refused while used (`provider_in_use`). |
 | R-1511 | The agent form offers Model provider between Runtime and Model; the job page shows the connection's name. |
 | R-1512 | User-facing name "Model provider"; kind, field, CLI and API stay `provider`: `xherd provider add\|ls\|rm`, `GET/POST /providers`, `GET /providers/presets`, `PUT/DELETE /providers/{name}`. |
 | R-1513 | A job whose connection was deleted or lacks a required value does not start: `provider_unavailable`, no process. |
-| R-1514 | A runtime entry may also give launch `args`, `jsonEnv` values and a `model` name template, and a field may be a `url`. An argument never carries a secret: a manifest whose arguments name a secret field is refused, as is a URL with a user or password that would go into one. Arguments apply at every spawn of R-1508, read from the connection each time. No runtime config file is edited. |
+| R-1514 | A runtime entry may also give launch `args`, `jsonEnv` values and a `model` name template, and a field may be a `url`. An argument never carries a secret: a manifest whose arguments name a secret field is refused, as is a URL with any `@` (a user or password, or one in the path or query) that would go into one. Arguments apply at every spawn of R-1508, read from the connection each time. No runtime config file is edited. |
 | R-1515 | Built-in `bedrock` (region, Bedrock API key) and `ollama` (base URL, default `http://localhost:11434`, no key), each for `claude-code`, `opencode` and `codex`. |
 | R-1516 | opencode gets `custom-provider` and `ollama` as a provider in the config passed for that run; a job or agent with such a connection and no model is refused (`model_required`), also for `defaultProvider`. ACP jobs, which ignore the provider, are not refused. |
 | R-1517 | In the container, a connection URL on `localhost`, `127.0.0.1` or `[::1]` is given to the runtime with `host.docker.internal` when that name resolves; the shipped and written compose files declare it. The saved connection is unchanged, and nothing changes outside the container. |
+| R-1518 | A provider manifest may declare `data.api`: how to test a connection and list its models, as data (URL templates and headers with `{field}` placeholders, and where the ids are in the answer), and per runtime a `suggest` name template. No command or shell is run. |
+| R-1519 | The daemon tests a saved connection with `GET` requests that send no prompt and cost no tokens (one, plus a fallback after a 404), and answers `ok`, `key-refused`, `unreachable`, `unexpected` or `unsupported`. Each request has a time limit, and nothing about the result is saved. |
+| R-1520 | The daemon lists a saved connection's models when asked, without storing them. Given a runtime, each name is in the form that runtime expects. |
+| R-1521 | A secret goes only in a header, to the URL built from the connection; no redirect is followed, and it appears in no log, error, event, argv or answer. The answer is untrusted and limited in size: its error text is not shown, and a model id that is not a valid model name is dropped. |
+| R-1522 | The built-ins `openrouter`, `custom-provider`, `ollama` and `bedrock` declare the test and the model list. The OpenRouter test checks the key, not only that the public model list answers. |
+| R-1523 | Settings → Model providers has *Test connection* on each saved connection, showing the result and the number of models found. |
+| R-1524 | With a connection chosen, the agent form's model field suggests the listed models (any name can be typed); when there is no list, it says why. |
+| R-1525 | `xherd provider test <name>` and `xherd provider models <name> [--runtime <r>]`, with `--json`. `test` exits 0 when the connection works or cannot be tested, 1 when the provider does not answer well, 2 when the check could not run. |
+| R-1526 | `xherd doctor` prints the setup checks and tests every connection. It exits 1 when a required check, a check of R-1527 or a connection in use fails, and 2 when the daemon cannot be asked. |
+| R-1527 | The setup checks have an optional check for each agent, profile and `defaultProvider` that names a connection, failing when it is missing or incomplete, its plugin is off, or it does not support the runtime (a default that does not support it is ignored, so it passes). No request is sent. |
+| R-1528 | Testing and listing are for the local user: paired devices and agents are refused. |
 
-Not built: network allowlists. Phase 3: *Test connection*, model-list commands, `xherd doctor` checks and `xherd provider test`.
+Not built: network allowlists. The test and model-list requests were not run against the real services.
 
 ## 17. User interface
 

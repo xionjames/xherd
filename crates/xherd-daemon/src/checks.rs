@@ -248,6 +248,7 @@ impl Daemon {
                 fix: None,
             });
         }
+        out.extend(self.provider_problems().await);
         out
     }
 

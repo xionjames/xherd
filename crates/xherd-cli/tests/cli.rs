@@ -935,6 +935,148 @@ fn user_token_rotate_asks_the_daemon_then_prints_the_new_token() {
 }
 
 #[test]
+fn provider_test_and_models_print_the_answer_and_exit_by_status() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str], status: &str, reply: &str| {
+        let (url, h) = canned_server(status, reply);
+        let env = [("XHERD_URL", url.as_str())];
+        let o = xherd(home.path(), home.path(), args, &env, "");
+        let request = h.join().unwrap();
+        (
+            o.status.code(),
+            String::from_utf8(o.stdout).unwrap(),
+            String::from_utf8(o.stderr).unwrap(),
+            request,
+        )
+    };
+
+    let test = ["provider", "test", "work"];
+    let (code, out, _, request) = run(
+        &test,
+        "200 OK",
+        r#"{"status":"ok","message":"the connection works"}"#,
+    );
+    assert_eq!(
+        (code, out.as_str()),
+        (Some(0), "work: the connection works\n")
+    );
+    assert!(request.starts_with("POST /api/v1/providers/work/test "));
+    let (code, ..) = run(&test, "200 OK", r#"{"status":"unsupported","message":"m"}"#);
+    assert_eq!(code, Some(0));
+    let (code, out, ..) = run(
+        &test,
+        "200 OK",
+        r#"{"status":"key-refused","httpStatus":401,"message":"refused"}"#,
+    );
+    assert_eq!((code, out.as_str()), (Some(1), "work: refused\n"));
+    let (code, out, err, _) = run(&test, "404 Not Found", r#"{"error":"no such"}"#);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    assert!(err.contains("no such"), "{err}");
+
+    let (code, out, err, request) = run(
+        &["provider", "models", "work", "--runtime", "opencode"],
+        "200 OK",
+        r#"{"status":"ok","models":["a/b","c"],"dropped":2,"message":"m"}"#,
+    );
+    assert_eq!((code, out.as_str()), (Some(0), "a/b\nc\n"));
+    assert_eq!(err, "2 ids left out\n");
+    assert!(request.starts_with("GET /api/v1/providers/work/models?runtime=opencode "));
+    let reply = r#"{"status":"unreachable","models":[],"dropped":0,"message":"gone"}"#;
+    let (code, out, err, _) = run(&["provider", "models", "work"], "200 OK", reply);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (Some(1), "", "work: gone\n")
+    );
+    let (code, out, ..) = run(&["--json", "provider", "models", "work"], "200 OK", reply);
+    assert_eq!(code, Some(1));
+    let printed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(printed["message"], "gone");
+}
+
+#[test]
+fn doctor_prints_checks_and_connections_and_exits_by_what_fails() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str], replies: &[(&str, &str)]| {
+        let (url, h) = canned_replies(replies);
+        let env = [("XHERD_URL", url.as_str())];
+        let o = xherd(home.path(), home.path(), args, &env, "");
+        let requests = h.join().unwrap();
+        (
+            o.status.code(),
+            String::from_utf8(o.stdout).unwrap(),
+            requests,
+        )
+    };
+    let checks = r#"{"checks":[
+        {"id":"tmux","group":"system","label":"tmux","required":true,"ok":true,"detail":"3.5"},
+        {"id":"gh","group":"hosts","label":"gh","required":false,"ok":false,"detail":"missing"}]}"#;
+    let used =
+        r#"{"providers":[{"name":"work","usedBy":["agent:coder"]},{"name":"spare","usedBy":[]}]}"#;
+    let ok = r#"{"status":"ok","message":"the connection works"}"#;
+    let refused = r#"{"status":"key-refused","message":"refused"}"#;
+
+    // An optional check and an unused connection that fail do not fail it.
+    let (code, out, requests) = run(
+        &["doctor"],
+        &[
+            ("200 OK", checks),
+            ("200 OK", used),
+            ("200 OK", ok),
+            ("200 OK", refused),
+        ],
+    );
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "ok   tmux: 3.5\n\
+         WARN gh: missing\n\
+         ok   connection work (used by agent:coder): the connection works\n\
+         WARN connection spare (not used): refused\n"
+    );
+    assert!(requests[0].starts_with("GET /api/v1/checks "));
+    assert!(requests[1].starts_with("GET /api/v1/providers "));
+    assert!(requests[2].starts_with("POST /api/v1/providers/work/test "));
+
+    // A connection in use whose test is refused fails it.
+    let one = r#"{"providers":[{"name":"work","usedBy":["default"]}]}"#;
+    let none = r#"{"checks":[]}"#;
+    let (code, out, _) = run(
+        &["doctor"],
+        &[
+            ("200 OK", none),
+            ("200 OK", one),
+            ("422 Unprocessable Entity", r#"{"error":"no apiKey"}"#),
+        ],
+    );
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            Some(1),
+            "FAIL connection work (used by default): no apiKey\n"
+        )
+    );
+
+    // So do a required check and a `providers` check.
+    for (group, required) in [("system", true), ("providers", false)] {
+        let bad = format!(
+            r#"{{"checks":[{{"group":"{group}","label":"x","required":{required},"ok":false,"detail":"d"}}]}}"#
+        );
+        let (code, out, _) = run(
+            &["--json", "doctor"],
+            &[("200 OK", &bad), ("200 OK", r#"{"providers":[]}"#)],
+        );
+        assert_eq!(code, Some(1), "{group}");
+        let printed: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(printed["checks"][0]["group"], group);
+    }
+
+    // No daemon.
+    let env = [("XHERD_URL", "http://127.0.0.1:1")];
+    let o = xherd(home.path(), home.path(), &["doctor"], &env, "");
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
 fn commit_changes_lists_and_commits_the_users_edits() {
     let home = tempfile::tempdir().unwrap();
     let run =

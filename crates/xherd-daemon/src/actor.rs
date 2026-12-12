@@ -5370,9 +5370,10 @@ impl Actor {
     /// The provider is the current agent's, else the job's own.
     /// The provider connection of the agent that runs now, else the job's; the
     /// model is always the job's, which an agent switch sets and the user may
-    /// change since.
+    /// change since. An ACP job takes no provider.
     fn provider_choice(&self) -> (Option<String>, Option<String>) {
         let provider = match self.job.agent() {
+            _ if self.job.driver == xherd_core::job::Driver::Acp => None,
             Some(a) => a.provider.clone(),
             None => self.job.provider.clone(),
         };

@@ -12,6 +12,7 @@ use xherd_core::paths::Paths;
 mod agent;
 mod backup;
 mod docker;
+mod doctor;
 mod flow;
 mod git;
 mod guard;
@@ -266,6 +267,8 @@ enum Cmd {
     /// Git access.
     #[command(subcommand)]
     Git(GitCmd),
+    /// Run the setup checks and test every model provider connection.
+    Doctor,
     /// Security overview.
     #[command(subcommand)]
     Security(SecurityCmd),
@@ -535,6 +538,7 @@ fn main() -> ExitCode {
             with_client(|c| docker::update(c, force, !no_pull))
         }
         Cmd::Status => status(),
+        Cmd::Doctor => doctor::run(json),
         Cmd::UserToken { rotate } => user_token(rotate),
         Cmd::Pair { host } => pair(host),
         Cmd::Ls => ls(),
@@ -761,14 +765,32 @@ fn run_runner(
     }
 }
 
-fn run_daemon() -> i32 {
-    let filter = tracing_subscriber::EnvFilter::try_from_env("XHERD_LOG")
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+/// The daemon's subscriber: JSON lines, filtered by `spec` (`XHERD_LOG`).
+/// `ureq_proto` writes each request's raw bytes, `Authorization` included, at
+/// trace level, so it stays at `info` whatever `spec` says (R-1521): a filter
+/// of its own, since a directive in `spec` can outrank one added to it.
+fn log_subscriber<W>(spec: Option<String>, writer: W) -> impl tracing::Subscriber + Send + Sync
+where
+    W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
+{
+    use tracing_subscriber::layer::SubscriberExt;
+    let filter = spec
+        .and_then(|s| tracing_subscriber::EnvFilter::try_new(s).ok())
+        .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info"));
+    let cap = tracing_subscriber::filter::filter_fn(|m| {
+        !m.target().starts_with("ureq_proto") || *m.level() <= tracing::Level::INFO
+    });
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .init();
+        .with_writer(writer)
+        .finish()
+        .with(cap)
+}
+
+fn run_daemon() -> i32 {
+    use tracing_subscriber::util::SubscriberInitExt;
+    log_subscriber(std::env::var("XHERD_LOG").ok(), std::io::stderr).init();
 
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -1821,6 +1843,43 @@ fn action(agent: &str, what: &str, body: Option<Value>) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn log_filter_never_traces_request_bytes() {
+        for spec in [
+            "trace",
+            "ureq_proto=trace",
+            "debug,ureq_proto=trace",
+            "info,ureq_proto::util=trace",
+            "ureq_proto::util[{message}]=trace",
+            "info,ureq_proto::util[{message}]=trace",
+        ] {
+            let out = Captured::default();
+            let writer = out.clone();
+            let subscriber = super::log_subscriber(Some(spec.into()), move || writer.clone());
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::trace!(target: "ureq_proto::util", "request-bytes");
+                tracing::info!(target: "ureq_proto::util", "kept");
+            });
+            let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+            assert!(!text.contains("request-bytes"), "{spec}: {text}");
+            assert!(text.contains("kept"), "{spec}: {text}");
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
     #[test]
     fn install_lines_report_obsolete_and_hint() {
         let v = serde_json::json!({"installed": [

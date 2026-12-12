@@ -524,7 +524,7 @@ export interface DiffSource {
 
 export interface Check {
   id: string;
-  group: 'system' | 'plugins' | 'runtime' | 'security';
+  group: 'system' | 'plugins' | 'runtime' | 'security' | 'providers';
   label: string;
   required: boolean;
   ok: boolean;
@@ -816,3 +816,7 @@ export interface ProviderConnection {
   status: ProviderStatus;
   usedBy: string[];
 }
+/** What the provider answered to a test or a model list; `message` is xherd's own text (R-1519, R-1520). */
+export type ProviderCheckStatus = 'ok' | 'key-refused' | 'unreachable' | 'unexpected' | 'unsupported';
+export interface ProviderTest { status: ProviderCheckStatus; httpStatus?: number; message: string }
+export interface ProviderModels { status: ProviderCheckStatus; httpStatus?: number; models: string[]; dropped: number; message: string }
