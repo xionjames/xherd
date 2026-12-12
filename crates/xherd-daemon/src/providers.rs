@@ -14,7 +14,7 @@ use xherd_core::config::{Config, ProviderConnection, Secrets};
 use xherd_core::paths::Paths;
 use xherd_plugin::{
     Kind, Registry,
-    provider::{Provider, Rendered},
+    provider::{ApiRequests, Provider, Rendered},
 };
 
 use crate::{ActionError, Daemon};
@@ -521,6 +521,38 @@ impl ProviderEnv {
         values.extend(secrets.connection_secrets(name));
         p.render(runtime, &values, model, host_alias)
             .map_err(|e| err("provider_unavailable", format!("{name}: {e}")))
+    }
+
+    /// The plugin of connection `name` and the requests that test it and list
+    /// its models, filled in (R-1519, R-1520); `None` when the plugin declares
+    /// none. With a `runtime`, the connection must support it.
+    pub(crate) async fn api(
+        &self,
+        name: &str,
+        runtime: Option<&str>,
+    ) -> Result<(Provider, Option<ApiRequests>), ActionError> {
+        let c = self.live_config();
+        let conn = c
+            .provider_connections
+            .get(name)
+            .ok_or_else(|| err("unknown_provider", format!("no connection named {name:?}")))?;
+        if let Some(runtime) = runtime {
+            self.check(name, runtime).map_err(|e| match e.code {
+                "provider_unsupported" => e,
+                _ => err("provider_unavailable", e.message),
+            })?;
+        }
+        let p = plugin_of(&self.plugins, &conn.provider, &c)
+            .map_err(|e| err("provider_unavailable", e.message))?;
+        let mut values = conn.values.clone();
+        let secrets =
+            Secrets::load(&self.paths.secrets()).unwrap_or_else(|_| (*self.secrets).clone());
+        values.extend(secrets.connection_secrets(name));
+        let alias = host_alias(self.container, || (HOST_ALIAS, 0).to_socket_addrs().is_ok()).await;
+        let requests = p
+            .api_requests(&values, alias)
+            .map_err(|e| err("provider_unavailable", format!("{name}: {e}")))?;
+        Ok((p, requests))
     }
 
     /// `argv` run with what connection `name` gives the runtime (R5, R7, R8):

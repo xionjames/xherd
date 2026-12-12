@@ -1174,3 +1174,242 @@ esac"#;
     let c = checked_with(&t, Some("m1")).await;
     assert_eq!(c.outcome, CheckOutcome::Met, "{c:?}");
 }
+
+// ---- test a connection and list its models (R-1519..R-1521) ----
+
+/// An HTTP server on 127.0.0.1 that answers by path (404 for the others) and
+/// keeps the head of each request.
+struct Fake {
+    url: String,
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+fn fake_server(routes: &[(&str, u16, String)]) -> Fake {
+    use std::io::{BufRead, BufReader, Write};
+    let routes: BTreeMap<String, (u16, String)> = routes
+        .iter()
+        .map(|(p, c, b)| (p.to_string(), (*c, b.clone())))
+        .collect();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                head.push_str(&line);
+            }
+            let path = head.split_whitespace().nth(1).unwrap_or_default();
+            let (code, body) = routes
+                .get(path)
+                .cloned()
+                .unwrap_or((404, "no such page".into()));
+            log.lock().unwrap().push(head.clone());
+            // A client that stops reading a large body closes the socket.
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {code} X\r\nLocation: /elsewhere\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    Fake { url, seen }
+}
+
+impl Fake {
+    fn paths(&self) -> Vec<String> {
+        let seen = self.seen.lock().unwrap();
+        seen.iter()
+            .map(|h| h.split_whitespace().nth(1).unwrap_or_default().to_string())
+            .collect()
+    }
+}
+
+/// Connection `name` of `provider` pointing at `url`, with the sentinel key.
+async fn connect_to(t: &T, name: &str, provider: &str, url: &str) {
+    let i = ProviderInput {
+        provider: provider.into(),
+        values: BTreeMap::from([("baseUrl".into(), url.to_string())]),
+        ..input(Some(SENTINEL))
+    };
+    t.d.create_provider(name, i).await.unwrap();
+}
+
+fn ids(list: &[&str]) -> String {
+    let data: Vec<_> = list
+        .iter()
+        .map(|id| serde_json::json!({"id": id}))
+        .collect();
+    serde_json::json!({ "data": data }).to_string()
+}
+
+#[tokio::test]
+async fn a_test_tells_what_the_provider_answered() {
+    use xherd_daemon::provider_check::ProviderStatus::*;
+    let t = setup().await;
+    // The answer echoes the key: none of it may come back.
+    let echo = format!(r#"{{"error": "bad key {SENTINEL}"}}"#);
+    for (i, (code, body, status)) in [
+        (200, "{}".to_string(), Ok),
+        (401, echo.clone(), KeyRefused),
+        (403, echo.clone(), KeyRefused),
+        (404, echo.clone(), Unexpected),
+        (500, echo.clone(), Unexpected),
+        (302, echo.clone(), Unexpected),
+        (200, "[]".to_string(), Unexpected),
+        (200, format!("<html>{SENTINEL}"), Unexpected),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fake = fake_server(&[("/v1/key", code, body), ("/elsewhere", 200, "{}".into())]);
+        let name = format!("c{i}");
+        connect_to(&t, &name, "openrouter", &fake.url).await;
+        let r = t.d.test_provider(&name).await.unwrap();
+        assert_eq!(r.status, status, "{code}: {r:?}");
+        assert_eq!(r.http_status, (status != Ok).then_some(code));
+        assert!(!serde_json::to_string(&r).unwrap().contains(SENTINEL));
+        assert_eq!(fake.paths(), ["/v1/key"], "one request, no redirect");
+        let head = fake.seen.lock().unwrap()[0].to_lowercase();
+        assert!(head.starts_with("get "), "{head}");
+        assert!(head.contains(&format!("authorization: bearer {SENTINEL}")));
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_is_not_there_is_unreachable() {
+    use xherd_daemon::provider_check::ProviderStatus;
+    let t = setup().await;
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let url = format!("http://127.0.0.1:{port}");
+    connect_to(&t, "work", "openrouter", &url).await;
+    let r = t.d.test_provider("work").await.unwrap();
+    assert_eq!(r.status, ProviderStatus::Unreachable);
+    assert_eq!(r.http_status, None);
+    let m = t.d.provider_models("work", None).await.unwrap();
+    assert_eq!(m.status, ProviderStatus::Unreachable);
+    assert!(m.models.is_empty());
+    let all = serde_json::to_string(&(r, m)).unwrap();
+    assert!(!all.contains(SENTINEL));
+}
+
+#[tokio::test]
+async fn models_are_merged_from_the_requests_that_have_a_list() {
+    use xherd_daemon::provider_check::ProviderStatus;
+    let t = setup().await;
+    // Both answer: merged in order, no duplicate, a bad name is dropped.
+    let both = fake_server(&[
+        ("/v1/models", 200, ids(&["a", "b", "bad name"])),
+        ("/models", 200, ids(&["b", "c"])),
+    ]);
+    connect_to(&t, "both", "custom-provider", &both.url).await;
+    let m = t.d.provider_models("both", None).await.unwrap();
+    assert_eq!(m.status, ProviderStatus::Ok);
+    assert_eq!(
+        (m.models, m.dropped),
+        (vec!["a".into(), "b".into(), "c".into()], 1)
+    );
+    // The first is not there (a 404, or a page that is not a list).
+    for (i, first) in [404, 200].into_iter().enumerate() {
+        let one = fake_server(&[
+            ("/v1/models", first, "<html>".into()),
+            ("/models", 200, ids(&["c"])),
+        ]);
+        let name = format!("one{i}");
+        connect_to(&t, &name, "custom-provider", &one.url).await;
+        let m = t.d.provider_models(&name, None).await.unwrap();
+        assert_eq!(m.models, ["c"], "{first}");
+        let r = t.d.test_provider(&name).await.unwrap();
+        assert_eq!(r.status, ProviderStatus::Ok);
+    }
+    // None is there, or a later one fails.
+    let none = fake_server(&[]);
+    connect_to(&t, "none", "custom-provider", &none.url).await;
+    let r = t.d.test_provider("none").await.unwrap();
+    assert_eq!(
+        (r.status, r.http_status),
+        (ProviderStatus::Unexpected, Some(404))
+    );
+    assert_eq!(none.paths(), ["/v1/models", "/models"]);
+    let late = fake_server(&[
+        ("/v1/models", 200, ids(&["a"])),
+        ("/models", 401, "".into()),
+    ]);
+    connect_to(&t, "late", "custom-provider", &late.url).await;
+    let m = t.d.provider_models("late", None).await.unwrap();
+    assert_eq!(m.status, ProviderStatus::KeyRefused);
+    assert!(m.models.is_empty());
+}
+
+#[tokio::test]
+async fn listed_ids_are_named_for_the_runtime_and_limited() {
+    use xherd_daemon::provider_check::ProviderStatus;
+    let t = setup().await;
+    let many: Vec<String> = (0..2003).map(|i| format!("v/m{i}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let fake = fake_server(&[("/v1/models", 200, ids(&many))]);
+    connect_to(&t, "work", "openrouter", &fake.url).await;
+    let m = t.d.provider_models("work", Some("opencode")).await.unwrap();
+    assert_eq!((m.models.len(), m.dropped), (2000, 3));
+    assert_eq!(m.models[0], "openrouter/v/m0");
+    let m = t.d.provider_models("work", None).await.unwrap();
+    assert_eq!(m.models[0], "v/m0");
+
+    let huge = format!(r#"{{"data": [], "x": "{}"}}"#, "x".repeat(9 * 1024 * 1024));
+    let fake = fake_server(&[("/v1/models", 200, huge)]);
+    connect_to(&t, "huge", "openrouter", &fake.url).await;
+    let m = t.d.provider_models("huge", None).await.unwrap();
+    assert_eq!(m.status, ProviderStatus::Unexpected);
+}
+
+#[tokio::test]
+async fn a_connection_that_cannot_be_tested_makes_no_request() {
+    use xherd_daemon::provider_check::ProviderStatus;
+    let (t, _repo) = job_setup_with(fixture_provider).await;
+    let fake = fake_server(&[]);
+    assert_eq!(
+        t.d.test_provider("ghost").await.unwrap_err().code,
+        "unknown_provider"
+    );
+    connect_fixture(&t).await;
+    let r = t.d.test_provider("fix").await.unwrap();
+    assert_eq!(r.status, ProviderStatus::Unsupported);
+    let m = t.d.provider_models("fix", None).await.unwrap();
+    assert_eq!(m.status, ProviderStatus::Unsupported);
+
+    connect_to(&t, "work", "openrouter", &fake.url).await;
+    assert_eq!(
+        t.d.provider_models("work", Some("pi"))
+            .await
+            .unwrap_err()
+            .code,
+        "provider_unsupported"
+    );
+    let cleared = ProviderInput {
+        provider: "openrouter".into(),
+        values: BTreeMap::from([("baseUrl".into(), fake.url.clone())]),
+        ..input(Some(""))
+    };
+    t.d.update_provider("work", cleared).await.unwrap();
+    let e = t.d.test_provider("work").await.unwrap_err();
+    assert_eq!(e.code, "provider_unavailable");
+    t.d.save_config(ConfigPatch {
+        disabled_plugins: Some(vec!["openrouter".into()]),
+        ..Default::default()
+    })
+    .unwrap();
+    let e = t.d.provider_models("work", None).await.unwrap_err();
+    assert_eq!(e.code, "provider_unavailable");
+    assert!(fake.paths().is_empty());
+}
