@@ -49,6 +49,7 @@ pub fn builtins() -> Vec<Manifest> {
         include_str!("../../../plugins/custom-provider/xherd-plugin.json"),
         include_str!("../../../plugins/openrouter/xherd-plugin.json"),
         include_str!("../../../plugins/bedrock/xherd-plugin.json"),
+        include_str!("../../../plugins/ollama/xherd-plugin.json"),
     ]
     .into_iter()
     .map(|json| Manifest::parse(json).expect("built-in plugin manifest is valid (tested)"))
@@ -561,6 +562,42 @@ mod provider_builtins {
         let r = p.render("codex", &v, Some("m1"), None).unwrap();
         assert_eq!(r.env, aws);
         assert_eq!(r.args, ["-c", "model_provider=\"amazon-bedrock\""]);
+    }
+
+    #[test]
+    fn ollama_renders_each_runtime_without_a_key() {
+        let p = provider("ollama");
+        let v = values(&[]);
+        assert!(p.missing(&v).is_empty());
+        assert!(p.needs_model("opencode"));
+        assert!(!p.needs_model("claude-code") && !p.needs_model("codex"));
+        let env = p.render("claude-code", &v, Some("m1"), None).unwrap().env;
+        assert_eq!(
+            env[..3],
+            [
+                ("ANTHROPIC_API_KEY".to_string(), String::new()),
+                ("ANTHROPIC_AUTH_TOKEN".into(), "ollama".into()),
+                ("ANTHROPIC_BASE_URL".into(), "http://localhost:11434".into()),
+            ]
+        );
+        assert_eq!(env.len(), 6);
+        let r = p.render("opencode", &v, Some("m1"), None).unwrap();
+        assert_eq!(r.model.as_deref(), Some("xherd/m1"));
+        assert_eq!(r.env.len(), 1);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&r.env[0].1).unwrap(),
+            serde_json::json!({"xherd": {
+                "npm": "@ai-sdk/openai-compatible",
+                "options": {"baseURL": "http://localhost:11434/v1"},
+                "models": {"m1": {}}
+            }})
+        );
+        let v = values(&[("baseUrl", "http://gpu.lan:11434/")]);
+        let r = p.render("codex", &v, None, None).unwrap();
+        assert!(r.env.is_empty());
+        let mut want = codex_args("http://gpu.lan:11434/v1", "none");
+        want.drain(6..8); // no key, so no `env_key`
+        assert_eq!(r.args, want);
     }
 
     #[test]

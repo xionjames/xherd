@@ -281,6 +281,7 @@ async fn presets_list_the_installed_provider_plugins() {
     assert!(names.contains(&"custom-provider".to_string()));
     assert!(names.contains(&"openrouter".to_string()));
     assert!(names.contains(&"bedrock".to_string()));
+    assert!(names.contains(&"ollama".to_string()));
 }
 
 // ---- the provider of a new job (T06, R5, R6) ----
@@ -597,6 +598,34 @@ async fn a_connection_that_needs_a_model_refuses_a_job_without_one() {
     assert_eq!(t.d.new_job(r).await.unwrap().model.as_deref(), Some("m1"));
     // Claude Code does not need one.
     t.d.new_job(new_req(&repo, "j5")).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_keyless_ollama_connection_runs_opencode_only_with_a_model() {
+    let (t, repo) = job_setup().await;
+    let connection = serde_json::from_value(serde_json::json!({"provider": "ollama"})).unwrap();
+    t.d.create_provider("local", connection).await.unwrap();
+    let opencode = |name: &str| {
+        let mut r = new_req(&repo, name);
+        r.runtime = Some("opencode".into());
+        r.provider = Some("local".into());
+        r
+    };
+    assert_eq!(
+        t.d.new_job(opencode("j1")).await.unwrap_err().code,
+        "model_required"
+    );
+    let mut r = opencode("j2");
+    r.model = Some("m1".into());
+    let j = t.d.new_job(r).await.unwrap();
+    let call = started(&t, "j2").await;
+    assert!(call.contains("xherd/m1"), "{call}");
+    let file = t.ws.join(".xherd-providers").join(format!("{}.env", j.id));
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(
+        text.contains("\"baseURL\":\"http://localhost:11434/v1\""),
+        "{text}"
+    );
 }
 
 #[tokio::test]
