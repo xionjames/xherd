@@ -40,7 +40,7 @@ Cite requirement ids (`R-009`) in doc comments where code implements one.
 | `ui` | Svelte 5 + Vite + TypeScript, pnpm. `src/app.css` has tokens and component classes; `lib/` (state, router, api, pure helpers), `components/`, `pages/`, `panels/`. |
 | `deploy/docker`, `deploy/compose`, `deploy/nfpm` | Image, compose files, packages. |
 | `.github/workflows` | `ci.yml` (fmt, clippy, tests with tmux, UI checks, image build), `release.yml` (tag → binaries, packages, image). |
-| `scripts/demo` | `node scripts/demo/server.mjs [port]` serves `ui/dist` with mock data, no daemon needed (build the UI first); used for screenshots in `doc/assets`. |
+| `scripts/demo` | `node scripts/demo/server.mjs [port]` serves `ui/dist` with mock data, no daemon needed (build the UI first); used for screenshots in `doc/assets`. The mock starts with a required setup check failing, so the UI is locked until `POST /api/v1/install/resolve`. |
 
 ## Running it
 
