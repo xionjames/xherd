@@ -147,8 +147,9 @@ by theme; update it together with them.
 - [x] Toolchain plugins (`sdkman`, `nvm`, `uv`, `go`, `rustup`) with installs in Settings → Plugins
 - [x] A plugin catalogue: GitHub topic `xherd-plugin` and https index files (`pluginCatalogs`), in Add plugin and `xherd plugin search`
 - [x] TODO reminders
-- [x] Model providers, phase 1 (#267, R-1501…R-1513): a `provider` plugin kind with built-in `custom-provider` and `openrouter` for Claude Code and opencode; named connections with write-only secrets (Settings → Model providers, `xherd provider add|ls|rm`, `/api/v1/providers`); a Model provider select on the agent form, a default in repo profiles and `defaultProvider`; the env reaches the runtime through a sourced 0600 file at every spawn. Not checked against a real OpenRouter or gateway, and opencode's base-URL handling for `custom-provider` is unconfirmed
-- [ ] Model providers, phase 2 (#267): Codex, Bedrock and Ollama presets and mapping into a runtime's config file where it has no env route; the container's host alias and network allowlist
+- [x] Model providers, phase 1 (#267, R-1501…R-1513): a `provider` plugin kind with built-in `custom-provider` and `openrouter` for Claude Code and opencode; named connections with write-only secrets (Settings → Model providers, `xherd provider add|ls|rm`, `/api/v1/providers`); a Model provider select on the agent form, a default in repo profiles and `defaultProvider`; the env reaches the runtime through a sourced 0600 file at every spawn. Not checked against a real OpenRouter or gateway
+- [x] Model providers, phase 2 (#267, R-1514…R-1517): Codex, `bedrock` and `ollama` presets, opencode's provider config, `localhost` reaching the user's machine from the container. Not checked against the real services or in a real container
+- [ ] Network allowlist for the container
 - [ ] Model providers, phase 3 (#267): *Test connection*, model-list commands, `xherd doctor` checks, `xherd provider test`
 - [ ] Daily budget per profile, `never` autonomy (R-1209: one-time confirmation; the policy table already has it, creation and `autonomy` refuse it)
 

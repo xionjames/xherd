@@ -110,7 +110,7 @@ A connection tells a runtime to send its model requests somewhere else than its 
 
 | Command | Does |
 |---|---|
-| `xherd provider add <name> --provider <plugin> [--value FIELD=VALUE]… [--secret FIELD]…` | Save a connection (`name`: letters, digits, `.`, `_`, `-`). `--provider` is a provider plugin (`openrouter`, `custom-provider`…). `--value` repeats for each plain field. Each `--secret FIELD` reads one line from stdin, in the order the flags are given (a prompt on a terminal, which does not hide what you type): a secret is never a flag, so it stays out of shell history and `ps` |
+| `xherd provider add <name> --provider <plugin> [--value FIELD=VALUE]… [--secret FIELD]…` | Save a connection (`name`: letters, digits, `.`, `_`, `-`). `--provider` is a provider plugin (`openrouter`, `bedrock`, `ollama`, `custom-provider`…). `--value` repeats for each plain field. Each `--secret FIELD` reads one line from stdin, in the order the flags are given (a prompt on a terminal, which does not hide what you type): a secret is never a flag, so it stays out of shell history and `ps` |
 | `xherd provider ls` | Connections with their provider, values, whether each secret is set (never the value), status and the agents that use them |
 | `xherd provider rm <name>` | Delete a connection; refused with `provider_in_use` while an agent, a profile or `defaultProvider` names it |
 

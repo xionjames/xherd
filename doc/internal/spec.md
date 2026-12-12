@@ -769,12 +769,12 @@ Memory has three levels: `memory.md` (one job, carried between its steps), the s
 |---|---|
 | R-708 | Files reach a job's agent terminal and come back. `POST /api/v1/jobs/{id}/files` (user only) stores each uploaded file in `<workdir>/.xherd/uploads/` and answers the absolute paths in upload order; names are cleaned to `[A-Za-z0-9._-]` (no folders, no leading `.`, at most 100 bytes), a taken name is numbered, a file is never overwritten and a symlink at the name never followed. `uploadMaxBytes` (25 MiB, at most 30 MiB), `uploadMaxJobBytes` (250 MiB) and `uploadMaxFiles` (200) are live config keys (Settings → General); a request over a limit is refused with `too_large` and keeps nothing. With a runner (R-1203) the files are written as the agents' user. A job without a worktree is refused (`no_workspace`, `worktree_removed`; a folder job uses its folder). `GET /api/v1/jobs/{id}/files?path=` downloads a regular file under the workdir (`bad_path`, `no_such_file` otherwise). In the agent terminal only, dropping or pasting files or an image uploads them with a progress chip and types their shell-quoted paths without Enter, and an absolute path under the workdir is a link that downloads it. `xherd upload` and `xherd download` do the same from the CLI; backups skip `.xherd/uploads/`. |
 
-### 16.8 Model providers (#267, phase 1)
+### 16.8 Model providers (#267, phases 1 and 2)
 
 | ID | Requirement |
 |---|---|
-| R-1501 | A plugin kind `provider` whose manifest declares `data.fields` (id, label, `secret`, `required`, `default`) and `data.runtimes.<runtime>` (`env` with `{field}` placeholders, `modelEnv`, `models`, `notes`). A provider supports exactly the runtimes it has an entry for. Manifests are validated: unknown placeholders and unsafe env names (`PATH`, `HOME`, `XHERD_*`) are refused. |
-| R-1502 | Built-in providers `custom-provider` (base URL and key) and `openrouter`, each for `claude-code` and `opencode`. |
+| R-1501 | A plugin kind `provider` whose manifest declares `data.fields` (id, label, `secret`, `required`, `default`) and `data.runtimes.<runtime>` (`env` with `{field}` placeholders, `modelEnv`, `models`, `notes`, and those of R-1514). A provider supports exactly the runtimes it has an entry for. Manifests are validated: unknown placeholders and unsafe env names (`PATH`, `HOME`, `XHERD_*`) are refused. |
+| R-1502 | Built-in providers `custom-provider` (base URL and key) and `openrouter`, each for `claude-code`, `opencode` and `codex`. |
 | R-1503 | Named connections (provider + values) can be created, edited and deleted. Secret values are stored only in `secrets.json` (0600): never in the database, `config.json`, manifests, logs or events. |
 | R-1504 | Secrets are write-only: every API, CLI and websocket output says set / not set. Editing connections is for the local user; devices and agents are refused. |
 | R-1505 | `AgentDef.provider` is an optional connection name; empty = the runtime's own login. An unknown connection, or a provider with no entry for the agent's runtime, is refused. |
@@ -786,8 +786,12 @@ Memory has three levels: `memory.md` (one job, carried between its steps), the s
 | R-1511 | The agent form offers Model provider between Runtime and Model; the job page shows the connection's name. |
 | R-1512 | User-facing name "Model provider"; kind, field, CLI and API stay `provider`: `xherd provider add\|ls\|rm`, `GET/POST /providers`, `GET /providers/presets`, `PUT/DELETE /providers/{name}`. |
 | R-1513 | A job whose connection was deleted or lacks a required value does not start: `provider_unavailable`, no process. |
+| R-1514 | A runtime entry may also give launch `args`, `jsonEnv` values and a `model` name template, and a field may be a `url`. An argument never carries a secret: a manifest whose arguments name a secret field is refused, as is a URL with a user or password that would go into one. Arguments apply at every spawn of R-1508, read from the connection each time. No runtime config file is edited. |
+| R-1515 | Built-in `bedrock` (region, Bedrock API key) and `ollama` (base URL, default `http://localhost:11434`, no key), each for `claude-code`, `opencode` and `codex`. |
+| R-1516 | opencode gets `custom-provider` and `ollama` as a provider in the config passed for that run; a job or agent with such a connection and no model is refused (`model_required`), also for `defaultProvider`. ACP jobs, which ignore the provider, are not refused. |
+| R-1517 | In the container, a connection URL on `localhost`, `127.0.0.1` or `[::1]` is given to the runtime with `host.docker.internal` when that name resolves; the shipped and written compose files declare it. The saved connection is unchanged, and nothing changes outside the container. |
 
-Phase 2 (not built): Codex and Bedrock/Ollama presets and config-file mapping, the container's host alias and network allowlist. Phase 3: *Test connection*, model-list commands, `xherd doctor` checks and `xherd provider test`.
+Not built: network allowlists. Phase 3: *Test connection*, model-list commands, `xherd doctor` checks and `xherd provider test`.
 
 ## 17. User interface
 

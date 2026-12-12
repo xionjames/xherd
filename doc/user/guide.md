@@ -295,13 +295,29 @@ An **agent** is a named, versioned persona that jobs start from: runtime and mod
 
 ## Model providers
 
-By default a runtime sends its requests to its own vendor with your own login. A **model provider** sends them somewhere else: OpenRouter, a company gateway, a local server. It is for Claude Code and opencode; Codex is not supported yet.
+By default a runtime sends its requests to its own vendor with your own login. A **model provider** sends them somewhere else: OpenRouter, Amazon Bedrock, Ollama, a company gateway, a local server. It works for Claude Code, opencode and Codex, not for ACP jobs, which ignore the provider.
 
-- **Settings → Model providers** lists your *connections*, each with a status (complete, missing a required value, or its plugin is missing). *Add from* a preset (`OpenRouter`, `Custom endpoint`) opens a form built from the provider's fields; a connection has a name that cannot change later. Secret fields are password inputs and write-only: a stored one shows *stored · type to replace*, only a value you type is sent, and *Forget the stored value* clears it. `xherd provider add|ls|rm` does the same from a terminal.
+- **Settings → Model providers** lists your *connections*, each with a status (complete, missing a required value, or its plugin is missing). *Add from* a preset (`OpenRouter`, `Amazon Bedrock`, `Ollama`, `Custom endpoint`) opens a form built from the provider's fields; a connection has a name that cannot change later. Secret fields are password inputs and write-only: a stored one shows *stored · type to replace*, only a value you type is sent, and *Forget the stored value* clears it. `xherd provider add|ls|rm` does the same from a terminal.
 - **Delete** is refused while an agent, a repo profile or the default names the connection; the message lists them.
 - **Use one**: the agent form has *Model provider* between Runtime and Model, listing the connections whose provider supports the agent's runtime plus *Default: the runtime's own login*. A provider's models replace the runtime's suggestions (any name can still be typed) and its notes for the runtime show under the select. A repo profile's `provider`, and `defaultProvider` in `config.json` (also used by TODO condition checks), are defaults for jobs whose agent names none. The job page shows *via* the connection's name.
 - **When it applies**: a job remembers the connection's name, not its values. Every spawn of its runtime reads the current values (start, respawn at approval, resume), so a changed key reaches a running job at its next spawn. If the connection was deleted or lacks a required value the job does not start and says `provider_unavailable`.
 - **Where the key goes**: into the runtime's environment, so the agent can read it. See [Security](security.md#secrets).
+
+### What each pair needs
+
+| Provider | Claude Code | opencode | Codex |
+|---|---|---|---|
+| `OpenRouter` (API key) | Model as OpenRouter names it (`anthropic/claude-sonnet-4.5`), with tool use | Model `openrouter/<vendor>/<model>` | Model `<vendor>/<model>`; uses OpenRouter's Responses API |
+| `Amazon Bedrock` (region, Bedrock API key) | Set a model or inference profile id of your region | Model `amazon-bedrock/<model>` | Set a model. Bedrock's OpenAI-compatible endpoint only: OpenAI-style models in some regions, not Claude models |
+| `Ollama` (base URL, default `http://localhost:11434`; no key) | A pulled model with tool use; Ollama must serve the Anthropic Messages API | **Model required**, as Ollama names it (`qwen3-coder:30b`); OpenAI Chat Completions API | Set a model, as Ollama names it; Ollama must serve the OpenAI Responses API |
+| `Custom endpoint` (base URL, API key) | Endpoint speaks the Anthropic Messages API, with tool use | **Model required**, as the endpoint names it; OpenAI Chat Completions API; the base URL usually ends in `/v1` | Endpoint speaks the OpenAI Responses API; the base URL usually ends in `/v1` |
+
+- **Model required.** A job or agent for opencode with an `Ollama` or `Custom endpoint` connection and no model is refused (`model_required`), also when the connection is `defaultProvider`, so it cannot fall back to another backend. A TODO condition check in that case fails. An opencode agent saved with `openai/<model>` for a custom endpoint must be changed to `<model>`.
+- **Codex** is pointed at the endpoint for that run only, with `-c` arguments; your `config.toml` is not edited. A base URL with a user or password, a quote or a backslash is refused.
+- **opencode** gets `Ollama` and `Custom endpoint` as a provider of its own, `xherd`, in the config passed for that run. On opencode 1 this replaces an `OPENCODE_CONFIG_CONTENT` you set yourself.
+- **In the container**, a base URL on `localhost`, `127.0.0.1` or `[::1]` means your own machine; see [Docker](docker.md#model-providers-on-your-machine).
+
+**Not checked against the real service.** No pair has been run against real OpenRouter, Bedrock or Ollama, or a real gateway. Against a local fake endpoint: `Custom endpoint` with Codex and opencode 2, and `Ollama` with `codex exec` and opencode 2. Not run at all: Claude Code with any provider, opencode 1, and the container's `localhost` rewrite. `Amazon Bedrock` is only tested for what xherd passes to each runtime.
 
 ## Repo profiles
 
