@@ -736,8 +736,7 @@ impl Git {
                 let mut args = vec![lit, "add", "--all", "--force", "--"];
                 args.extend(&present);
                 self.run_env(dir, &env, &args).await?;
-                let mut args = vec![
-                    lit,
+                let diff = [
                     "diff",
                     "--cached",
                     "--no-color",
@@ -745,8 +744,31 @@ impl Git {
                     "HEAD",
                     "--",
                 ];
+                let mut args = vec![lit];
+                args.extend(diff);
                 args.extend(&present);
-                out = self.run_env(dir, &env, &args).await?;
+                let whole = self.exec(dir, &env, &args, None, None).await?;
+                if whole.truncated {
+                    // Over the output cap: diff each file alone, so that only
+                    // a file whose own diff is still cut is left out, and the
+                    // files after it are still scanned.
+                    for p in &present {
+                        let mut args = vec![lit];
+                        args.extend(diff);
+                        args.push(*p);
+                        let one = self.exec(dir, &env, &args, None, None).await?;
+                        if one.truncated {
+                            out.push_str(&format!(
+                                "diff --git a/{p} b/{p}\n{TOO_LARGE}{p}: its diff is over the {} limit\n",
+                                human_size(xherd_core::exec::DEFAULT_MAX_OUTPUT as u64)
+                            ));
+                        } else {
+                            out.push_str(&one.stdout_str());
+                        }
+                    }
+                } else {
+                    out = whole.stdout_str().trim_end_matches('\n').to_string();
+                }
             }
             for (p, len) in big {
                 out.push_str(&format!(
@@ -824,6 +846,8 @@ impl Git {
     /// name of a `git mv`) is left out: `git add` fails on a path that is in
     /// neither the index nor the worktree.
     async fn add_paths(&self, dir: &Path, paths: &[String]) -> Result<()> {
+        // No `HEAD` argument: `--cached` means it, and works before the
+        // first commit.
         let removed = nul_names(
             &self
                 .run(
@@ -835,7 +859,6 @@ impl Git {
                         "--name-only",
                         "--no-renames",
                         "--diff-filter=D",
-                        "HEAD",
                     ],
                 )
                 .await?,

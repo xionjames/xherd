@@ -216,6 +216,28 @@ async fn diff_proposed_leaves_out_files_over_the_limit() {
 }
 
 #[tokio::test]
+async fn diff_proposed_names_only_the_file_whose_diff_is_cut() {
+    let d = tempfile::tempdir().unwrap();
+    let g = init_repo(d.path()).await;
+    let dir = d.path();
+    // About 5.5 MiB of diff: over the 4 MiB output cap, under the file limit.
+    let line = "a line of text that is long enough to add up quickly\n";
+    std::fs::write(dir.join("big.txt"), line.repeat(100_000)).unwrap();
+    std::fs::write(dir.join("small.txt"), "shown\n").unwrap();
+    let files: Vec<String> = ["big.txt", "small.txt"].map(String::from).to_vec();
+    let diff = g.diff_proposed(dir, &files).await.unwrap();
+    assert!(diff.contains("+shown"), "{diff}");
+    assert!(
+        diff.contains("Not shown: big.txt: its diff is over the 4.0 MiB limit\n"),
+        "{diff}"
+    );
+    assert!(
+        !diff.contains("+a line of text"),
+        "the cut file leaks: {diff}"
+    );
+}
+
+#[tokio::test]
 async fn clone_and_branches() {
     let d = tempfile::tempdir().unwrap();
     let src = d.path().join("src");
@@ -482,6 +504,26 @@ async fn commit_paths_takes_a_staged_rename() {
     assert_eq!(g.commit_files(d.path(), &sha).await.unwrap(), ["b.txt"]);
     let left = g.status(d.path()).await.unwrap();
     assert_eq!(left.len(), 1, "{left:?}");
+}
+
+#[tokio::test]
+async fn commit_paths_makes_the_root_commit() {
+    let d = tempfile::tempdir().unwrap();
+    let g = Git::default();
+    for args in [
+        &["init", "--quiet", "-b", "main"][..],
+        &["config", "user.email", "t@example.com"],
+        &["config", "user.name", "t"],
+        &["config", "commit.gpgsign", "false"],
+    ] {
+        g.run(d.path(), args).await.unwrap();
+    }
+    std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
+    let sha = g
+        .commit_paths(d.path(), &["a.txt".to_string()], "First")
+        .await
+        .unwrap();
+    assert_eq!(g.commit_files(d.path(), &sha).await.unwrap(), ["a.txt"]);
 }
 
 /// A repo on `main` with a branch `side` whose `a.txt` conflicts with main's,
