@@ -200,6 +200,8 @@ pub fn router(d: Daemon) -> Router {
             "/api/v1/providers/{name}",
             axum::routing::put(provider_update).delete(provider_delete),
         )
+        .route("/api/v1/providers/{name}/test", post(provider_test))
+        .route("/api/v1/providers/{name}/models", get(provider_models))
         .route("/api/v1/todos", get(todos_list).post(todo_create))
         .route(
             "/api/v1/todos/{id}",
@@ -362,7 +364,9 @@ impl From<ActionError> for ApiError {
             | "mixed_runtime" | "acp_unsupported" | "acp_unavailable" => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
-            "bad_provider" | "no_plugin" => StatusCode::UNPROCESSABLE_ENTITY,
+            "bad_provider" | "no_plugin" | "provider_unavailable" | "provider_unsupported" => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             "unknown_agent" | "no_such_skill" | "action_unknown" | "unknown_provider" => {
                 StatusCode::NOT_FOUND
             }
@@ -1662,6 +1666,32 @@ async fn provider_delete(
 ) -> ApiResult<Json<Value>> {
     d.delete_provider(&name).await?;
     Ok(Json(json!({"ok": true})))
+}
+
+/// `POST /providers/{name}/test` (R-1519).
+async fn provider_test(
+    _: User,
+    State(d): State<Daemon>,
+    Path(name): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(json!(d.test_provider(&name).await?)))
+}
+
+#[derive(serde::Deserialize)]
+struct ProviderModelsQuery {
+    runtime: Option<String>,
+}
+
+/// `GET /providers/{name}/models?runtime=` (R-1520).
+async fn provider_models(
+    _: User,
+    State(d): State<Daemon>,
+    Path(name): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<ProviderModelsQuery>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(json!(
+        d.provider_models(&name, q.runtime.as_deref()).await?
+    )))
 }
 
 async fn profiles_export(_: User, State(d): State<Daemon>) -> ApiResult<Json<Value>> {
