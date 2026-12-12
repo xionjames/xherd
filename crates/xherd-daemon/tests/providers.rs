@@ -685,6 +685,59 @@ async fn an_acp_job_takes_no_provider_on_its_next_session() {
 }
 
 #[tokio::test]
+async fn a_changed_model_on_an_agents_job_reaches_the_next_session() {
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    let mut def = agent("writer", "opencode", Some("work"));
+    def.models.insert("opencode".into(), "m1".into());
+    t.d.create_agent(def).await.unwrap();
+    let mut r = new_req(&repo, "j1");
+    r.flow = Some("feature".into());
+    let j = t.d.new_agent_job("writer", r).await.unwrap();
+    assert!(started(&t, "j1").await.contains("xherd/m1"));
+    t.d.set_model("j1", Some("m2")).await.unwrap();
+
+    let spec = std::path::Path::new(j.workdir.as_deref().unwrap()).join(".xherd/spec");
+    std::fs::create_dir_all(&spec).unwrap();
+    std::fs::write(
+        spec.join("memory.md"),
+        "## State\n## Decisions\n## Code map\n## Watch out\n",
+    )
+    .unwrap();
+    std::fs::write(spec.join("spec.md"), "# Spec\n").unwrap();
+    let gate = serde_json::from_value(serde_json::json!({
+        "id": "c1", "jobId": j.id, "cmd": "gate.open", "args": {"stage": "spec"}, "at": 1
+    }))
+    .unwrap();
+    t.d.xap(gate).await.unwrap();
+    t.d.report(xherd_core::report::Report {
+        id: "stop".into(),
+        job_id: j.id.clone(),
+        event: xherd_core::report::ReportEvent::Stop,
+        payload: serde_json::Value::Null,
+        seq: 1,
+        at: 0,
+    })
+    .await;
+    t.d.action(
+        "j1",
+        UserAction::Approve {
+            reason: None,
+            expect: Default::default(),
+            message: None,
+        },
+    )
+    .await
+    .unwrap();
+    let calls = t.fake.calls();
+    let next = calls
+        .iter()
+        .find(|c| c.starts_with("respawn j1 "))
+        .unwrap_or_else(|| panic!("no respawn: {calls:?}"));
+    assert!(next.contains("--model xherd/m2"), "{next}");
+}
+
+#[tokio::test]
 async fn a_job_without_a_provider_starts_as_before_and_leaves_no_env_file() {
     let (t, repo) = job_setup().await;
     let j = t.d.new_job(new_req(&repo, "j1")).await.unwrap();

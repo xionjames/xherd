@@ -5338,13 +5338,15 @@ impl Actor {
     /// `launch` with the job's provider env in front (R7, R8), for a spawn
     /// of the agent's runtime; an unavailable connection refuses the spawn.
     /// The provider is the current agent's, else the job's own.
-    /// The provider connection and model of the agent that runs now, else the
-    /// job's.
+    /// The provider connection of the agent that runs now, else the job's; the
+    /// model is always the job's, which an agent switch sets and the user may
+    /// change since.
     fn provider_choice(&self) -> (Option<String>, Option<String>) {
-        match self.job.agent() {
-            Some(a) => (a.provider.clone(), a.model.clone()),
-            None => (self.job.provider.clone(), self.job.model.clone()),
-        }
+        let provider = match self.job.agent() {
+            Some(a) => a.provider.clone(),
+            None => self.job.provider.clone(),
+        };
+        (provider, self.job.model.clone())
     }
 
     /// `r` with its export behind the provider's launcher, so a runtime that
