@@ -739,9 +739,21 @@ fn run_runner(
     }
 }
 
+/// The daemon's log filter. `ureq_proto` writes each request's raw bytes,
+/// `Authorization` included, at trace level, so it stays at `info` whatever
+/// `spec` says (R-1521).
+fn log_filter(spec: Option<String>) -> tracing_subscriber::EnvFilter {
+    let filter = spec
+        .and_then(|s| tracing_subscriber::EnvFilter::try_new(s).ok())
+        .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info"));
+    match "ureq_proto=info".parse() {
+        Ok(directive) => filter.add_directive(directive),
+        Err(_) => filter,
+    }
+}
+
 fn run_daemon() -> i32 {
-    let filter = tracing_subscriber::EnvFilter::try_from_env("XHERD_LOG")
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let filter = log_filter(std::env::var("XHERD_LOG").ok());
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(filter)
@@ -1699,6 +1711,21 @@ fn action(agent: &str, what: &str, body: Option<Value>) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn log_filter_never_traces_request_bytes() {
+        for spec in ["trace", "ureq_proto=trace", "debug,ureq_proto=trace"] {
+            let subscriber = tracing_subscriber::fmt()
+                .with_env_filter(super::log_filter(Some(spec.into())))
+                .finish();
+            tracing::subscriber::with_default(subscriber, || {
+                assert!(
+                    !tracing::enabled!(target: "ureq_proto::util", tracing::Level::TRACE),
+                    "{spec}"
+                );
+            });
+        }
+    }
+
     #[test]
     fn install_lines_report_obsolete_and_hint() {
         let v = serde_json::json!({"installed": [
