@@ -146,6 +146,11 @@ pub struct Job {
     pub status: Status,
     pub created_at: Millis,
     pub status_since: Millis,
+    /// When the status last left `Running`: files changed after it are marked
+    /// new (issue #296, R2). `status_since` will not do, a later pause or park
+    /// moves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_at: Option<Millis>,
     pub last_activity: Millis,
     /// Highest sequence number seen from the agent's own reports (R-009).
     #[serde(default)]
@@ -423,6 +428,7 @@ impl Job {
             status: Status::Queued,
             created_at: now,
             status_since: now,
+            stopped_at: None,
             last_activity: now,
             last_seq: 0,
             last_daemon_seq: 0,
@@ -585,6 +591,9 @@ impl Job {
         let to = next_status(self.status, trigger)?;
         let from = self.status;
         if to != from {
+            if from == Status::Running {
+                self.stopped_at = Some(now);
+            }
             self.status = to;
             self.status_since = now;
             self.idle_alerted = false;
@@ -601,6 +610,20 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopped_at_is_when_the_job_last_left_running() {
+        let mut j = Job::new("j", 1);
+        j.fire(Trigger::SlotFree, 2);
+        assert_eq!(j.stopped_at, None);
+        j.fire(Trigger::StoppedIdle, 3);
+        assert_eq!(j.stopped_at, Some(3));
+        // A later move between stopped statuses keeps it.
+        j.fire(Trigger::Blocked, 4);
+        assert_eq!((j.status_since, j.stopped_at), (4, Some(3)));
+        let back: Job = serde_json::from_value(serde_json::to_value(&j).unwrap()).unwrap();
+        assert_eq!(back.stopped_at, Some(3));
+    }
 
     #[test]
     fn continued_from_round_trips_and_is_omitted_when_unset() {
