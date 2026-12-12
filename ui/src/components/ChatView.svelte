@@ -5,7 +5,7 @@
   import { downloadUrl } from '../lib/api';
   import { href } from '../lib/router.svelte';
   import { app } from '../lib/store.svelte';
-  import { cardFromEvent, deviceLink, fold, linkPaths, runningTool } from '../lib/chat';
+  import { cardFromEvent, deviceLink, fold, groupTools, linkPaths, runningTool, toolsLabel } from '../lib/chat';
   import MdViewer from './MdViewer.svelte';
   import WaitingCard from './WaitingCard.svelte';
   import type { ChatEvent, Job } from '../lib/types';
@@ -30,8 +30,9 @@
   // button above them reveals earlier ones without moving the reader.
   const PAGE = 60;
   let shown = $state(PAGE);
-  const visible = $derived(folded.items.slice(-shown));
-  const hidden = $derived(folded.items.length - visible.length);
+  const rows = $derived(groupTools(folded.items));
+  const visible = $derived(rows.slice(-shown));
+  const hidden = $derived(rows.length - visible.length);
   function earlier() {
     const h = list?.scrollHeight ?? 0;
     shown += PAGE;
@@ -140,7 +141,7 @@
     {#if hidden > 0}
       <button class="btn sm earlier" onclick={earlier}>Show {Math.min(hidden, PAGE)} earlier ({hidden} hidden)</button>
     {/if}
-    {#each visible as e (e.kind === 'tool' || e.kind === 'permission' || e.kind === 'question' ? `${e.kind}:${e.id}` : e.seq)}
+    {#each visible as e (e.kind === 'tools' || e.kind === 'permission' || e.kind === 'question' ? `${e.kind}:${e.id}` : e.seq)}
       {#if e.kind === 'user'}
         <div class="msg user" class:xherd={e.xherd}>
           <span class="who">{e.xherd ? 'xherd' : 'You'}</span>
@@ -151,23 +152,35 @@
           <span class="who">Agent</span>
           <div class="text md">{@html html(e.text)}</div>
         </div>
-      {:else if e.kind === 'tool'}
-        {@const key = `t${e.id}`}
-        <div class="call {e.status}">
-          <button class="head" aria-expanded={!!open[key]} disabled={!e.result} onclick={() => (open[key] = !open[key])}>
-            <span class="mk" aria-hidden="true">{e.status === 'running' ? '…' : e.status === 'error' ? '✗' : '✓'}</span>
-            <span class="nm">{e.name}</span>
-            <span class="sm">{e.summary}</span>
-            <span class="sr">{e.status}</span>
+      {:else if e.kind === 'tools'}
+        {@const group = `g${e.id}`}
+        <div class="calls">
+          <button class="sum" aria-expanded={!!open[group]} onclick={() => (open[group] = !open[group])}>
+            <span class="mk" aria-hidden="true">{open[group] ? '▾' : '▸'}</span>{toolsLabel(e.calls)}
           </button>
-          {#if EDITS.includes(e.name)}
-            <a class="hint" href={href(`/jobs/${name}`, { s: 'changes' })}>Changes</a>
-          {/if}
-          {#if open[key] && e.result}
-            <pre class="res">{more[key] || e.result.length <= CUT ? e.result : `${e.result.slice(0, CUT)}…`}</pre>
-            {#if e.result.length > CUT && !more[key]}
-              <button class="btn sm" onclick={() => (more[key] = true)}>Show more</button>
-            {/if}
+          {#if open[group]}
+            {#each e.calls as c (c.id)}
+              {@const key = `t${c.id}`}
+              <div class="call {c.status}">
+                <div class="line">
+                  <button class="head" aria-expanded={!!open[key]} disabled={!c.result} onclick={() => (open[key] = !open[key])}>
+                    <span class="mk" aria-hidden="true">{c.status === 'running' ? '…' : c.status === 'error' ? '✗' : '✓'}</span>
+                    <span class="nm">{c.name}</span>
+                    <span class="sm">{c.summary}</span>
+                    <span class="sr">{c.status}</span>
+                  </button>
+                  {#if EDITS.includes(c.name)}
+                    <a class="hint" href={href(`/jobs/${name}`, { s: 'changes' })}>Changes</a>
+                  {/if}
+                </div>
+                {#if open[key] && c.result}
+                  <pre class="res">{more[key] || c.result.length <= CUT ? c.result : `${c.result.slice(0, CUT)}…`}</pre>
+                  {#if c.result.length > CUT && !more[key]}
+                    <button class="btn sm" onclick={() => (more[key] = true)}>Show more</button>
+                  {/if}
+                {/if}
+              </div>
+            {/each}
           {/if}
         </div>
       {:else if e.kind === 'notice'}
@@ -206,9 +219,13 @@
   .user .text { background: var(--accent-wash); border-radius: var(--r-card); padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .user.xherd .text { background: var(--pen-2); font-family: var(--mono); font-size: 12.5px; }
   .assistant .text { overflow-wrap: anywhere; }
-  .call { border: 1px solid var(--fence); border-radius: var(--r-ctl); background: var(--well); padding: 2px 8px; }
-  .call.error { border-color: var(--halt); }
-  .call .head { all: unset; display: flex; gap: 8px; align-items: baseline; width: 100%; cursor: pointer; padding: 4px 0; font: 12.5px/1.5 var(--mono); }
+  .calls { display: flex; flex-direction: column; }
+  .sum { all: unset; align-self: center; display: flex; gap: 4px; cursor: pointer; color: var(--ink-3); font-size: 12.5px; }
+  .sum:hover { color: var(--ink); }
+  .sum:focus-visible { outline: 2px solid var(--focus); }
+  .call .line { display: flex; gap: 8px; align-items: baseline; }
+  .call.error .mk { color: var(--halt); }
+  .call .head { all: unset; display: flex; gap: 8px; align-items: baseline; flex: 1; min-width: 0; cursor: pointer; padding: 2px 0; font: 12.5px/1.5 var(--mono); }
   .call .head:disabled { cursor: default; }
   .call .head:focus-visible { outline: 2px solid var(--focus); }
   .call .nm { font-weight: 600; flex: none; }
