@@ -130,11 +130,11 @@
   })));
 </script>
 
-<PageHead width="mid" title="Settings" sub="How many jobs run at once, how long xherd waits for you, git access, and the plugins it uses.">
-  {#snippet tabs()}<Tabs label="Settings" items={tabItems} current={tab} />{/snippet}
-</PageHead>
+<PageHead title="Settings" sub="How many jobs run at once, how long xherd waits for you, git access, and the plugins it uses." />
 
-<div class="stack mid">
+<div class="aview">
+<Tabs label="Settings" items={tabItems} current={tab} vertical />
+<div class="stack">
   {#if setup.config?.restartNeeded}
     <Callout tone="info">
       <div class="row">
@@ -290,6 +290,7 @@
   {#if setup.config && ready && ['general', 'remote', 'gates', 'notifications', 'plugins'].includes(tab)}
     <SaveBar {dirty} busy={saving} onsave={save} ondiscard={() => setup.config && fill(setup.config)} />
   {/if}
+</div>
 </div>
 
 <style>
