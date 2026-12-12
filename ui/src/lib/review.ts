@@ -26,6 +26,17 @@ export interface ReviewDecision {
   confirm: Finding[];
 }
 
+/** "1 finding stays unfixed (1 major)", or "" when nothing stays. */
+function staying(findings: Finding[]): string {
+  if (!findings.length) return '';
+  const serious = (['blocker', 'major'] as const)
+    .map((s) => [findings.filter((f) => f.severity === s).length, s] as const)
+    .filter(([n]) => n)
+    .map(([n, s]) => `${n} ${s}`)
+    .join(', ');
+  return `${plural(findings.length)} ${findings.length === 1 ? 'stays' : 'stay'} unfixed${serious ? ` (${serious})` : ''}`;
+}
+
 /** `findings` is null while loading; `next` is the label of the stage after the review. */
 export function reviewDecision({ findings, error, choices, next, fresh }: {
   findings: Finding[] | null;
@@ -43,19 +54,13 @@ export function reviewDecision({ findings, error, choices, next, fresh }: {
   const fix = chosen(findings, choices, 'fix').length;
   const unfixed = findings.filter((f) => !f.resolved);
   if (fix) {
-    const skipped = chosen(findings, choices, 'skip').length;
-    const rest = skipped ? ` ${plural(skipped)} ${skipped === 1 ? 'stays' : 'stay'} unfixed.` : '';
+    const skipped = staying(chosen(findings, choices, 'skip'));
+    const rest = skipped ? ` ${skipped}.` : '';
     const line = `Sends ${plural(fix)} to the agent; you come back to this gate when ${fix === 1 ? 'it is' : 'they are'} fixed.${rest}`;
     return { action: 'fix', label: `Fix ${plural(fix)}`, line, disabled: false, confirm: [] };
   }
-  const serious = (['blocker', 'major'] as const)
-    .map((s) => [unfixed.filter((f) => f.severity === s).length, s] as const)
-    .filter(([n]) => n)
-    .map(([n, s]) => `${n} ${s}`)
-    .join(', ');
-  const rest = unfixed.length
-    ? `; ${plural(unfixed.length)} ${unfixed.length === 1 ? 'stays' : 'stay'} unfixed${serious ? ` (${serious})` : ''}`
-    : '';
+  const left = staying(unfixed);
+  const rest = left ? `; ${left}` : '';
   const what = stage ? `Starts the ${stage} step${fresh ? ' in a fresh session' : ''}` : 'Approves the review';
   return {
     action: 'continue',

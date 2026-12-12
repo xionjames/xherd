@@ -41,6 +41,11 @@ describe('reviewDecision', () => {
     expect(d.line).toBe('Sends 1 finding to the agent; you come back to this gate when it is fixed. 1 finding stays unfixed.');
   });
 
+  it('counts the majors and blockers left unfixed beside the fixes (R3)', () => {
+    const d = decide([f('F01', 'major'), f('F02', 'blocker', { left: 'x' }), f('F03', 'minor')]);
+    expect(d.line).toBe('Sends 1 finding to the agent; you come back to this gate when it is fixed. 2 findings stay unfixed (1 blocker).');
+  });
+
   it('continues to the next stage when nothing is on fix (R2, R3)', () => {
     const d = decide([f('F01', 'major', { left: 'later' }), f('F02', 'minor'), f('F03', 'minor')]);
     expect(d).toMatchObject({ action: 'continue', label: 'Continue to ship', disabled: false });
