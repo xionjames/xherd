@@ -1530,6 +1530,15 @@ fn commit_changes(
             .as_array()
             .into_iter()
             .flatten()
+            // The daemon refuses a conflicted file: its markers would be committed.
+            .filter(|f| {
+                let conflicted = f["status"] == "conflicted";
+                if conflicted {
+                    let path = f["path"].as_str().unwrap_or("?");
+                    eprintln!("skipped, it has conflicts: {path}");
+                }
+                !conflicted
+            })
             .filter_map(|f| f["path"].as_str().map(str::to_string))
             .collect();
         if files.is_empty() {

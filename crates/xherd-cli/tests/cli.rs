@@ -971,6 +971,17 @@ fn commit_changes_lists_and_commits_the_users_edits() {
         serde_json::json!({"files": ["a b.svg", "c.md"], "subject": "Update art", "accept": false})
     );
 
+    // A conflicted file is left out of "all", and said so.
+    let mixed = r#"{"job":"feat","files":[{"path":"c.md","status":"added"},{"path":"x.md","status":"conflicted"}]}"#;
+    let (url, h) = canned_replies(&[("200 OK", mixed), ("200 OK", done)]);
+    let o = run(&url, &["commit-changes", "feat", "-m", "x"]);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("skipped, it has conflicts: x.md"));
+    assert_eq!(
+        body(&h.join().unwrap()[1])["files"],
+        serde_json::json!(["c.md"])
+    );
+
     // Chosen files go as given; a warning says how to accept it.
     let (url, h) = canned_server(
         "409 Conflict",
