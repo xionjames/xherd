@@ -1,7 +1,7 @@
 // Models per runtime (issue #112). Whether a runtime takes a model is in
 // `/state`; its suggestions (a fixed list, or what its list command prints)
 // come from `GET /runtimes/{name}/models`. Names stay free text.
-import { get } from './api';
+import { get, providerModels } from './api';
 import type { ModelSuggestion, PluginInfo, ProviderConnection, ProviderPreset } from './types';
 
 export const canChooseModel = (plugins: PluginInfo[] | undefined, runtime: string): boolean =>
@@ -39,6 +39,33 @@ export function modelList(runtime: string): Promise<ModelList> {
     p = get<ModelList>(`/runtimes/${encodeURIComponent(runtime)}/models`);
     lists.set(runtime, p);
     p.then((l) => { if (l.error) lists.delete(runtime); }, () => lists.delete(runtime));
+  }
+  return p;
+}
+
+/** A connection's model names for a runtime; `why` says why there are none (R-1524). */
+export type ConnectionModels = { models: ModelSuggestion[]; why: string };
+
+// One request per loaded connection and runtime: a reload of the connections asks again, and
+// so does a failed one.
+const connLists = new WeakMap<ProviderConnection, Map<string, Promise<ConnectionModels>>>();
+export function connectionModels(conn: ProviderConnection, runtime: string): Promise<ConnectionModels> {
+  const lists = connLists.get(conn) ?? new Map<string, Promise<ConnectionModels>>();
+  connLists.set(conn, lists);
+  let p = lists.get(runtime);
+  if (!p) {
+    p = providerModels(conn.name, runtime).then(
+      (a) => {
+        if (a.status !== 'ok') lists.delete(runtime);
+        const models = a.status === 'ok' ? a.models.map((id) => ({ id })) : [];
+        return { models, why: models.length ? '' : a.status === 'ok' ? 'the provider lists no usable model' : a.message };
+      },
+      (e: unknown) => {
+        lists.delete(runtime);
+        return { models: [], why: e instanceof Error ? e.message : String(e) };
+      },
+    );
+    lists.set(runtime, p);
   }
   return p;
 }

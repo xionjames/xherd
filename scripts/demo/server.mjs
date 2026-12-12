@@ -106,7 +106,7 @@ jobById['search-filters'].waiting = [PERM];
 const actionsView = (n) => { const a = ACTIONS[n] ?? []; return { actions: a, portBase: n === 'search-filters' ? 4400 : undefined, saveOffer: a.filter((x) => x.succeeded && x.source === 'job').map((x) => x.def.id), hasProfile: true }; };
 
 const plugins = [
-  { name: 'claude-code', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true, chat: true, slashCommands: ['/xherd:next', '/xherd:status', '/xherd:ask'] },
+  { name: 'claude-code', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true, chat: true, chooseModel: true, slashCommands: ['/xherd:next', '/xherd:status', '/xherd:ask'] },
   { name: 'opencode', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: false },
   { name: 'codex', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true },
   { name: 'github', kind: 'host', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true },
@@ -321,7 +321,9 @@ const srv = http.createServer((q, r) => {
       const c = providerConns.find((x) => x.name === decodeURIComponent(m[1]));
       if (c?.status !== 'ok') { r.statusCode = 422; return json(r, { code: 'provider_unavailable', error: `${m[1]} lacks a required value` }); }
       const answer = { status: 'ok', httpStatus: 200, message: 'the connection works (HTTP 200)' };
-      return setTimeout(() => json(r, m[2] === 'test' ? answer : { ...answer, models: ['anthropic/claude-sonnet-4', 'openai/gpt-5', 'qwen/qwen3-coder'], dropped: 0 }), 400);
+      const prefix = c.provider === 'openrouter' && url.searchParams.get('runtime') === 'opencode' ? 'openrouter/' : '';
+      const models = ['anthropic/claude-sonnet-4', 'openai/gpt-5', 'qwen/qwen3-coder'].map((id) => prefix + id);
+      return setTimeout(() => json(r, m[2] === 'test' ? answer : { ...answer, models, dropped: 0 }), 400);
     }
     if ((m = k.match(/^\/providers\/([^/]+)$/))) {
       const i = providerConns.findIndex((c) => c.name === decodeURIComponent(m[1]));

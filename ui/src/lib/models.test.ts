@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { canChooseModel, modelText, validModel } from './models';
-import type { PluginInfo } from './types';
+import { describe, expect, it, vi } from 'vitest';
+import { providerModels } from './api';
+import { canChooseModel, connectionModels, modelText, validModel } from './models';
+import type { PluginInfo, ProviderConnection, ProviderModels } from './types';
+
+vi.mock('./api', () => ({ get: vi.fn(), providerModels: vi.fn() }));
 
 describe('models', () => {
   it('accepts the names the daemon accepts', () => {
@@ -20,5 +23,26 @@ describe('models', () => {
     expect(modelText({ id: 'opus', label: 'Opus (latest)', tier: 'strong' })).toBe('Opus (latest) · strong');
     expect(modelText({ id: 'opencode/big-pickle' })).toBe('opencode/big-pickle');
     expect(modelText({ id: 'x', tier: 'fast' })).toBe('x · fast');
+  });
+  it("suggests a connection's models, asked once per runtime", async () => {
+    const ask = vi.mocked(providerModels).mockReset();
+    ask.mockResolvedValue({ status: 'ok', models: ['openrouter/a/b'], dropped: 0, message: 'fine' });
+    const conn = { name: 'or' } as ProviderConnection;
+    const want = { models: [{ id: 'openrouter/a/b' }], why: '' };
+    expect(await connectionModels(conn, 'opencode')).toEqual(want);
+    expect(await connectionModels(conn, 'opencode')).toEqual(want);
+    expect(ask.mock.calls).toEqual([['or', 'opencode']]);
+  });
+  it('says why there are no suggestions, and asks again after a failure', async () => {
+    const ask = vi.mocked(providerModels).mockReset();
+    const conn = { name: 'lab' } as ProviderConnection;
+    const answer = (status: ProviderModels['status'], message: string): ProviderModels => ({ status, models: [], dropped: 0, message });
+    ask.mockResolvedValueOnce(answer('key-refused', 'the key was refused (HTTP 401)'));
+    expect(await connectionModels(conn, 'codex')).toEqual({ models: [], why: 'the key was refused (HTTP 401)' });
+    ask.mockRejectedValueOnce(new Error('lab lacks a required value'));
+    expect(await connectionModels(conn, 'codex')).toEqual({ models: [], why: 'lab lacks a required value' });
+    ask.mockResolvedValueOnce(answer('ok', 'fine'));
+    expect(await connectionModels(conn, 'codex')).toEqual({ models: [], why: 'the provider lists no usable model' });
+    expect(ask).toHaveBeenCalledTimes(3);
   });
 });

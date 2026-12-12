@@ -41,7 +41,9 @@ export const providerUpdate = (name: string, provider: string, values: Record<st
   put<ProviderConnection>(`/providers/${encodeURIComponent(name)}`, { provider, values, secrets });
 export const providerDelete = (name: string) => del<{ ok: boolean }>(`/providers/${encodeURIComponent(name)}`);
 export const providerTest = (name: string) => post<ProviderTest>(`/providers/${encodeURIComponent(name)}/test`);
-export const providerModels = (name: string) => get<ProviderModels>(`/providers/${encodeURIComponent(name)}/models`);
+/** With a runtime, the names are the ones that runtime takes. */
+export const providerModels = (name: string, runtime?: string) =>
+  get<ProviderModels>(`/providers/${encodeURIComponent(name)}/models${runtime ? `?runtime=${encodeURIComponent(runtime)}` : ''}`);
 
 // Installing plugins from a git URL (the CLI's `xherd plugin`). Install and
 // update send back the digest the user saw in the preview.
