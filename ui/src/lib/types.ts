@@ -790,8 +790,8 @@ export interface StorageReport {
 }
 
 /** Model providers (R10): a plugin's fields and what it does for each runtime. Secrets come back as `{ set }` only (R4). */
-export interface ProviderField { id: string; label: string; secret: boolean; required: boolean; default: string | null }
-export interface ProviderRuntime { env: Record<string, string>; modelEnv: string[]; models: string[]; notes: string }
+export interface ProviderField { id: string; label: string; secret: boolean; required: boolean; default: string | null; url: boolean }
+export interface ProviderRuntime { env: Record<string, string>; modelEnv: string[]; args: string[]; jsonEnv: Record<string, unknown>; model: string; models: string[]; notes: string }
 export interface ProviderPreset { name: string; label: string; description: string; fields: ProviderField[]; runtimes: Record<string, ProviderRuntime> }
 export type ProviderStatus = 'ok' | 'missing-values' | 'provider-unavailable';
 export interface ProviderConnection {

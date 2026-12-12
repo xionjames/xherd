@@ -490,8 +490,9 @@ mod provider_builtins {
         let p = provider("openrouter");
         let v = values(&[("apiKey", "sk-or")]);
         let env = p
-            .render_env("claude-code", &v, Some("vendor/model"))
-            .unwrap();
+            .render("claude-code", &v, Some("vendor/model"), None)
+            .unwrap()
+            .env;
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("ANTHROPIC_BASE_URL"), Some("https://openrouter.ai/api"));
         assert_eq!(get("ANTHROPIC_AUTH_TOKEN"), Some("sk-or"));
@@ -502,7 +503,7 @@ mod provider_builtins {
                 Some("vendor/model")
             );
         }
-        let env = p.render_env("opencode", &v, Some("ignored")).unwrap();
+        let env = p.render("opencode", &v, Some("ignored"), None).unwrap().env;
         assert_eq!(
             env,
             [("OPENROUTER_API_KEY".to_string(), "sk-or".to_string())]
@@ -515,7 +516,7 @@ mod provider_builtins {
         let p = provider("custom-provider");
         assert_eq!(p.missing(&values(&[])), ["baseUrl", "apiKey"]);
         let v = values(&[("baseUrl", "http://localhost:4000"), ("apiKey", "k")]);
-        let env = p.render_env("opencode", &v, None).unwrap();
+        let env = p.render("opencode", &v, None, None).unwrap().env;
         assert_eq!(
             env,
             [
@@ -526,7 +527,7 @@ mod provider_builtins {
                 ),
             ]
         );
-        let env = p.render_env("claude-code", &v, None).unwrap();
+        let env = p.render("claude-code", &v, None, None).unwrap().env;
         assert!(env.contains(&("ANTHROPIC_BASE_URL".into(), "http://localhost:4000".into())));
         assert!(p.notes("opencode").contains("Not confirmed"));
     }

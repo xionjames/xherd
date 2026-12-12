@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::manifest::{Kind, Manifest};
 
@@ -30,6 +31,10 @@ pub struct Field {
     pub required: bool,
     #[serde(default)]
     pub default: Option<String>,
+    /// A URL: a trailing `/` is trimmed, a loopback host can be replaced, and
+    /// a user or password keeps it out of the arguments.
+    #[serde(default)]
+    pub url: bool,
 }
 
 /// What a provider does for one runtime (`data.runtimes.<runtime>`).
@@ -42,6 +47,17 @@ pub struct RuntimeEnv {
     /// Env names that get the agent's model, when one is set.
     #[serde(default)]
     pub model_env: Vec<String>,
+    /// Launch arguments with `{field}` placeholders; never a secret (R1).
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Env name → JSON whose keys and strings may hold `{field}` and
+    /// `{model}`; other braces stay.
+    #[serde(default)]
+    pub json_env: BTreeMap<String, Value>,
+    /// The model name the runtime is given, holding `{model}`; empty leaves
+    /// the name as it is. An entry with one needs a model.
+    #[serde(default)]
+    pub model: String,
     /// Model suggestions that replace the runtime's own (R9).
     #[serde(default)]
     pub models: Vec<String>,
@@ -57,6 +73,75 @@ pub struct Provider {
     pub fields: Vec<Field>,
     #[serde(default)]
     pub runtimes: BTreeMap<String, RuntimeEnv>,
+}
+
+/// What a connection gives one spawn of a runtime.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Rendered {
+    pub env: Vec<(String, String)>,
+    pub args: Vec<String>,
+    /// The name to give the runtime in place of the model, if it differs.
+    pub model: Option<String>,
+}
+
+const MODEL: &str = "{model}";
+
+/// The authority of `url`, as a range; the whole start when it has no scheme.
+fn authority(url: &str) -> std::ops::Range<usize> {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    let end = url[start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| start + i);
+    start..end
+}
+
+fn has_userinfo(url: &str) -> bool {
+    url[authority(url)].contains('@')
+}
+
+/// `url` with `alias` as its host when the host is exactly `localhost`,
+/// `127.0.0.1` or `[::1]` (R6). Scheme, user, port and path stay.
+pub fn replace_loopback(url: &str, alias: &str) -> String {
+    if !url.contains("://") {
+        return url.to_string();
+    }
+    let range = authority(url);
+    let auth = &url[range.clone()];
+    let host_at = auth.rfind('@').map_or(0, |i| i + 1);
+    let rest = &auth[host_at..];
+    let len = if rest.starts_with('[') {
+        rest.find(']').map_or(rest.len(), |i| i + 1)
+    } else {
+        rest.find(':').unwrap_or(rest.len())
+    };
+    if !matches!(&rest[..len], "localhost" | "127.0.0.1" | "[::1]") {
+        return url.to_string();
+    }
+    let from = range.start + host_at;
+    format!("{}{alias}{}", &url[..from], &url[from + len..])
+}
+
+/// `value` with `replace` applied to every string and key in it.
+fn map_strings(value: &Value, replace: &dyn Fn(&str) -> String) -> Value {
+    match value {
+        Value::String(s) => Value::String(replace(s)),
+        Value::Array(a) => Value::Array(a.iter().map(|v| map_strings(v, replace)).collect()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, v)| (replace(k), map_strings(v, replace)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn uses_model(value: &Value) -> bool {
+    match value {
+        Value::String(s) => s.contains(MODEL),
+        Value::Array(a) => a.iter().any(uses_model),
+        Value::Object(o) => o.iter().any(|(k, v)| k.contains(MODEL) || uses_model(v)),
+        _ => false,
+    }
 }
 
 fn check_env_name(name: &str) -> Result<(), String> {
@@ -78,7 +163,7 @@ impl Provider {
         if m.kind != Kind::Provider {
             return Err(format!("{} is not a provider", m.name));
         }
-        let p: Provider = serde_json::from_value(serde_json::Value::Object(m.data.clone()))
+        let p: Provider = serde_json::from_value(Value::Object(m.data.clone()))
             .map_err(|e| format!("data: {e}"))?;
         p.validate()?;
         Ok(p)
@@ -105,8 +190,7 @@ impl Provider {
                 return Err(format!("runtime name {runtime:?} is not valid"));
             }
             let at = |e: String| format!("runtimes.{runtime}: {e}");
-            for (name, value) in &r.env {
-                check_env_name(name).map_err(at)?;
+            let template = |name: &str, value: &str| {
                 for cap in PLACEHOLDER.captures_iter(value) {
                     if !ids.contains(&cap[1]) {
                         return Err(at(format!("{name}: unknown placeholder {{{}}}", &cap[1])));
@@ -115,10 +199,37 @@ impl Provider {
                 if PLACEHOLDER.replace_all(value, "").contains(['{', '}']) {
                     return Err(at(format!("{name}: unbalanced brace")));
                 }
+                Ok(())
+            };
+            for (name, value) in &r.env {
+                check_env_name(name).map_err(at)?;
+                template(name, value)?;
+            }
+            for arg in &r.args {
+                template("args", arg)?;
+                for cap in PLACEHOLDER.captures_iter(arg) {
+                    if self.fields.iter().any(|f| f.secret && f.id == cap[1]) {
+                        return Err(at(format!("args: {{{}}} is a secret", &cap[1])));
+                    }
+                }
+            }
+            for (name, value) in &r.json_env {
+                check_env_name(name).map_err(at)?;
+                if r.env.contains_key(name) {
+                    return Err(at(format!("{name} is in both env and jsonEnv")));
+                }
+                if r.model.is_empty() && uses_model(value) {
+                    return Err(at(format!("{name}: {MODEL} needs a model template")));
+                }
+            }
+            if !r.model.is_empty()
+                && (!r.model.contains(MODEL) || r.model.replace(MODEL, "").contains(['{', '}']))
+            {
+                return Err(at(format!("model must hold {MODEL} and no other braces")));
             }
             for name in &r.model_env {
                 check_env_name(name).map_err(at)?;
-                if r.env.contains_key(name) {
+                if r.env.contains_key(name) || r.json_env.contains_key(name) {
                     return Err(at(format!("{name} is in both env and modelEnv")));
                 }
             }
@@ -152,15 +263,25 @@ impl Provider {
             .collect()
     }
 
-    /// The environment for `runtime`: `env` with placeholders filled from
-    /// `values` (a field's default when it has none), then `model` under each
-    /// `modelEnv` name when set. The error never contains a value.
-    pub fn render_env(
+    /// Whether `runtime` cannot be launched without a model.
+    pub fn needs_model(&self, runtime: &str) -> bool {
+        self.runtimes
+            .get(runtime)
+            .is_some_and(|r| !r.model.is_empty())
+    }
+
+    /// What `runtime` is launched with: `env`, `jsonEnv` and `args` with
+    /// placeholders filled from `values` (a field's default when it has none),
+    /// `model` under each `modelEnv` name when set, and the model's name.
+    /// `host_alias` replaces a loopback host in URL fields (R6). The error
+    /// never contains a value.
+    pub fn render(
         &self,
         runtime: &str,
         values: &BTreeMap<String, String>,
         model: Option<&str>,
-    ) -> Result<Vec<(String, String)>, String> {
+        host_alias: Option<&str>,
+    ) -> Result<Rendered, String> {
         let r = self
             .runtimes
             .get(runtime)
@@ -168,32 +289,84 @@ impl Provider {
         if let Some(id) = self.missing(values).first() {
             return Err(format!("required value {id:?} is missing"));
         }
+        let model = model.filter(|m| !m.is_empty());
+        if model.is_none() && !r.model.is_empty() {
+            return Err("a model is required".into());
+        }
+        let field = |id: &str| self.fields.iter().find(|f| f.id == id);
         let value_of = |id: &str| -> String {
-            values
+            let value = values
                 .get(id)
                 .filter(|v| !v.is_empty())
-                .or_else(|| {
-                    self.fields
-                        .iter()
-                        .find(|f| f.id == id)
-                        .and_then(|f| f.default.as_ref())
-                })
+                .or_else(|| field(id).and_then(|f| f.default.as_ref()))
                 .cloned()
-                .unwrap_or_default()
+                .unwrap_or_default();
+            if !field(id).is_some_and(|f| f.url) {
+                return value;
+            }
+            let value = value.trim_end_matches('/');
+            match host_alias {
+                Some(alias) => replace_loopback(value, alias),
+                None => value.to_string(),
+            }
         };
-        let mut out = Vec::new();
-        for (name, template) in &r.env {
-            let v = PLACEHOLDER
+        let fill = |template: &str| {
+            PLACEHOLDER
                 .replace_all(template, |c: &regex::Captures| value_of(&c[1]))
-                .into_owned();
-            if v.contains('\0') {
+                .into_owned()
+        };
+        let mut out = Rendered::default();
+        for (name, template) in &r.env {
+            out.env.push((name.clone(), fill(template)));
+        }
+        for (name, template) in &r.json_env {
+            // One pass, so a value that holds braces is not expanded again.
+            let json = map_strings(template, &|s| {
+                PLACEHOLDER
+                    .replace_all(s, |c: &regex::Captures| match model {
+                        Some(model) if &c[0] == MODEL => model.to_string(),
+                        _ if field(&c[1]).is_some() => value_of(&c[1]),
+                        _ => c[0].to_string(),
+                    })
+                    .into_owned()
+            });
+            // JSON writes a NUL as `\u0000`, so look before serializing.
+            let nul = std::cell::Cell::new(false);
+            map_strings(&json, &|s| {
+                nul.set(nul.get() || s.contains('\0'));
+                String::new()
+            });
+            if nul.get() {
                 return Err(format!("{name}: a value contains a NUL byte"));
             }
-            out.push((name.clone(), v));
+            out.env.push((name.clone(), json.to_string()));
         }
-        if let Some(model) = model.filter(|m| !m.is_empty()) {
+        if let Some((name, _)) = out.env.iter().find(|(_, v)| v.contains('\0')) {
+            return Err(format!("{name}: a value contains a NUL byte"));
+        }
+        for template in &r.args {
+            for cap in PLACEHOLDER.captures_iter(template) {
+                let id = &cap[1];
+                let value = value_of(id);
+                if value.contains(|c: char| c == '"' || c == '\\' || c.is_control()) {
+                    return Err(format!(
+                        "value {id:?} cannot go into an argument: it has a quote, a backslash or a control character"
+                    ));
+                }
+                if field(id).is_some_and(|f| f.url) && has_userinfo(&value) {
+                    return Err(format!(
+                        "value {id:?} cannot go into an argument: the URL has a user or password"
+                    ));
+                }
+            }
+            out.args.push(fill(template));
+        }
+        if let Some(model) = model {
             for name in &r.model_env {
-                out.push((name.clone(), model.to_string()));
+                out.env.push((name.clone(), model.to_string()));
+            }
+            if !r.model.is_empty() {
+                out.model = Some(r.model.replace(MODEL, model));
             }
         }
         Ok(out)
@@ -318,7 +491,7 @@ mod tests {
     fn render_env_fills_placeholders_defaults_and_the_model() {
         let p = provider(GOOD);
         let v = values(&[("apiKey", "sk-1")]);
-        let env = p.render_env("claude-code", &v, None).unwrap();
+        let env = p.render("claude-code", &v, None, None).unwrap().env;
         assert_eq!(
             env,
             [
@@ -331,16 +504,18 @@ mod tests {
             ]
         );
         let env = p
-            .render_env(
+            .render(
                 "claude-code",
                 &values(&[("apiKey", "k"), ("baseUrl", "http://h")]),
                 Some("m/x"),
+                None,
             )
-            .unwrap();
+            .unwrap()
+            .env;
         assert!(env.contains(&("ANTHROPIC_BASE_URL".into(), "http://h".into())));
         assert!(env.contains(&("ANTHROPIC_DEFAULT_SONNET_MODEL".into(), "m/x".into())));
         assert!(env.contains(&("ANTHROPIC_DEFAULT_OPUS_MODEL".into(), "m/x".into())));
-        let none = p.render_env("claude-code", &v, Some("")).unwrap();
+        let none = p.render("claude-code", &v, Some(""), None).unwrap().env;
         assert!(!none.iter().any(|(k, _)| k.ends_with("_MODEL")));
     }
 
@@ -349,16 +524,134 @@ mod tests {
         let p = provider(GOOD);
         assert_eq!(p.missing(&values(&[])), ["apiKey"]);
         assert!(p.missing(&values(&[("apiKey", "k")])).is_empty());
-        let e = p.render_env("claude-code", &values(&[]), None).unwrap_err();
+        let e = p
+            .render("claude-code", &values(&[]), None, None)
+            .unwrap_err();
         assert!(e.contains("apiKey"));
         let e = p
-            .render_env("opencode", &values(&[("apiKey", "SECRET")]), None)
+            .render("opencode", &values(&[("apiKey", "SECRET")]), None, None)
             .unwrap_err();
         assert!(e.contains("opencode") && !e.contains("SECRET"));
         let e = p
-            .render_env("claude-code", &values(&[("apiKey", "SECRET\0")]), None)
+            .render(
+                "claude-code",
+                &values(&[("apiKey", "SECRET\0")]),
+                None,
+                None,
+            )
             .unwrap_err();
         assert!(e.contains("NUL") && !e.contains("SECRET"));
+    }
+
+    const FULL: &str = r#"{
+        "fields": [
+            {"id": "apiKey", "secret": true},
+            {"id": "baseUrl", "url": true, "default": "http://localhost:11434/"}
+        ],
+        "runtimes": {
+            "codex": {
+                "env": {"LLM_PROVIDER_API_KEY": "{apiKey}"},
+                "args": ["-c", "model_providers.x.base_url=\"{baseUrl}/v1\""]
+            },
+            "opencode": {
+                "jsonEnv": {"LLM_PROVIDER_CONFIG": {"x": {
+                    "options": {"baseURL": "{baseUrl}", "apiKey": "{env:KEY}", "raw": "{apiKey}"},
+                    "models": {"{model}": {}}
+                }}},
+                "model": "x/{model}"
+            }
+        }
+    }"#;
+
+    #[test]
+    fn args_and_json_env_are_rendered() {
+        let p = provider(FULL);
+        let v = values(&[("apiKey", "sk-1")]);
+        let r = p.render("codex", &v, Some("m"), None).unwrap();
+        assert_eq!(
+            r.args,
+            [
+                "-c",
+                "model_providers.x.base_url=\"http://localhost:11434/v1\""
+            ]
+        );
+        assert_eq!(r.env, [("LLM_PROVIDER_API_KEY".into(), "sk-1".into())]);
+        assert_eq!(r.model, None);
+        assert!(!p.needs_model("codex"));
+
+        // A value with quotes, braces or placeholders is escaped, not expanded.
+        let v = values(&[("apiKey", "a\"b\\{model}")]);
+        let r = p
+            .render("opencode", &v, Some("q\"/m"), Some("h.internal"))
+            .unwrap();
+        assert!(p.needs_model("opencode"));
+        assert_eq!(r.model.as_deref(), Some("x/q\"/m"));
+        let json: Value = serde_json::from_str(&r.env[0].1).unwrap();
+        assert_eq!(json["x"]["options"]["baseURL"], "http://h.internal:11434");
+        assert_eq!(json["x"]["options"]["apiKey"], "{env:KEY}");
+        assert_eq!(json["x"]["options"]["raw"], "a\"b\\{model}");
+        assert!(json["x"]["models"]["q\"/m"].is_object());
+
+        let e = p.render("opencode", &v, Some(""), None).unwrap_err();
+        assert!(e.contains("model is required"), "{e}");
+        let v = values(&[("apiKey", "SECRET\0")]);
+        let e = p.render("opencode", &v, Some("m"), None).unwrap_err();
+        assert!(e.contains("NUL") && !e.contains("SECRET"), "{e}");
+    }
+
+    #[test]
+    fn unsafe_argument_values_are_refused_without_echoing_them() {
+        let p = provider(FULL);
+        for url in [
+            "http://SECRET\"x",
+            "http://SECRET\\x",
+            "http://SECRET\nx",
+            "http://SECRET:pw@h/v1",
+            "SECRET@h",
+        ] {
+            let v = values(&[("baseUrl", url)]);
+            let e = p.render("codex", &v, None, None).unwrap_err();
+            assert!(e.contains("baseUrl") && !e.contains("SECRET"), "{e}");
+        }
+        // An `@` after the host is not a user.
+        let v = values(&[("baseUrl", "http://h/a@b")]);
+        assert!(p.render("codex", &v, None, None).is_ok());
+    }
+
+    #[test]
+    fn only_a_loopback_host_is_replaced() {
+        let to = |url: &str| replace_loopback(url, "alias");
+        assert_eq!(to("http://localhost:11434/v1"), "http://alias:11434/v1");
+        assert_eq!(to("https://127.0.0.1"), "https://alias");
+        assert_eq!(to("http://[::1]:80/a?b"), "http://alias:80/a?b");
+        assert_eq!(to("http://u:p@localhost/x"), "http://u:p@alias/x");
+        for same in [
+            "http://127.0.0.2:1",
+            "http://localhost.example",
+            "http://example.com/localhost",
+            "http://localhost@example.com",
+            "localhost:11434",
+        ] {
+            assert_eq!(to(same), same);
+        }
+    }
+
+    #[test]
+    fn manifests_with_bad_args_json_env_or_model_are_refused() {
+        let bad = |entry: &str| {
+            manifest(&format!(
+                r#"{{"fields": [{{"id": "k", "secret": true}}], "runtimes": {{"x": {entry}}}}}"#
+            ))
+            .unwrap_err()
+        };
+        assert!(bad(r#"{"args": ["--key={k}"]}"#).contains("secret"));
+        assert!(bad(r#"{"args": ["{nope}"]}"#).contains("unknown placeholder"));
+        assert!(bad(r#"{"jsonEnv": {"PATH": {}}}"#).contains("reserved"));
+        assert!(bad(r#"{"env": {"A": ""}, "jsonEnv": {"A": {}}}"#).contains("both"));
+        assert!(bad(r#"{"modelEnv": ["A"], "jsonEnv": {"A": {}}}"#).contains("both"));
+        assert!(bad(r#"{"jsonEnv": {"A": {"{model}": 1}}}"#).contains("model template"));
+        assert!(bad(r#"{"model": "x"}"#).contains("must hold"));
+        assert!(bad(r#"{"model": "{k}/{model}"}"#).contains("must hold"));
     }
 
     #[test]

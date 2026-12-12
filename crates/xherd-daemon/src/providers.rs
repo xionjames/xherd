@@ -483,7 +483,8 @@ impl ProviderEnv {
         let secrets =
             Secrets::load(&self.paths.secrets()).unwrap_or_else(|_| (*self.secrets).clone());
         values.extend(secrets.connection_secrets(name));
-        p.render_env(runtime, &values, model)
+        p.render(runtime, &values, model, None)
+            .map(|r| r.env)
             .map_err(|e| err("provider_unavailable", format!("{name}: {e}")))
     }
 
