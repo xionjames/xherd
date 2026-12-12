@@ -2,6 +2,7 @@
   // The full-width band shown when the agent waits on the human: what to
   // decide, why it is held, and the decision controls.
   import Icon from './Icon.svelte';
+  import Dialog from './Dialog.svelte';
   import type { Job, FlowInfo, GitFinding } from '../lib/types';
   import { get, post } from '../lib/api';
   import { app, upsertJob } from '../lib/store.svelte';
@@ -73,6 +74,10 @@
     next: nextStage && stageLabel(nextStage),
     fresh,
   }) : undefined);
+  // Continuing with a major or blocker unfixed is confirmed first. Holds the
+  // job and round it was asked for, so the question never carries over.
+  let asked = $state('');
+  const asking = $derived(asked === `${agentId}|${key}` && decision?.action === 'continue' && !decision.disabled);
   const answering = $derived(!g || g.kind === 'question');
   // Triage (R6, R10): an `auto` job's flow is chosen by confirming the agent's
   // pick (flow-pick gate) or, on its question, by picking one here.
@@ -163,7 +168,12 @@
   }
   function decide() {
     if (decision?.action === 'fix') requestChanges('Could not send the findings');
+    else if (decision?.confirm.length) asked = `${agentId}|${key}`;
     else approve();
+  }
+  function confirmContinue() {
+    asked = '';
+    approve();
   }
 
   function approve() {
@@ -263,3 +273,16 @@
     </div>
   {/if}
 </section>
+
+{#if asking && decision}
+  <Dialog title="{decision.label} with findings unfixed?" onclose={() => (asked = '')}>
+    <p>These stay unfixed:</p>
+    <ul>
+      {#each decision.confirm as f (f.id)}<li><span class="mono">{f.id}</span> ({f.severity}) {f.title}</li>{/each}
+    </ul>
+    {#snippet actions()}
+      <button class="btn ghost" onclick={() => (asked = '')}>Cancel</button>
+      <button class="btn gate" disabled={busy} onclick={confirmContinue}>{decision.label}</button>
+    {/snippet}
+  </Dialog>
+{/if}
