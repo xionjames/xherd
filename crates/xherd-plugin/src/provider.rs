@@ -16,6 +16,7 @@ static FIELD_ID: LazyLock<Regex> =
 static ENV_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z_][A-Z0-9_]*$").unwrap());
 static RUNTIME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]{0,63}$").unwrap());
+static HEADER_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]+$").unwrap());
 static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([^{}]*)\}").unwrap());
 
 /// One value a connection holds (`data.fields`).
@@ -65,6 +66,46 @@ pub struct RuntimeEnv {
     /// Shown in the agent form (R9).
     #[serde(default)]
     pub notes: String,
+    /// A listed model id in the form this runtime expects, holding `{model}`;
+    /// empty leaves the id as it is (R-1520).
+    #[serde(default)]
+    pub suggest: String,
+}
+
+/// How to test a connection and list its models (`data.api`, R-1518): `GET`
+/// requests as data, no command.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Api {
+    /// Header name → value with `{field}` placeholders, sent with each request.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// URL of a request that only checks the connection; without one the
+    /// `models` requests are the test.
+    #[serde(default)]
+    pub test: Option<String>,
+    /// Requests that list models, in order.
+    pub models: Vec<ModelSource>,
+}
+
+/// One request that lists models, and where the ids are in its answer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelSource {
+    /// URL with `{field}` placeholders.
+    pub url: String,
+    /// JSON pointer to the array of entries.
+    pub items: String,
+    /// The key of each entry that holds the id.
+    pub id: String,
+}
+
+/// The requests of one connection, filled in. Holds secrets: never log it.
+#[derive(Clone, PartialEq)]
+pub struct ApiRequests {
+    pub headers: Vec<(String, String)>,
+    pub test: Option<String>,
+    pub models: Vec<ModelSource>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -74,6 +115,8 @@ pub struct Provider {
     pub fields: Vec<Field>,
     #[serde(default)]
     pub runtimes: BTreeMap<String, RuntimeEnv>,
+    #[serde(default)]
+    pub api: Option<Api>,
 }
 
 /// What a connection gives one spawn of a runtime.
@@ -86,6 +129,11 @@ pub struct Rendered {
 }
 
 const MODEL: &str = "{model}";
+
+/// Whether `template` holds `{model}` and no other braces.
+fn is_model_template(template: &str) -> bool {
+    template.contains(MODEL) && !template.replace(MODEL, "").contains(['{', '}'])
+}
 
 /// The authority of `url`, as a range; the whole start when it has no scheme.
 fn authority(url: &str) -> std::ops::Range<usize> {
@@ -193,17 +241,7 @@ impl Provider {
                 return Err(format!("runtime name {runtime:?} is not valid"));
             }
             let at = |e: String| format!("runtimes.{runtime}: {e}");
-            let template = |name: &str, value: &str| {
-                for cap in PLACEHOLDER.captures_iter(value) {
-                    if !ids.contains(&cap[1]) {
-                        return Err(at(format!("{name}: unknown placeholder {{{}}}", &cap[1])));
-                    }
-                }
-                if PLACEHOLDER.replace_all(value, "").contains(['{', '}']) {
-                    return Err(at(format!("{name}: unbalanced brace")));
-                }
-                Ok(())
-            };
+            let template = |name: &str, value: &str| self.check_template(name, value).map_err(at);
             for (name, value) in &r.env {
                 check_env_name(name).map_err(at)?;
                 template(name, value)?;
@@ -225,10 +263,10 @@ impl Provider {
                     return Err(at(format!("{name}: {MODEL} needs a model template")));
                 }
             }
-            if !r.model.is_empty()
-                && (!r.model.contains(MODEL) || r.model.replace(MODEL, "").contains(['{', '}']))
-            {
-                return Err(at(format!("model must hold {MODEL} and no other braces")));
+            for (name, value) in [("model", &r.model), ("suggest", &r.suggest)] {
+                if !value.is_empty() && !is_model_template(value) {
+                    return Err(at(format!("{name} must hold {MODEL} and no other braces")));
+                }
             }
             for name in &r.model_env {
                 check_env_name(name).map_err(at)?;
@@ -237,7 +275,168 @@ impl Provider {
                 }
             }
         }
+        match &self.api {
+            Some(api) => self.check_api(api).map_err(|e| format!("api: {e}")),
+            None => Ok(()),
+        }
+    }
+
+    /// `value` names only declared fields, with balanced braces.
+    fn check_template(&self, name: &str, value: &str) -> Result<(), String> {
+        for cap in PLACEHOLDER.captures_iter(value) {
+            if self.field(&cap[1]).is_none() {
+                return Err(format!("{name}: unknown placeholder {{{}}}", &cap[1]));
+            }
+        }
+        if PLACEHOLDER.replace_all(value, "").contains(['{', '}']) {
+            return Err(format!("{name}: unbalanced brace"));
+        }
         Ok(())
+    }
+
+    /// R-1521: a secret goes only in a header, and only to an HTTP URL.
+    fn check_api(&self, api: &Api) -> Result<(), String> {
+        for (name, value) in &api.headers {
+            if !HEADER_NAME.is_match(name) {
+                return Err(format!("header name {name:?} is not valid"));
+            }
+            self.check_template(name, value)?;
+        }
+        if api.models.is_empty() {
+            return Err("models is empty".into());
+        }
+        for source in &api.models {
+            if !(source.items.is_empty() || source.items.starts_with('/')) {
+                return Err("items must be a JSON pointer".into());
+            }
+            if source.id.is_empty() {
+                return Err("id is empty".into());
+            }
+        }
+        for url in api.models.iter().map(|m| &m.url).chain(&api.test) {
+            self.check_template("url", url)?;
+            let from_field = PLACEHOLDER.captures(url).is_some_and(|c| {
+                c.get(0).is_some_and(|m| m.start() == 0) && self.field(&c[1]).is_some_and(|f| f.url)
+            });
+            if !(from_field || url.starts_with("https://") || url.starts_with("http://")) {
+                return Err(
+                    "a url starts with https://, http:// or the {field} of a url field".into(),
+                );
+            }
+            for cap in PLACEHOLDER.captures_iter(url) {
+                if self.field(&cap[1]).is_some_and(|f| f.secret) {
+                    return Err(format!("url: {{{}}} is a secret", &cap[1]));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn field(&self, id: &str) -> Option<&Field> {
+        self.fields.iter().find(|f| f.id == id)
+    }
+
+    /// The value a placeholder gets: the connection's, else the field's default.
+    /// A URL field loses a trailing `/`, and `host_alias` replaces a loopback
+    /// host in it (R6).
+    fn value_of(
+        &self,
+        values: &BTreeMap<String, String>,
+        host_alias: Option<&str>,
+        id: &str,
+    ) -> String {
+        let value = values
+            .get(id)
+            .filter(|v| !v.is_empty())
+            .or_else(|| self.field(id).and_then(|f| f.default.as_ref()))
+            .cloned()
+            .unwrap_or_default();
+        if !self.field(id).is_some_and(|f| f.url) {
+            return value;
+        }
+        let value = value.trim_end_matches('/');
+        match host_alias {
+            Some(alias) => replace_loopback(value, alias),
+            None => value.to_string(),
+        }
+    }
+
+    /// The requests that test a connection and list its models (R-1518), or
+    /// `None` when the provider declares none. The error never contains a value.
+    pub fn api_requests(
+        &self,
+        values: &BTreeMap<String, String>,
+        host_alias: Option<&str>,
+    ) -> Result<Option<ApiRequests>, String> {
+        let Some(api) = &self.api else {
+            return Ok(None);
+        };
+        if let Some(id) = self.missing(values).first() {
+            return Err(format!("required value {id:?} is missing"));
+        }
+        let fill = |template: &str| {
+            PLACEHOLDER
+                .replace_all(template, |c: &regex::Captures| {
+                    self.value_of(values, host_alias, &c[1])
+                })
+                .into_owned()
+        };
+        let url = |template: &str| {
+            for cap in PLACEHOLDER.captures_iter(template) {
+                let id = &cap[1];
+                if self.field(id).is_some_and(|f| f.url) {
+                    continue;
+                }
+                // Anything else, such as a region, must not change the host.
+                let value = self.value_of(values, host_alias, id);
+                if value.is_empty() || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                {
+                    return Err(format!(
+                        "value {id:?} cannot go into a URL: letters, digits and - only"
+                    ));
+                }
+            }
+            Ok(fill(template))
+        };
+        let mut headers = Vec::new();
+        for (name, template) in &api.headers {
+            let value = fill(template);
+            if value.contains(char::is_control) {
+                return Err(format!(
+                    "header {name}: a value contains a control character"
+                ));
+            }
+            headers.push((name.clone(), value));
+        }
+        let mut models = Vec::new();
+        for source in &api.models {
+            models.push(ModelSource {
+                url: url(&source.url)?,
+                ..source.clone()
+            });
+        }
+        Ok(Some(ApiRequests {
+            headers,
+            test: api.test.as_deref().map(url).transpose()?,
+            models,
+        }))
+    }
+
+    /// A listed `id` as `runtime` expects it (R-1520), or `None` when that is
+    /// not a valid model name (R-1521): the answer is untrusted.
+    pub fn suggested(&self, runtime: Option<&str>, id: &str) -> Option<String> {
+        if id.is_empty() {
+            return None;
+        }
+        let suggest = runtime
+            .and_then(|r| self.runtimes.get(r))
+            .map_or("", |r| r.suggest.as_str());
+        let name = if suggest.is_empty() {
+            id.to_string()
+        } else {
+            suggest.replace(MODEL, id)
+        };
+        xherd_core::model::clean(&name).ok().flatten()
     }
 
     /// Whether the provider has an entry for `runtime` (R1).
@@ -296,23 +495,7 @@ impl Provider {
         if model.is_none() && !r.model.is_empty() {
             return Err("a model is required".into());
         }
-        let field = |id: &str| self.fields.iter().find(|f| f.id == id);
-        let value_of = |id: &str| -> String {
-            let value = values
-                .get(id)
-                .filter(|v| !v.is_empty())
-                .or_else(|| field(id).and_then(|f| f.default.as_ref()))
-                .cloned()
-                .unwrap_or_default();
-            if !field(id).is_some_and(|f| f.url) {
-                return value;
-            }
-            let value = value.trim_end_matches('/');
-            match host_alias {
-                Some(alias) => replace_loopback(value, alias),
-                None => value.to_string(),
-            }
-        };
+        let value_of = |id: &str| self.value_of(values, host_alias, id);
         let fill = |template: &str| {
             PLACEHOLDER
                 .replace_all(template, |c: &regex::Captures| value_of(&c[1]))
@@ -328,7 +511,7 @@ impl Provider {
                 PLACEHOLDER
                     .replace_all(s, |c: &regex::Captures| match model {
                         Some(model) if &c[0] == MODEL => model.to_string(),
-                        _ if field(&c[1]).is_some() => value_of(&c[1]),
+                        _ if self.field(&c[1]).is_some() => value_of(&c[1]),
                         _ => c[0].to_string(),
                     })
                     .into_owned()
@@ -356,7 +539,7 @@ impl Provider {
                         "value {id:?} cannot go into an argument: it has a quote, a backslash or a control character"
                     ));
                 }
-                if field(id).is_some_and(|f| f.url) && has_userinfo(&value) {
+                if self.field(id).is_some_and(|f| f.url) && has_userinfo(&value) {
                     return Err(format!(
                         "value {id:?} cannot go into an argument: the URL has an @ (a user or password)"
                     ));
@@ -374,6 +557,18 @@ impl Provider {
         }
         Ok(out)
     }
+}
+
+/// The ids in the answer to a `source` request, or `None` when its `items`
+/// is not an array. An entry without a text id is left out.
+pub fn model_ids(body: &Value, source: &ModelSource) -> Option<Vec<String>> {
+    let items = body.pointer(&source.items)?.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|item| item.get(&source.id)?.as_str().map(str::to_string))
+            .collect(),
+    )
 }
 
 /// `NAME='value'` lines for a launcher to source with `set -a; .`. Single
@@ -656,6 +851,117 @@ mod tests {
         assert!(bad(r#"{"jsonEnv": {"A": {"{model}": 1}}}"#).contains("model template"));
         assert!(bad(r#"{"model": "x"}"#).contains("must hold"));
         assert!(bad(r#"{"model": "{k}/{model}"}"#).contains("must hold"));
+    }
+
+    const API: &str = r#"{
+        "fields": [
+            {"id": "apiKey", "secret": true, "required": true},
+            {"id": "baseUrl", "url": true, "default": "http://localhost:4000/"},
+            {"id": "region"}
+        ],
+        "runtimes": {"opencode": {"suggest": "acme/{model}"}, "codex": {}},
+        "api": {
+            "headers": {"Authorization": "Bearer {apiKey}"},
+            "test": "{baseUrl}/v1/key",
+            "models": [
+                {"url": "{baseUrl}/v1/models", "items": "/data", "id": "id"},
+                {"url": "https://x.{region}.example/m", "items": "", "id": "name"}
+            ]
+        }
+    }"#;
+
+    #[test]
+    fn api_requests_are_filled_from_the_connection() {
+        let p = provider(API);
+        let v = values(&[("apiKey", "sk-1"), ("region", "eu-1")]);
+        let r = p.api_requests(&v, Some("h.internal")).unwrap().unwrap();
+        assert_eq!(r.headers, [("Authorization".into(), "Bearer sk-1".into())]);
+        assert_eq!(r.test.as_deref(), Some("http://h.internal:4000/v1/key"));
+        let urls: Vec<&str> = r.models.iter().map(|m| m.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "http://h.internal:4000/v1/models",
+                "https://x.eu-1.example/m"
+            ]
+        );
+        assert!(
+            provider(GOOD)
+                .api_requests(&v, None)
+                .is_ok_and(|r| r.is_none())
+        );
+    }
+
+    #[test]
+    fn api_requests_refuse_bad_values_without_echoing_them() {
+        let p = provider(API);
+        for (key, region) in [
+            ("SECRET\nx", "eu"),
+            ("SECRET", ""),
+            ("SECRET", "SECRET.evil.test/"),
+            ("SECRET", "a@SECRET"),
+            ("", "eu"),
+        ] {
+            let v = values(&[("apiKey", key), ("region", region)]);
+            let e = p.api_requests(&v, None).err().unwrap();
+            assert!(!e.contains("SECRET"), "{e}");
+        }
+    }
+
+    #[test]
+    fn bad_api_declarations_and_suggest_are_refused() {
+        let bad = |runtime: &str, api: &str| {
+            manifest(&format!(
+                r#"{{"fields": [{{"id": "k", "secret": true}}, {{"id": "u", "url": true}}, {{"id": "r"}}],
+                    "runtimes": {{"x": {runtime}}}, "api": {api}}}"#
+            ))
+            .unwrap_err()
+        };
+        let source = |url: &str, items: &str, id: &str| {
+            format!(r#"{{"models": [{{"url": "{url}", "items": "{items}", "id": "{id}"}}]}}"#)
+        };
+        let url = |url: &str| bad("{}", &source(url, "", "id"));
+        assert!(url("ftp://h").contains("starts with"));
+        assert!(url("{r}/v1").contains("starts with"));
+        assert!(url("x{u}/v1").contains("starts with"));
+        assert!(url("https://h/{k}").contains("secret"));
+        assert!(url("https://h/{nope}").contains("unknown placeholder"));
+        assert!(url("https://h/{r").contains("unbalanced"));
+        assert!(bad("{}", r#"{"models": []}"#).contains("empty"));
+        assert!(bad("{}", &source("{u}", "data", "id")).contains("pointer"));
+        assert!(bad("{}", &source("{u}", "", "")).contains("id is empty"));
+        let good = source("{u}", "", "id");
+        assert!(bad(r#"{"suggest": "x"}"#, &good).contains("suggest must hold"));
+        assert!(bad(r#"{"suggest": "{k}/{model}"}"#, &good).contains("suggest must hold"));
+        let headers = r#"{"headers": {"A B": ""}, "models": []}"#;
+        assert!(bad("{}", headers).contains("header name"));
+        let test = r#"{"test": "ftp://h", "models": [{"url": "{u}", "items": "", "id": "id"}]}"#;
+        assert!(bad("{}", test).contains("starts with"));
+    }
+
+    #[test]
+    fn listed_ids_are_read_and_invalid_names_dropped() {
+        let p = provider(API);
+        let source = ModelSource {
+            url: String::new(),
+            items: "/data".into(),
+            id: "id".into(),
+        };
+        let body = serde_json::json!({"data": [{"id": "a/b"}, {"id": 1}, {}, {"id": "no good"}]});
+        assert_eq!(model_ids(&body, &source).unwrap(), ["a/b", "no good"]);
+        assert_eq!(model_ids(&serde_json::json!({"data": {}}), &source), None);
+        assert_eq!(model_ids(&serde_json::json!({}), &source), None);
+
+        assert_eq!(
+            p.suggested(Some("opencode"), "a/b").as_deref(),
+            Some("acme/a/b")
+        );
+        assert_eq!(p.suggested(Some("codex"), "a/b").as_deref(), Some("a/b"));
+        assert_eq!(p.suggested(None, "a/b").as_deref(), Some("a/b"));
+        for bad in ["", "no good", "-x", "$(id)"] {
+            assert_eq!(p.suggested(None, bad), None, "{bad}");
+        }
+        assert_eq!(p.suggested(Some("opencode"), ""), None);
     }
 
     #[test]
