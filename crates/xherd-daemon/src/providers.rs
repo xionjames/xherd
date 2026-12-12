@@ -4,6 +4,7 @@
 //! write-only: no view, log or error carries one.
 
 use std::collections::BTreeMap;
+use std::net::ToSocketAddrs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -403,7 +404,13 @@ impl Daemon {
 
     /// What the actors read a connection's env through (R7).
     pub fn provider_env(&self) -> ProviderEnv {
-        ProviderEnv::new(&self.paths, &self.config, &self.secrets, &self.plugins)
+        ProviderEnv::new(
+            &self.paths,
+            &self.config,
+            &self.secrets,
+            &self.plugins,
+            self.sandbox,
+        )
     }
 }
 
@@ -437,6 +444,9 @@ pub struct ProviderEnv {
     config: Arc<Config>,
     secrets: Arc<Secrets>,
     plugins: Arc<Registry>,
+    /// The daemon runs in the xherd container, where a loopback URL does not
+    /// reach the user's machine (R6).
+    container: bool,
 }
 
 impl ProviderEnv {
@@ -445,12 +455,14 @@ impl ProviderEnv {
         config: &Arc<Config>,
         secrets: &Arc<Secrets>,
         plugins: &Arc<Registry>,
+        container: bool,
     ) -> Self {
         Self {
             paths: paths.clone(),
             config: config.clone(),
             secrets: secrets.clone(),
             plugins: plugins.clone(),
+            container,
         }
     }
 
@@ -488,7 +500,7 @@ impl ProviderEnv {
         runtime: &str,
         model: Option<&str>,
     ) -> Result<Vec<(String, String)>, ActionError> {
-        self.render(name, runtime, model).map(|r| r.env)
+        self.render(name, runtime, model, None).map(|r| r.env)
     }
 
     fn render(
@@ -496,6 +508,7 @@ impl ProviderEnv {
         name: &str,
         runtime: &str,
         model: Option<&str>,
+        host_alias: Option<&str>,
     ) -> Result<Rendered, ActionError> {
         self.check(name, runtime)
             .map_err(|e| err("provider_unavailable", e.message))?;
@@ -506,7 +519,7 @@ impl ProviderEnv {
         let secrets =
             Secrets::load(&self.paths.secrets()).unwrap_or_else(|_| (*self.secrets).clone());
         values.extend(secrets.connection_secrets(name));
-        p.render(runtime, &values, model, None)
+        p.render(runtime, &values, model, host_alias)
             .map_err(|e| err("provider_unavailable", format!("{name}: {e}")))
     }
 
@@ -554,7 +567,8 @@ impl ProviderEnv {
             let _ = xherd_core::runner::remove_file(&file, dir).await;
             return Ok(Parts::default());
         };
-        let rendered = self.render(name, runtime, model)?;
+        let alias = host_alias(self.container, || (HOST_ALIAS, 0).to_socket_addrs().is_ok()).await;
+        let rendered = self.render(name, runtime, model, alias)?;
         let text = xherd_plugin::provider::env_file_text(&rendered.env);
         // The error text is the io kind, never the content.
         let io = |e: std::io::Error| err("provider_unavailable", format!("{name}: env file: {e}"));
@@ -587,5 +601,35 @@ impl ProviderEnv {
     }
 }
 
+/// The name the container reaches the user's machine by.
+const HOST_ALIAS: &str = "host.docker.internal";
+
+/// The name that replaces a loopback host in a connection's URLs (R6):
+/// `HOST_ALIAS`, only in the container and only when `resolves` says it
+/// resolves there. `resolves` blocks and is not run outside the container.
+async fn host_alias(
+    container: bool,
+    resolves: impl FnOnce() -> bool + Send + 'static,
+) -> Option<&'static str> {
+    if !container {
+        return None;
+    }
+    let found = tokio::task::spawn_blocking(resolves).await;
+    found.unwrap_or(false).then_some(HOST_ALIAS)
+}
+
 /// The folder of the env files, under the workspace and outside any worktree.
 pub const ENV_DIR: &str = ".xherd-providers";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn loopback_alias_only_in_a_container_where_it_resolves() {
+        assert_eq!(host_alias(true, || true).await, Some(HOST_ALIAS));
+        assert_eq!(host_alias(true, || false).await, None);
+        let outside = host_alias(false, || panic!("looked up outside the container"));
+        assert_eq!(outside.await, None);
+    }
+}

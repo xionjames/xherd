@@ -510,7 +510,13 @@ impl Daemon {
             .collect::<Vec<_>>();
         let (config, secrets, plugins) = (Arc::new(config), Arc::new(secrets), Arc::new(plugins));
         let env = actor::Env {
-            providers: providers::ProviderEnv::new(&paths, &config, &secrets, &plugins),
+            providers: providers::ProviderEnv::new(
+                &paths,
+                &config,
+                &secrets,
+                &plugins,
+                opts.sandbox,
+            ),
             store: store.clone(),
             driver: opts.driver.clone(),
             hub: hub.clone(),
