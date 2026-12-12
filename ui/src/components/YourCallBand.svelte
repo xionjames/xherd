@@ -164,7 +164,9 @@
     decision?.action === 'fix' && current ? fixMessage(current.findings, current.choices, text) : text.trim();
   async function requestChanges(label: string) {
     const id = agent.id;
-    if (await run('request-changes', { comment: changes() }, label)) clearChoices(id);
+    // The choices are spent only when the lists went out; with text alone they stay (R1).
+    const sent = decision?.action === 'fix';
+    if (await run('request-changes', { comment: changes() }, label) && sent) clearChoices(id);
   }
   function decide() {
     if (decision?.action === 'fix') requestChanges('Could not send the findings');
