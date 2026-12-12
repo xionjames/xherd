@@ -658,6 +658,23 @@ async fn a_model_the_connection_needs_cannot_be_removed() {
 }
 
 #[tokio::test]
+async fn a_job_saved_as_an_agent_keeps_its_connection() {
+    let (t, repo) = job_setup().await;
+    connect(&t, "work").await;
+    let mut r = new_req(&repo, "j1");
+    r.runtime = Some("opencode".into());
+    r.provider = Some("work".into());
+    r.model = Some("m1".into());
+    t.d.new_job(r).await.unwrap();
+    t.d.save_as_agent("j1", agent("writer", "opencode", None), false)
+        .await
+        .unwrap();
+    // Only a job that still has the connection needs a model.
+    let e = t.d.set_model("j1", None).await.unwrap_err();
+    assert_eq!(e.code, "model_required");
+}
+
+#[tokio::test]
 async fn an_acp_job_takes_no_provider_on_its_next_session() {
     let (t, repo) = job_setup().await;
     connect(&t, "work").await;
