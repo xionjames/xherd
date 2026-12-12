@@ -280,6 +280,7 @@ async fn presets_list_the_installed_provider_plugins() {
     let names: Vec<String> = t.d.provider_presets().into_iter().map(|p| p.name).collect();
     assert!(names.contains(&"custom-provider".to_string()));
     assert!(names.contains(&"openrouter".to_string()));
+    assert!(names.contains(&"bedrock".to_string()));
 }
 
 // ---- the provider of a new job (T06, R5, R6) ----

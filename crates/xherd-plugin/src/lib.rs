@@ -48,6 +48,7 @@ pub fn builtins() -> Vec<Manifest> {
         include_str!("../../../plugins/herd-tiles/xherd-plugin.json"),
         include_str!("../../../plugins/custom-provider/xherd-plugin.json"),
         include_str!("../../../plugins/openrouter/xherd-plugin.json"),
+        include_str!("../../../plugins/bedrock/xherd-plugin.json"),
     ]
     .into_iter()
     .map(|json| Manifest::parse(json).expect("built-in plugin manifest is valid (tested)"))
@@ -531,6 +532,35 @@ mod provider_builtins {
             codex_args("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY")
         );
         assert_eq!(r.model, None);
+    }
+
+    #[test]
+    fn bedrock_renders_each_runtime() {
+        let p = provider("bedrock");
+        assert_eq!(p.missing(&values(&[])), ["region", "apiKey"]);
+        let v = values(&[("region", "eu-west-1"), ("apiKey", "k")]);
+        let aws = [
+            ("AWS_BEARER_TOKEN_BEDROCK".to_string(), "k".to_string()),
+            ("AWS_REGION".to_string(), "eu-west-1".to_string()),
+        ];
+        for runtime in ["claude-code", "opencode", "codex"] {
+            assert!(!p.needs_model(runtime), "{runtime}");
+        }
+        let env = p.render("claude-code", &v, Some("m1"), None).unwrap().env;
+        assert!(env.starts_with(&aws));
+        assert_eq!(env[2], ("CLAUDE_CODE_USE_BEDROCK".into(), "1".into()));
+        for (i, slot) in ["SONNET", "OPUS", "HAIKU"].iter().enumerate() {
+            assert_eq!(
+                env[3 + i],
+                (format!("ANTHROPIC_DEFAULT_{slot}_MODEL"), "m1".into())
+            );
+        }
+        let r = p.render("opencode", &v, Some("m1"), None).unwrap();
+        assert_eq!(r.env, aws);
+        assert!(r.args.is_empty() && r.model.is_none());
+        let r = p.render("codex", &v, Some("m1"), None).unwrap();
+        assert_eq!(r.env, aws);
+        assert_eq!(r.args, ["-c", "model_provider=\"amazon-bedrock\""]);
     }
 
     #[test]
