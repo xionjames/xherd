@@ -17,7 +17,7 @@ use xherd_plugin::{
     provider::{ApiRequests, Provider, Rendered},
 };
 
-use crate::{ActionError, Daemon};
+use crate::{ActionError, Daemon, checks::Check};
 
 fn err(code: &'static str, message: impl Into<String>) -> ActionError {
     ActionError {
@@ -121,6 +121,98 @@ impl Daemon {
             used.entry(p).or_default().push("default".into());
         }
         Ok(used)
+    }
+
+    /// One optional setup check for each agent, profile and default that
+    /// names a connection, failing when a job could not use it (R-1527).
+    /// Sends no request.
+    pub(crate) async fn provider_problems(&self) -> Vec<Check> {
+        let (agents, profiles) =
+            match tokio::join!(self.store.list_agent_defs(), self.store.list_profiles()) {
+                (Ok(a), Ok(p)) => (a, p),
+                (Err(e), _) | (_, Err(e)) => {
+                    tracing::warn!(error = %e, "reading who uses the model providers failed");
+                    return Vec::new();
+                }
+            };
+        let c = self.live_config();
+        let secrets = self.live_secrets();
+        // Why a job on `runtime` could not use connection `name`; true when the
+        // only reason is that the connection does not support the runtime.
+        let problem = |name: &str, runtime: &str| -> Option<(bool, String)> {
+            let fail = |m: String| Some((false, m));
+            let Some(conn) = c.provider_connections.get(name) else {
+                return fail(format!("no connection named {name:?}"));
+            };
+            let p = match plugin_of(&self.plugins, &conn.provider, &c) {
+                Ok(p) => p,
+                Err(e) => return fail(e.message),
+            };
+            let mut values = conn.values.clone();
+            values.extend(secrets.connection_secrets(name));
+            let missing = p.missing(&values);
+            if !missing.is_empty() {
+                return fail(format!("{name} has no value for {}", missing.join(", ")));
+            }
+            (!p.supports(runtime)).then(|| {
+                (
+                    true,
+                    format!("{} does not support {runtime}", conn.provider),
+                )
+            })
+        };
+        let check = |id: String, label: String, ok: bool, detail: String| Check {
+            id,
+            group: "providers",
+            label,
+            required: false,
+            ok,
+            detail,
+            installing: false,
+            fix: None,
+        };
+        let mut users = Vec::new();
+        for a in agents.iter().filter(|a| a.archived_at.is_none()) {
+            if let Some(name) = a.provider.as_deref().filter(|p| !p.is_empty()) {
+                users.push(("agent", a.name.as_str(), name, a.runtime.as_str()));
+            }
+        }
+        for p in &profiles {
+            if let Some(name) = p.provider.as_deref().filter(|n| !n.is_empty()) {
+                let runtime = p.runtime.as_deref().unwrap_or(&c.default_runtime);
+                users.push(("profile", p.name.as_str(), name, runtime));
+            }
+        }
+        let mut out: Vec<Check> = users
+            .into_iter()
+            .map(|(kind, who, name, runtime)| {
+                let (ok, detail) = match problem(name, runtime) {
+                    Some((_, detail)) => (false, detail),
+                    None => (true, "passes".into()),
+                };
+                check(
+                    format!("provider:{kind}:{who}"),
+                    format!("{kind} {who} · {name}"),
+                    ok,
+                    detail,
+                )
+            })
+            .collect();
+        if let Some(name) = c.default_provider.as_deref().filter(|n| !n.is_empty()) {
+            // A default that does not support the runtime is ignored by design.
+            let (ok, detail) = match problem(name, &c.default_runtime) {
+                Some((true, detail)) => (true, format!("not used: {detail}")),
+                Some((_, detail)) => (false, detail),
+                None => (true, "passes".into()),
+            };
+            out.push(check(
+                "provider:default".into(),
+                format!("default provider · {name}"),
+                ok,
+                detail,
+            ));
+        }
+        out
     }
 
     fn provider_view(

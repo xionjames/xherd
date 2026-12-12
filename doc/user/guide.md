@@ -301,6 +301,7 @@ By default a runtime sends its requests to its own vendor with your own login. A
 - **Delete** is refused while an agent, a repo profile or the default names the connection; the message lists them.
 - **Use one**: the agent form has *Model provider* between Runtime and Model, listing the connections whose provider supports the agent's runtime plus *Default: the runtime's own login*. A provider's models replace the runtime's suggestions (any name can still be typed) and its notes for the runtime show under the select. A repo profile's `provider`, and `defaultProvider` in `config.json` (also used by TODO condition checks), are defaults for jobs whose agent names none. The job page shows *via* the connection's name.
 - **When it applies**: a job remembers the connection's name, not its values. Every spawn of its runtime reads the current values (start, respawn at approval, resume), so a changed key reaches a running job at its next spawn. If the connection was deleted or lacks a required value the job does not start and says `provider_unavailable`.
+- **Setup checks** has an optional *Model providers* section: one row for each agent, profile and default that names a connection. It fails when the connection is missing, its plugin is off or gone, a required value is empty, or (agents and profiles) it does not support the runtime. No request is sent.
 - **Where the key goes**: into the runtime's environment, so the agent can read it. See [Security](security.md#secrets).
 
 ### What each pair needs

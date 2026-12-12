@@ -216,6 +216,86 @@ async fn the_default_must_be_a_connection() {
     assert_eq!(e.code, "bad_config");
 }
 
+/// The setup checks of group `providers`, as (id, ok, detail).
+async fn problems(t: &T) -> Vec<(String, bool, String)> {
+    let checks = t.d.checks(&|_| None).await;
+    let text = serde_json::to_string(&checks).unwrap();
+    assert!(!text.contains(SENTINEL));
+    checks
+        .into_iter()
+        .filter(|c| c.group == "providers")
+        .inspect(|c| assert!(!c.required))
+        .map(|c| (c.id, c.ok, c.detail))
+        .collect()
+}
+
+#[tokio::test]
+async fn setup_checks_show_connection_problems() {
+    let t = setup().await;
+    t.d.create_provider("work", input(Some(SENTINEL)))
+        .await
+        .unwrap();
+    assert!(problems(&t).await.is_empty(), "nothing names a connection");
+
+    t.d.create_agent(agent("writer", "claude-code", Some("work")))
+        .await
+        .unwrap();
+    t.d.create_agent(agent("old", "claude-code", Some("work")))
+        .await
+        .unwrap();
+    t.d.archive_agent("old", true).await.unwrap();
+    for (name, runtime, provider) in [("other", Some("pi"), "work"), ("lost", None, "ghost")] {
+        let p = serde_json::from_value(serde_json::json!({
+            "name": name, "match": [format!("/work/{name}")], "runtime": runtime,
+            "provider": provider,
+        }))
+        .unwrap();
+        t.d.create_profile(p).await.unwrap();
+    }
+    t.d.save_config(ConfigPatch {
+        default_provider: Some("work".into()),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let found = problems(&t).await;
+    let state: Vec<(&str, bool)> = found.iter().map(|(i, ok, _)| (i.as_str(), *ok)).collect();
+    assert_eq!(
+        state,
+        [
+            ("provider:agent:writer", true),
+            ("provider:profile:other", false),
+            ("provider:profile:lost", false),
+            ("provider:default", true),
+        ]
+    );
+    assert!(found[1].2.contains("does not support pi"), "{}", found[1].2);
+    assert!(found[2].2.contains("ghost"), "{}", found[2].2);
+
+    // The default provider is ignored for a runtime it does not support.
+    let paths = Paths::at(t.home.path());
+    let (mut c, _) = xherd_core::config::Config::load(&paths.config()).unwrap();
+    c.default_runtime = "pi".into();
+    c.save(&paths.config()).unwrap();
+    let found = problems(&t).await;
+    assert!(found[3].1);
+    assert!(found[3].2.contains("does not support pi"), "{}", found[3].2);
+
+    t.d.update_provider("work", input(Some(""))).await.unwrap();
+    let found = problems(&t).await;
+    assert!(!found[0].1 && !found[3].1);
+    assert!(found[0].2.contains("apiKey"), "{}", found[0].2);
+
+    t.d.save_config(ConfigPatch {
+        disabled_plugins: Some(vec!["custom-provider".into()]),
+        ..Default::default()
+    })
+    .unwrap();
+    let found = problems(&t).await;
+    assert!(!found[0].1);
+    assert!(found[0].2.contains("switched off"), "{}", found[0].2);
+}
+
 #[tokio::test]
 async fn an_agent_needs_a_known_connection_that_supports_its_runtime() {
     let t = setup().await;

@@ -510,7 +510,7 @@ export interface DiffSource {
 
 export interface Check {
   id: string;
-  group: 'system' | 'plugins' | 'runtime' | 'security';
+  group: 'system' | 'plugins' | 'runtime' | 'security' | 'providers';
   label: string;
   required: boolean;
   ok: boolean;

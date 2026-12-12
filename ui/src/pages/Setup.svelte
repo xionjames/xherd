@@ -15,6 +15,7 @@
     ['system', 'This computer', 'needed by every agent'],
     ['runtime', 'Agent runtime', 'how agents start'],
     ['plugins', 'Plugins', 'their own checks'],
+    ['providers', 'Model providers', 'who uses each connection'],
     ['security', 'Security', 'limits you should know about'],
   ];
   async function rerun() {
