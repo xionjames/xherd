@@ -1,7 +1,7 @@
 <script lang="ts">
   // Settings → Model providers (R10): connections to a model provider, added from a preset
   // (an installed provider plugin). Secrets are write-only: a stored one shows as "stored".
-  import { providers, providerPresets, providerCreate, providerUpdate, providerDelete, ApiError } from '../lib/api';
+  import { providers, providerPresets, providerCreate, providerUpdate, providerDelete, providerTest, providerModels, ApiError } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
   import type { ProviderConnection, ProviderPreset, ProviderStatus } from '../lib/types';
   import Panel from './Panel.svelte';
@@ -25,6 +25,32 @@
   const STATUS: Record<ProviderStatus, string> = {
     ok: 'Complete', 'missing-values': 'Missing a required value', 'provider-unavailable': 'Provider plugin missing or off',
   };
+
+  // The last test of each connection, kept only while the page is open. `run` tells a late
+  // answer that the connection was changed or tested again since.
+  let tests = $state<Record<string, { run: number; busy: boolean; ok: boolean; text: string }>>({});
+  let runs = 0;
+
+  async function test(connection: string) {
+    const run = ++runs;
+    tests[connection] = { run, busy: true, ok: true, text: 'Testing…' };
+    let ok = false;
+    let text: string;
+    try {
+      const result = await providerTest(connection);
+      ok = result.status === 'ok' || result.status === 'unsupported';
+      text = result.message;
+      if (ok) {
+        const list = await providerModels(connection);
+        if (list.status === 'ok') text += `, ${list.models.length} ${list.models.length === 1 ? 'model' : 'models'} found`;
+        else if (list.status !== 'unsupported') text += `. Models: ${list.message}`;
+      }
+    } catch (e) {
+      ok = false;
+      text = e instanceof Error ? e.message : String(e);
+    }
+    if (tests[connection]?.run === run) tests[connection] = { run, busy: false, ok, text };
+  }
 
   async function load() {
     try {
@@ -62,6 +88,7 @@
     try {
       if (editing) await providerUpdate(editing, preset.name, values, typed);
       else await providerCreate(name.trim(), preset.name, values, typed);
+      delete tests[editing ?? name.trim()];
       close();
       await load();
     } catch (e) {
@@ -75,6 +102,7 @@
     try {
       await providerUpdate(editing, preset.name, values, { [field]: '' });
       stored[field] = false;
+      delete tests[editing];
       await load();
     } catch (e) {
       showError('Could not forget the stored value', e);
@@ -84,6 +112,7 @@
     refusal = null;
     try {
       await providerDelete(c.name);
+      delete tests[c.name];
       if (editing === c.name) close();
       await load();
     } catch (e) {
@@ -102,10 +131,12 @@
         <li><div class="row">
           <span class="grow wrap-any"><b style="font-weight:500">{c.name}</b> <span class="hint">{c.provider}</span></span>
           <span class="hint" class:warn={c.status !== 'ok'}>{c.status === 'ok' ? '✓ ' : '! '}{STATUS[c.status]}</span>
+          <button class="btn sm" disabled={tests[c.name]?.busy} onclick={() => test(c.name)} aria-label={`Test connection ${c.name}`}>Test connection</button>
           <button class="btn sm" onclick={() => startEdit(c)} aria-label={`Edit ${c.name}`}>Edit</button>
           <button class="btn sm" onclick={() => remove(c)} aria-label={`Delete ${c.name}`}>Delete</button>
         </div>
-        {#if c.usedBy.length}<p class="hint">Used by {c.usedBy.join(', ')}.</p>{/if}</li>
+        {#if c.usedBy.length}<p class="hint">Used by {c.usedBy.join(', ')}.</p>{/if}
+        <p class="hint wrap-any" role="status" class:warn={tests[c.name]?.ok === false}>{#if tests[c.name]}{tests[c.name].busy ? '' : tests[c.name].ok ? '✓ ' : '! '}{tests[c.name].text}{/if}</p></li>
       {/each}
     </ul>
   {/if}

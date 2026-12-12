@@ -317,6 +317,12 @@ const srv = http.createServer((q, r) => {
     if (k === '/providers/presets') return json(r, { presets: providerPresets });
     if (k === '/providers' && q.method === 'POST') return readJson(q, (b) => { const c = providerView(b.name, b.provider, b.values, b.secrets); providerConns.push(c); json(r, c); });
     if (k === '/providers') return json(r, { providers: providerConns });
+    if ((m = k.match(/^\/providers\/([^/]+)\/(test|models)$/))) {
+      const c = providerConns.find((x) => x.name === decodeURIComponent(m[1]));
+      if (c?.status !== 'ok') { r.statusCode = 422; return json(r, { code: 'provider_unavailable', error: `${m[1]} lacks a required value` }); }
+      const answer = { status: 'ok', httpStatus: 200, message: 'the connection works (HTTP 200)' };
+      return setTimeout(() => json(r, m[2] === 'test' ? answer : { ...answer, models: ['anthropic/claude-sonnet-4', 'openai/gpt-5', 'qwen/qwen3-coder'], dropped: 0 }), 400);
+    }
     if ((m = k.match(/^\/providers\/([^/]+)$/))) {
       const i = providerConns.findIndex((c) => c.name === decodeURIComponent(m[1]));
       if (q.method === 'DELETE') {
