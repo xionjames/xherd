@@ -6,10 +6,12 @@
   import { ApiError, post } from '../lib/api';
   import { upsertJob } from '../lib/store.svelte';
   import Callout from './Callout.svelte';
+  import CommitFirst from './CommitFirst.svelte';
 
   let { agent }: { agent: Job } = $props();
   const id = $derived(agent.id);
 
+  let commitFirst = $state<CommitFirst>();
   let url = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -33,7 +35,9 @@
     {#if error}<Callout tone="bad">{error}</Callout>{/if}
   </div>
   <div class="cf">
-    <button class="btn ghost" disabled={busy} onclick={() => run('finish-local')}>Finish locally</button>
+    <button class="btn ghost" disabled={busy} onclick={() => commitFirst?.before(() => run('finish-local'))}>Finish locally</button>
     <button class="btn primary" disabled={busy || !url.trim()} onclick={() => run('set-origin', { url: url.trim() })}>Set origin and open PR</button>
   </div>
 </section>
+
+<CommitFirst bind:this={commitFirst} {agent} />

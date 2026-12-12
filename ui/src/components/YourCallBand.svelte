@@ -2,6 +2,7 @@
   // The full-width band shown when the agent waits on the human: what to
   // decide, why it is held, and the decision controls.
   import Icon from './Icon.svelte';
+  import Dialog from './Dialog.svelte';
   import type { Job, FlowInfo, GitFinding } from '../lib/types';
   import { get, post } from '../lib/api';
   import { app, upsertJob } from '../lib/store.svelte';
@@ -9,7 +10,11 @@
   import { showError } from '../lib/errors.svelte';
   import { ago } from '../lib/format';
   import { prGate, stageLabel } from '../lib/flow';
+  import { reviewDecision, fixMessage } from '../lib/review';
+  import { reviews, loadFindings, findingsKey, clearChoices } from '../lib/reviewState.svelte';
   import { href } from '../lib/router.svelte';
+  import { offersCommitFirst } from '../lib/changes';
+  import CommitFirst from './CommitFirst.svelte';
 
   let { agent, flow, tabId }: { agent: Job; flow?: FlowInfo; tabId?: string } = $props();
   let text = $state('');
@@ -56,6 +61,25 @@
     const i = flow.stages.findIndex((s) => s.id === g.stage);
     return i >= 0 ? flow.stages[i + 1] : undefined;
   });
+  // The review gate has one button, which follows the fix/skip choices. The
+  // band loads the findings itself: the table may not be open.
+  const atReview = $derived(g?.kind === 'docs' && g.role === 'review');
+  const key = $derived(findingsKey(agent));
+  $effect(() => { if (atReview) loadFindings(agentId, key); });
+  const review = $derived(reviews[agentId]);
+  // Findings of an older round count as still loading.
+  const current = $derived(review?.loaded === key ? review : undefined);
+  const decision = $derived(atReview ? reviewDecision({
+    findings: current?.findings ?? null,
+    error: current?.error ?? null,
+    choices: current?.choices ?? {},
+    next: nextStage && stageLabel(nextStage),
+    fresh,
+  }) : undefined);
+  // Continuing with a major or blocker unfixed is confirmed first. Holds the
+  // job and round it was asked for, so the question never carries over.
+  let asked = $state('');
+  const asking = $derived(asked === `${agentId}|${key}` && decision?.action === 'continue' && !decision.disabled);
   const answering = $derived(!g || g.kind === 'question');
   // Triage (R6, R10): an `auto` job's flow is chosen by confirming the agent's
   // pick (flow-pick gate) or, on its question, by picking one here.
@@ -105,6 +129,7 @@
   const line = $derived.by(() => {
     const wait = `Waiting ${ago(agent.statusSince)}.`;
     if (!g) return wait;
+    if (decision) return `${decision.line} ${wait}`;
     if (g.kind === 'docs') {
       const how = fresh ? ' in a fresh session' : '';
       if (prRound) return `Check fix, reply or skip on each comment, then send the decisions: replies are posted on the PR, fixes go to the agent${how}. ${wait}`;
@@ -136,6 +161,25 @@
     }
   }
 
+  /** The typed text, with the fix and skip lists when findings are on fix. */
+  const changes = () =>
+    decision?.action === 'fix' && current ? fixMessage(current.findings, current.choices, text) : text.trim();
+  async function requestChanges(label: string) {
+    const id = agent.id;
+    // The choices are spent only when the lists went out; with text alone they stay (R1).
+    const sent = decision?.action === 'fix';
+    if (await run('request-changes', { comment: changes() }, label) && sent) clearChoices(id);
+  }
+  function decide() {
+    if (decision?.action === 'fix') requestChanges('Could not send the findings');
+    else if (decision?.confirm.length) asked = `${agentId}|${key}`;
+    else approve();
+  }
+  function confirmContinue() {
+    asked = '';
+    approve();
+  }
+
   function approve() {
     const expect: Record<string, string> = {};
     // A PR round is approved from the comments as shown (reloaded on every
@@ -148,8 +192,11 @@
     }
     const body: Record<string, unknown> = { expect };
     if (g?.kind === 'commit' && msg.trim() && msg.trim() !== proposed.trim()) body.message = msg.trim();
-    run('approve', body, 'Could not approve');
+    const send = () => run('approve', body, 'Could not approve');
+    if (offersCommitFirst(g)) commitFirst?.before(send);
+    else send();
   }
+  let commitFirst = $state<CommitFirst>();
 </script>
 
 <section class="gband" aria-label="Your call">
@@ -196,8 +243,8 @@
       {:else if approvable}
         <textarea bind:value={text} placeholder="Or tell the agent what to change…" aria-label="What to change"></textarea>
         <button class="btn lg" disabled={busy || !text.trim()}
-          onclick={() => run('request-changes', { comment: text.trim() }, 'Could not request changes')}>Request changes</button>
-        <button class="btn gate lg" disabled={busy} onclick={approve}><Icon name="check" />{approveLabel}</button>
+          onclick={() => requestChanges('Could not request changes')}>Request changes</button>
+        <button class="btn gate lg" disabled={busy || decision?.disabled || (decision?.action === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name="check" />{decision?.label ?? approveLabel}</button>
       {:else if picking}
         <!-- the flow choice is below, see .ganswer -->
       {:else if answering}
@@ -233,3 +280,17 @@
     </div>
   {/if}
 </section>
+
+{#if asking && decision}
+  <Dialog title="{decision.label} with findings unfixed?" onclose={() => (asked = '')}>
+    <p>These stay unfixed:</p>
+    <ul>
+      {#each decision.confirm as f (f.id)}<li><span class="mono">{f.id}</span> ({f.severity}) {f.title}</li>{/each}
+    </ul>
+    {#snippet actions()}
+      <button class="btn ghost" onclick={() => (asked = '')}>Cancel</button>
+      <button class="btn gate" disabled={busy} onclick={confirmContinue}>{decision.label}</button>
+    {/snippet}
+  </Dialog>
+{/if}
+<CommitFirst bind:this={commitFirst} {agent} />

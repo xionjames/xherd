@@ -70,7 +70,7 @@ const JOBS = [
   job({ name: 'dark-mode', ticket: 'WS-120', repo: 'web-store', flow: 'feature', stage: 'pr', status: 'done', ago: 300, extra: { prUrl: 'https://github.com/acme/web-store/pull/398', prState: 'merged' } }),
   job({ name: 'invoice-pdf', ticket: 'BIL-81', repo: 'billing-api', flow: 'feature', stage: 'spec', status: 'waiting-input', ago: 21, extra: { gate: docsGate('spec', 'spec', '.xherd/spec/spec.md', { questions: ['Should the PDF carry the company logo, or only text?'] }), lastMessage: 'Spec ready for review' } }),
   job({ name: 'checkout-timeout', ticket: 'BIL-77', repo: 'billing-api', flow: 'bugfix', stage: 'reproduce', status: 'running', ago: 18, last: 0 }),
-  job({ name: 'tax-rounding', ticket: 'BIL-70', repo: 'billing-api', flow: 'refactor', stage: 'review', status: 'running', ago: 90, last: 2, tasks: [T('T01', 'Extract a rounding module', 'done'), T('T02', 'Move the callers', 'done'), T('T03', 'Remove the old helpers', 'done')] }),
+  job({ name: 'tax-rounding', ticket: 'BIL-70', repo: 'billing-api', flow: 'refactor', stage: 'review', status: 'waiting-input', ago: 9, tasks: [T('T01', 'Extract a rounding module', 'done'), T('T02', 'Move the callers', 'done'), T('T03', 'Remove the old helpers', 'done')], extra: { gate: docsGate('review', 'review', '.xherd/spec/review.md'), lastMessage: 'Review ready' } }),
   job({ name: 'rate-limits', ticket: 'BIL-84', repo: 'billing-api', flow: 'feature', stage: 'tasks', status: 'waiting-input', ago: 33, extra: { gate: docsGate('tasks', 'tasks', '.xherd/spec/tasks.md') } }),
   job({ name: 'sdk-split', ticket: 'BIL-64', repo: 'billing-api', flow: 'refactor', stage: 'analysis', status: 'queued', ago: 4, extra: { currentAgent: 'ag1' } }),
   job({ name: 'webhook-retries', ticket: 'BIL-59', repo: 'billing-api', flow: 'bugfix', stage: 'pr', status: 'done', ago: 1500, extra: { prUrl: 'https://github.com/acme/billing-api/pull/233', prState: 'merged' } }),
@@ -133,8 +133,15 @@ const skills = [
 const sub = (n) => ({ id: n, name: n });
 const flowView = (flow) => ({ pack: 'xherd', flow, stages: FLOWS[flow].map((s, i) => ({ id: s.id, role: s.role, class: 'default', gate: true, label: s.label, assigned: true, agent: ASSIGN[flow][i], human: s.role === 'ship' || s.role === 'pr', broken: undefined })) });
 
-const docsOf = (j) => (j.name === 'coupon-codes' ? ['design.md', 'memory.md'] : j.name === 'invoice-pdf' ? ['spec.md', 'memory.md'] : []);
-const textOf = (p) => (p.endsWith('design.md') ? C.design : p.endsWith('spec.md') ? C.spec : p.endsWith('memory.md') ? C.memory : '');
+// The review gate of tax-rounding: one finding to fix by default, a minor one and a left one.
+const FINDINGS = [
+  { id: 'F01', title: 'Credit notes still round per line', severity: 'major', location: 'src/tax/credit.ts:42', resolved: false },
+  { id: 'F02', title: 'The rounding mode has no doc comment', severity: 'minor', location: 'src/tax/round.ts:8', resolved: false },
+  { id: 'F03', title: 'Old invoices keep their totals', severity: 'major', left: 'a backfill is out of scope', resolved: false },
+];
+const reviewText = `# Review\n\n## Findings\n\n${FINDINGS.map((f) => `### ${f.id}: ${f.title}\n- severity: ${f.severity}\n${f.location ? `- location: \`${f.location}\`\n` : ''}${f.left ? `- left: ${f.left}\n` : ''}`).join('\n')}`;
+const docsOf = (j) => (j.name === 'tax-rounding' ? ['review.md', 'memory.md'] : j.name === 'coupon-codes' ? ['design.md', 'memory.md'] : j.name === 'invoice-pdf' ? ['spec.md', 'memory.md'] : []);
+const textOf = (p) => (p.endsWith('design.md') ? C.design : p.endsWith('spec.md') ? C.spec : p.endsWith('memory.md') ? C.memory : p.endsWith('review.md') ? reviewText : '');
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 // Image fixtures for the by-hand check of the image preview: a 1x1 PNG per colour and an SVG, each with its blob id.
 const png = (rgb) => { const crc = (b) => { let c, x = ~0; for (const v of b) { c = (x ^ v) & 255; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; x = (x >>> 8) ^ c; } return ~x >>> 0; };
@@ -402,6 +409,7 @@ const srv = http.createServer((q, r) => {
       return;
     }
     if ((m = k.match(/^\/jobs\/([^/]+)$/))) return json(r, { ...(jobById[m[1]] ?? {}), events });
+    if (k === '/jobs/tax-rounding/findings') return json(r, { findings: FINDINGS });
     if (/^\/jobs\/[^/]+\/(viewed|open-targets|findings|memory|agent-memory|ticket|ticket-status)$/.test(k)) return json(r, { viewed: {}, targets: [], findings: [], current: '', proposed: null, text: '' });
     return json(r, {});
   }

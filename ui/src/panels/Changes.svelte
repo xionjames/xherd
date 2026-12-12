@@ -15,6 +15,10 @@
   import Clamp from '../components/Clamp.svelte';
   import Seg from '../components/Seg.svelte';
   import FileNav from '../components/FileNav.svelte';
+  import CommitChanges from '../components/CommitChanges.svelte';
+  import { loadChanges, yourChanges } from '../lib/changes.svelte';
+  import { app } from '../lib/store.svelte';
+  import { needsYou } from '../lib/format';
   import { tick } from 'svelte';
 
   let { agent }: { agent: Job } = $props();
@@ -119,7 +123,7 @@
 
   // Tabs: Uncommitted · All changes (branch against its base) · one commit.
   // Without a `view` in the URL the open gate decides, as before.
-  type View = 'uncommitted' | 'branch' | 'commit';
+  type View = 'uncommitted' | 'branch' | 'commit' | 'yours';
   const gate = $derived(agent.gate);
   const defaultView = $derived<View>(
     gate?.kind === 'commit' ? 'commit' : gate?.kind === 'docs' && gate.role === 'ship' ? 'branch' : 'uncommitted',
@@ -134,6 +138,11 @@
     explicit ? `?view=${explicit}${explicit === 'commit' ? `&commit=${encodeURIComponent(commitId)}` : ''}` : '',
   );
 
+  // The user's own files (#296); not offered to a device or without a worktree.
+  const offersYours = $derived(!app.device && !agent.worktreeRemovedAt);
+  const set = $derived(offersYours ? yourChanges(id) : undefined);
+  const setKey = $derived(view === 'yours' ? JSON.stringify(set?.files ?? []) : '');
+
   async function load() {
     loading = true;
     try {
@@ -145,7 +154,7 @@
     finally { loading = false; }
   }
   // Reload when what is reviewed changes (gate, commits, activity).
-  const key = $derived(`${id}|${query}|${JSON.stringify(agent.gate ?? null)}|${agent.lastActivity}`);
+  const key = $derived(`${id}|${query}|${JSON.stringify(agent.gate ?? null)}|${agent.lastActivity}|${setKey}`);
   $effect(() => { void key; load(); });
 
   const files = $derived(d ? parseUnified(d.diff) : []);
@@ -165,6 +174,7 @@
   const what = $derived(
     !d ? '' : d.commit ? (d.commit.sha ? `Commit ${d.commit.id} (${d.commit.sha.slice(0, 8)})` : `Commit ${d.commit.id}: the proposed files against HEAD`)
       : d.branch ? (d.view === 'branch' ? `Everything changed since the base (${d.branch})` : `The branch as it will be pushed (${d.branch})`)
+      : d.view === 'yours' ? 'Your uncommitted changes'
       : 'Every uncommitted change',
   );
 </script>
@@ -177,6 +187,7 @@
           { value: 'uncommitted', label: 'Uncommitted' },
           { value: 'branch', label: 'All changes', disabled: !agent.base, title: agent.base ? '' : 'No base branch' },
           ...(agent.commits?.length ? [{ value: 'commit' as const, label: 'One commit' }] : []),
+          ...(offersYours ? [{ value: 'yours' as const, label: set?.files.length ? `Your changes (${set.files.length})` : 'Your changes' }] : []),
         ]} />
       {#if agent.commits?.length && view === 'commit'}
         <select aria-label="Commit" class="csel" value={commitId}
@@ -196,7 +207,7 @@
           <button class="btn gate sm" onclick={sendNotes} disabled={sending || !agent.gate}
             title={agent.gate ? '' : 'The agent is not waiting at a gate'}>Send {count} comment{count === 1 ? '' : 's'}</button>
         {/if}
-        <button class="btn sm" onclick={load} disabled={loading}>Refresh</button>
+        <button class="btn sm" onclick={() => { if (offersYours) loadChanges(id); load(); }} disabled={loading}>Refresh</button>
       </div>
       {#if !files.length}<div class="card cb"><p class="empty">No changes.</p></div>{/if}
       {#each files as f, i (f.path)}
@@ -238,8 +249,11 @@
       <div class="card cb"><p class="empty">Loading…</p></div>
     {/if}
   </div>
-  {#if d && (files.length || d.others.length || d.commit)}
+  {#if d && (files.length || d.others.length || d.commit || (view === 'yours' && set?.files.length))}
     <aside class="colside">
+      {#if view === 'yours' && set?.files.length}
+        <CommitChanges {agent} {set} primary={!needsYou(agent)} onpick={goTo} />
+      {/if}
       {#if d.commit}
         <section class="card cb">
           <span class="lbl">Commit message</span>
@@ -259,7 +273,7 @@
           </ul>
         </section>
       {/if}
-      {#if files.length}
+      {#if files.length && view !== 'yours'}
         <FileNav {files} label={d.commit ? 'In this commit' : 'Files'} onpick={goTo} />
       {/if}
       {#if d.others.length && (d.commit || d.branch)}

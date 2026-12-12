@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use xherd_git::Git;
+use xherd_git::{ChangeKind, Git};
 
 async fn init_repo(dir: &Path) -> Git {
     let g = Git::default();
@@ -216,6 +216,28 @@ async fn diff_proposed_leaves_out_files_over_the_limit() {
 }
 
 #[tokio::test]
+async fn diff_proposed_names_only_the_file_whose_diff_is_cut() {
+    let d = tempfile::tempdir().unwrap();
+    let g = init_repo(d.path()).await;
+    let dir = d.path();
+    // About 5.5 MiB of diff: over the 4 MiB output cap, under the file limit.
+    let line = "a line of text that is long enough to add up quickly\n";
+    std::fs::write(dir.join("big.txt"), line.repeat(100_000)).unwrap();
+    std::fs::write(dir.join("small.txt"), "shown\n").unwrap();
+    let files: Vec<String> = ["big.txt", "small.txt"].map(String::from).to_vec();
+    let diff = g.diff_proposed(dir, &files).await.unwrap();
+    assert!(diff.contains("+shown"), "{diff}");
+    assert!(
+        diff.contains("Not shown: big.txt: its diff is over the 4.0 MiB limit\n"),
+        "{diff}"
+    );
+    assert!(
+        !diff.contains("+a line of text"),
+        "the cut file leaks: {diff}"
+    );
+}
+
+#[tokio::test]
 async fn clone_and_branches() {
     let d = tempfile::tempdir().unwrap();
     let src = d.path().join("src");
@@ -403,6 +425,105 @@ async fn commit_paths_takes_exactly_the_given_files() {
         .unwrap_err();
     assert!(e.to_string().contains("nope: formatter"), "{e}");
     assert_eq!(g.rev_parse(d.path(), "HEAD").await.unwrap(), sha);
+}
+
+#[tokio::test]
+async fn status_lists_every_change_from_head() {
+    let d = tempfile::tempdir().unwrap();
+    let g = init_repo(d.path()).await;
+    for f in ["gone.txt", "old.txt", "cached.txt"] {
+        std::fs::write(d.path().join(f), format!("{f}\n")).unwrap();
+    }
+    g.run(d.path(), &["add", "."]).await.unwrap();
+    g.run(d.path(), &["commit", "--quiet", "-m", "more"])
+        .await
+        .unwrap();
+    assert!(g.status(d.path()).await.unwrap().is_empty());
+
+    std::fs::write(d.path().join("a.txt"), "two\n").unwrap();
+    std::fs::remove_file(d.path().join("gone.txt")).unwrap();
+    g.run(d.path(), &["mv", "old.txt", "new name.txt"])
+        .await
+        .unwrap();
+    g.run(d.path(), &["rm", "--quiet", "--cached", "cached.txt"])
+        .await
+        .unwrap();
+    std::fs::create_dir(d.path().join("dir")).unwrap();
+    std::fs::write(d.path().join("dir/ü.txt"), "u\n").unwrap();
+    // Added to the index, then removed again: nothing differs from HEAD.
+    std::fs::write(d.path().join("tmp.txt"), "t\n").unwrap();
+    g.run(d.path(), &["add", "tmp.txt"]).await.unwrap();
+    std::fs::remove_file(d.path().join("tmp.txt")).unwrap();
+
+    let got: Vec<(String, ChangeKind, bool)> = g
+        .status(d.path())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.path, e.kind, e.staged))
+        .collect();
+    let want = [
+        ("a.txt", ChangeKind::Modified, false),
+        ("cached.txt", ChangeKind::Modified, true),
+        ("dir/ü.txt", ChangeKind::Added, false),
+        ("gone.txt", ChangeKind::Deleted, false),
+        ("new name.txt", ChangeKind::Added, true),
+        ("old.txt", ChangeKind::Deleted, true),
+    ]
+    .map(|(p, k, s)| (p.to_string(), k, s));
+    assert_eq!(got, want);
+}
+
+#[tokio::test]
+async fn status_marks_conflicts() {
+    let d = tempfile::tempdir().unwrap();
+    let g = conflicted_merge(d.path()).await;
+    let got = g.status(d.path()).await.unwrap();
+    let a = got.iter().find(|e| e.path == "a.txt").unwrap();
+    assert_eq!(a.kind, ChangeKind::Conflicted);
+    let b = got.iter().find(|e| e.path == "b.txt").unwrap();
+    assert_eq!((b.kind, b.staged), (ChangeKind::Added, true));
+}
+
+#[tokio::test]
+async fn commit_paths_takes_a_staged_rename() {
+    let d = tempfile::tempdir().unwrap();
+    let g = init_repo(d.path()).await;
+    g.run(d.path(), &["mv", "a.txt", "b.txt"]).await.unwrap();
+    let files = ["a.txt", "b.txt"].map(String::from);
+    g.commit_paths(d.path(), &files, "Rename").await.unwrap();
+    assert!(g.status(d.path()).await.unwrap().is_empty());
+
+    // Only the removal: there is nothing left to add.
+    g.run(d.path(), &["rm", "--quiet", "b.txt"]).await.unwrap();
+    std::fs::write(d.path().join("other.txt"), "o\n").unwrap();
+    let sha = g
+        .commit_paths(d.path(), &["b.txt".to_string()], "Remove")
+        .await
+        .unwrap();
+    assert_eq!(g.commit_files(d.path(), &sha).await.unwrap(), ["b.txt"]);
+    let left = g.status(d.path()).await.unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+}
+
+#[tokio::test]
+async fn commit_paths_makes_the_root_commit() {
+    let d = tempfile::tempdir().unwrap();
+    let g = Git::default();
+    for args in [
+        &["init", "--quiet", "-b", "main"][..],
+        &["config", "user.email", "t@example.com"],
+        &["config", "user.name", "t"],
+        &["config", "commit.gpgsign", "false"],
+    ] {
+        g.run(d.path(), args).await.unwrap();
+    }
+    std::fs::write(d.path().join("a.txt"), "one\n").unwrap();
+    let sha = g
+        .commit_paths(d.path(), &["a.txt".to_string()], "First")
+        .await
+        .unwrap();
+    assert_eq!(g.commit_files(d.path(), &sha).await.unwrap(), ["a.txt"]);
 }
 
 /// A repo on `main` with a branch `side` whose `a.txt` conflicts with main's,

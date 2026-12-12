@@ -708,7 +708,7 @@ fn canned_server(status: &str, body: &str) -> (String, std::thread::JoinHandle<S
     (url, std::thread::spawn(move || h.join().unwrap().remove(0)))
 }
 
-/// Like `canned_server`, answering one request with each reply in order.
+/// The same for several requests in a row, one reply each.
 fn canned_replies(replies: &[(&str, &str)]) -> (String, std::thread::JoinHandle<Vec<String>>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1074,4 +1074,81 @@ fn doctor_prints_checks_and_connections_and_exits_by_what_fails() {
     let env = [("XHERD_URL", "http://127.0.0.1:1")];
     let o = xherd(home.path(), home.path(), &["doctor"], &env, "");
     assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn commit_changes_lists_and_commits_the_users_edits() {
+    let home = tempfile::tempdir().unwrap();
+    let run =
+        |url: &str, args: &[&str]| xherd(home.path(), home.path(), args, &[("XHERD_URL", url)], "");
+    let set = r#"{"job":"feat","merging":false,"files":[{"path":"a b.svg","status":"modified","new":true},{"path":"c.md","status":"added","new":false}]}"#;
+    let done =
+        r#"{"job":{"commits":[{"id":"U01","sha":"0123456789ab","files":["a b.svg","c.md"]}]}}"#;
+    let body = |req: &str| -> serde_json::Value {
+        serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+
+    let (url, h) = canned_server("200 OK", set);
+    let o = run(&url, &["commit-changes", "feat", "--list"]);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("modified   a b.svg (new)"), "{out}");
+    assert!(out.contains("added      c.md\n"), "{out}");
+    assert!(
+        h.join()
+            .unwrap()
+            .starts_with("GET /api/v1/jobs/feat/changes ")
+    );
+
+    // Without --files the whole set is read, then committed.
+    let (url, h) = canned_replies(&[("200 OK", set), ("200 OK", done)]);
+    let o = run(&url, &["commit-changes", "feat", "-m", "Update art"]);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("committed U01 0123456 (2 files)"), "{out}");
+    let req = h.join().unwrap();
+    assert!(req[1].starts_with("POST /api/v1/jobs/feat/commit-changes "));
+    assert_eq!(
+        body(&req[1]),
+        serde_json::json!({"files": ["a b.svg", "c.md"], "subject": "Update art", "accept": false})
+    );
+
+    // A conflicted file is left out of "all", and said so.
+    let mixed = r#"{"job":"feat","files":[{"path":"c.md","status":"added"},{"path":"x.md","status":"conflicted"}]}"#;
+    let (url, h) = canned_replies(&[("200 OK", mixed), ("200 OK", done)]);
+    let o = run(&url, &["commit-changes", "feat", "-m", "x"]);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("skipped, it has conflicts: x.md"));
+    assert_eq!(
+        body(&h.join().unwrap()[1])["files"],
+        serde_json::json!(["c.md"])
+    );
+
+    // Chosen files go as given; a warning says how to accept it.
+    let (url, h) = canned_server(
+        "409 Conflict",
+        r#"{"error":"possible secret","code":"needs_accept"}"#,
+    );
+    let o = run(
+        &url,
+        &["commit-changes", "feat", "--files", "c.md,d", "-m", "x"],
+    );
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .contains("possible secret (pass --accept to commit anyway)")
+    );
+    assert_eq!(
+        body(&h.join().unwrap())["files"],
+        serde_json::json!(["c.md", "d"])
+    );
+
+    let (url, _) = canned_server("200 OK", r#"{"job":"feat","files":[]}"#);
+    let o = run(&url, &["commit-changes", "feat", "-m", "x"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("no changes to commit"));
+
+    // A message is required unless only listing.
+    let o = run("http://127.0.0.1:9", &["commit-changes", "feat"]);
+    assert_eq!(o.status.code(), Some(64), "{o:?}");
 }

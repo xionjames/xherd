@@ -73,6 +73,8 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/jobs/{id}", get(get_job))
         .route("/api/v1/jobs/{id}/diff", get(diff))
         .route("/api/v1/jobs/{id}/diff/source", get(diff_source))
+        .route("/api/v1/jobs/{id}/changes", get(changes))
+        .route("/api/v1/jobs/{id}/commit-changes", post(commit_changes))
         .route("/api/v1/jobs/{id}/docs", get(docs))
         .route("/api/v1/jobs/{id}/findings", get(findings))
         .route("/api/v1/jobs/{id}/memory", get(memory))
@@ -2538,6 +2540,42 @@ async fn diff(
     Ok(Json(
         d.diff(&id, q.view.as_deref(), q.commit.as_deref()).await?,
     ))
+}
+
+/// `GET /jobs/:id/changes`: the job's "Your changes" (#296, R8). The user
+/// only: a paired device is refused (R9).
+async fn changes(
+    _: User,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(d.changes(&id).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommitChangesBody {
+    files: Vec<String>,
+    subject: String,
+    #[serde(default)]
+    accept: bool,
+}
+
+/// `POST /jobs/:id/commit-changes`: commit the user's own edits (#296, R3).
+/// The user only, never an agent or a paired device (R8, R9).
+async fn commit_changes(
+    _: User,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+    Json(b): Json<CommitChangesBody>,
+) -> ApiResult<Json<Value>> {
+    let action = UserAction::CommitChanges {
+        files: b.files,
+        subject: b.subject,
+        accept: b.accept,
+    };
+    let job = d.action(&id, action).await?;
+    Ok(Json(json!({"job": job})))
 }
 
 #[derive(Deserialize)]

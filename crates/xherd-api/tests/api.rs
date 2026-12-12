@@ -1046,6 +1046,80 @@ async fn diff_source_route() {
     );
 }
 
+/// "Your changes" over the API (#296, R8, R9): list and commit for the user,
+/// `steer_only` for a paired device.
+#[tokio::test]
+async fn your_changes_routes() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let wt = r._dir.path().join("wt");
+    std::fs::create_dir_all(&wt).unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.email", "t@t"],
+        &["config", "user.name", "t"],
+        &["commit", "-q", "--allow-empty", "-m", "base"],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&wt)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+    std::fs::write(wt.join("a.txt"), "a\n").unwrap();
+    let mut b = Job::new("SC-3", 3);
+    b.launch = Some(vec!["rt".into()]);
+    b.workdir = Some(wt.to_string_lossy().into_owned());
+    r.d.create_job(b).await.unwrap();
+
+    let (s, v) = status_of(&r.app, send("GET", "/api/v1/jobs/SC-3/changes", None)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["files"],
+        json!([{"path": "a.txt", "status": "added", "new": false}])
+    );
+
+    let body = json!({"files": ["a.txt"], "subject": "Add a"});
+    let commit = || {
+        send(
+            "POST",
+            "/api/v1/jobs/SC-3/commit-changes",
+            Some(body.clone()),
+        )
+    };
+    let device = mint_device(&r, BOX).await;
+    for (method, uri) in [
+        ("GET", "/api/v1/jobs/SC-3/changes"),
+        ("POST", "/api/v1/jobs/SC-3/commit-changes"),
+    ] {
+        let (s, v) = status_of(&r.app, device_req(method, uri, &device)).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only")),
+            "{method} {uri}"
+        );
+    }
+
+    for _ in 0..100 {
+        if r.d.action("SC-3", UserAction::Get).await.unwrap().status == Status::Running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (s, v) = status_of(&r.app, commit()).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("not_allowed"))
+    );
+    let (s, v) = status_of(&r.app, send("POST", "/api/v1/jobs/SC-3/pause", None)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = status_of(&r.app, commit()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["job"]["commits"][0]["id"], json!("U01"));
+    let (_, v) = status_of(&r.app, send("GET", "/api/v1/jobs/SC-3/changes", None)).await;
+    assert_eq!(v["files"], json!([]));
+}
+
 /// The image route: bytes with the locked headers, `not_an_image` as 415, the
 /// user only, and unknown query keys refused (R10, R11, R12).
 #[tokio::test]

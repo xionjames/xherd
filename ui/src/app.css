@@ -341,7 +341,7 @@ label.f.chk.top { align-items: flex-start; }
 .wire { flex: 1 0 14px; min-width: 10px; max-width: 40px; height: 2px; background: var(--fence-strong); }
 .wire.ok { background: var(--live); }
 
-/* agent page: side navigation of panels; a row of tabs on a phone */
+/* agent page and Settings: side navigation; a row of tabs on a phone */
 .aview { display: grid; grid-template-columns: 184px minmax(0, 1fr); align-items: start; }
 .apanel { min-width: 0; }
 .vnav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; border-right: 1px solid var(--fence); min-height: 60vh; }
@@ -567,16 +567,17 @@ label.f.chk.top { align-items: flex-start; }
 .wsep { flex: 1 1 24px; height: 1px; background: rgba(255,255,255,.2); min-width: 12px; }
 .tool { display: flex; flex-direction: column; border: 1px solid var(--fence-strong); border-radius: 10px; background: var(--pen); overflow: hidden; }
 .tool.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.tool .tp { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; cursor: pointer; flex: 1; position: relative; }
+.tool .tp { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; flex: 1; }
+.tool .sw { display: flex; padding: 8px; margin: -8px; cursor: pointer; position: relative; }
+.tool .sw:has(input:disabled) { cursor: default; }
 .tool .tf { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--fence-soft); font-size: 12px; color: var(--ink-2); background: var(--pen-2); flex-wrap: wrap; }
 .tool.on .tf { background: var(--accent-wash); }
 .tool:not(.on) { border-style: dashed; }
 .tool:not(.on) .tp h3 { color: var(--ink-2); }
-.tool:hover { border-color: var(--accent); }
 .tool .tick { flex: none; width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid var(--fence-strong); background: var(--pen); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: transparent; }
 .tool.on .tick { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.tool .tp:has(input:focus-visible) .tick { outline: 2px solid var(--accent); outline-offset: 2px; }
-.tool .tp input { position: absolute; opacity: 0; pointer-events: none; }
+.tool .sw:has(input:focus-visible) .tick { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tool .sw input { position: absolute; opacity: 0; pointer-events: none; }
 .tool .state { font-weight: 600; color: var(--ink-3); }
 .tool.on .state { color: var(--accent); }
 

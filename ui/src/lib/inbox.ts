@@ -33,7 +33,7 @@ export function waitTitle(a: Job): string {
   if (g.kind === 'commit') return `Review commit ${g.id}`;
   if (g.kind === 'question') return 'Answer a question';
   if (prGate(g)) return 'Decide on PR comments';
-  if (g.kind === 'docs') return `Approve ${g.stage}`;
+  if (g.kind === 'docs') return g.role === 'review' ? 'Decide the review' : `Approve ${g.stage}`;
   return 'Decision needed';
 }
 

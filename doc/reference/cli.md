@@ -1,6 +1,6 @@
 # CLI reference
 
-`xherd` is one binary: the daemon, the user commands, the calls jobs make, and a few helpers. Run `xherd <command> --help` for the exact flags of your version, and `xherd --version` for the version. The global `--json` flag gives machine-readable output for the XAP calls and `xherd diff`.
+`xherd` is one binary: the daemon, the user commands, the calls jobs make, and a few helpers. Run `xherd <command> --help` for the exact flags of your version, and `xherd --version` for the version. The global `--json` flag gives machine-readable output for the XAP calls, `xherd diff` and `xherd commit-changes`.
 
 The CLI talks to the daemon over [HTTP](http-api.md) at `http://127.0.0.1:<port>` using the user token in the data root's `config.json`. With Docker, run it inside the container as the daemon's user: `docker exec -u xherd-daemon xherd xherd <command>` (see [Docker](../user/docker.md#two-users-inside-the-container)).
 
@@ -40,6 +40,8 @@ The CLI talks to the daemon over [HTTP](http-api.md) at `http://127.0.0.1:<port>
 | `xherd new <NAME> [PROMPT]` | Create a job: worktree, branch and `.xherd/`. The name is lowercase letters, digits and `-` (up to 41), unique; it is the tmux session and the worktree folder |
 | `xherd ls` | List jobs, with the saved agent they started from (`-` for none), the open gate or the PR URL (session ids cut to 8 characters), then `[mcp: …]` when the job's `mcpWarning` is set (its runtime cannot pre-approve MCP tools) |
 | `xherd diff <job>` | The open commit proposal's diff; at a ship gate the branch as it will be pushed; otherwise every uncommitted change |
+| `xherd commit-changes <job> [--files a,b] -m "<message>" [--accept]` | Commit your own edits in the job's worktree (made outside xherd), with no agent session: all of them (files with conflicts are skipped and named), or only `--files`. They are recorded as a `Unn` commit; nothing is pushed. Git hooks run. Refused with `not_allowed` (the job is running or queued, a chosen file has conflicts, or a merge also changes files you left out), `not_changed` (a file that is not one of your changes; the open commit proposal's files and the root `AGENTS.md` and `CLAUDE.md` never are), `needs_accept` (warnings such as a secret, a sensitive path or a large diff: `--accept` commits anyway) or `commit_failed` (git's output). Only a user can do it, never a job |
+| `xherd commit-changes <job> --list` | List those edits: status and path, `(new)` when changed after the job last stopped |
 | `xherd approve <job> [--reason TEXT]` | Approve the open gate (documents or commit) as they are on disk now; the reason goes to the ledger |
 | `xherd changes <job> "<comment>"` | Ask the job to revise its open gate |
 | `xherd send <job> "<text>"` | Type into the session; the answer to a question gate |
