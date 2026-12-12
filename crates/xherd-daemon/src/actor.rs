@@ -3916,7 +3916,11 @@ impl Actor {
                     ));
                 }
                 payload = Some(json!({"agent": snapshot.id, "version": snapshot.version}));
-                self.job.set_agent((**snapshot).clone());
+                // The job runs on its connection, which the agent's choice
+                // stands in for from now on (`provider_choice`).
+                let mut snapshot = (**snapshot).clone();
+                snapshot.provider = self.job.provider.clone();
+                self.job.set_agent(snapshot);
                 self.job.pinned = true;
                 // The supervisor counts a running job against its agent's
                 // `maxLiveJobs` from now on, not only from its next spawn.
