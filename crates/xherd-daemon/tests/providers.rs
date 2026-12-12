@@ -731,6 +731,61 @@ async fn an_acp_job_takes_no_provider_on_its_next_session() {
 }
 
 #[tokio::test]
+async fn an_acp_job_leaves_no_env_file_when_its_usage_is_measured() {
+    let marker = tempfile::tempdir().unwrap();
+    let exported = marker.path().join("exported");
+    // A fake export: it only says that it ran, after the launcher if any.
+    let export = serde_json::json!([
+        "sh",
+        "-c",
+        format!("touch '{}'", exported.display()),
+        "{session}"
+    ]);
+    let (t, repo) = job_setup_with(|o| {
+        let rt = o
+            .builtin_plugins
+            .iter_mut()
+            .find(|m| m.name == "opencode")
+            .unwrap();
+        rt.data.get_mut("terminal").unwrap()["resume"]["export"] = export;
+    })
+    .await;
+    connect(&t, "work").await;
+    let mut a = xherd_core::job::Job::new("acp", 1);
+    a.driver = xherd_core::job::Driver::Acp;
+    a.runtime = Some("opencode".into());
+    a.provider = Some("work".into());
+    a.model = Some("m".into());
+    a.launch = Some(vec!["rt".into()]);
+    a.workdir = Some(repo.path().to_string_lossy().into_owned());
+    let a = t.d.create_job(a).await.unwrap();
+    started(&t, "acp").await;
+    for (seq, event) in [
+        (1, xherd_core::report::ReportEvent::SessionStart),
+        (2, xherd_core::report::ReportEvent::Stop),
+    ] {
+        t.d.report(xherd_core::report::Report {
+            id: format!("r{seq}"),
+            job_id: a.id.clone(),
+            event,
+            payload: serde_json::json!({"session_id": "s1"}),
+            seq,
+            at: 0,
+        })
+        .await;
+    }
+    for _ in 0..300 {
+        if exported.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(exported.exists(), "usage was never measured");
+    let env = t.ws.join(format!(".xherd-providers/{}.env", a.id));
+    assert!(!env.exists());
+}
+
+#[tokio::test]
 async fn a_changed_model_on_an_agents_job_reaches_the_next_session() {
     let (t, repo) = job_setup().await;
     connect(&t, "work").await;
