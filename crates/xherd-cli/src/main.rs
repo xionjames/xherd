@@ -12,6 +12,7 @@ use xherd_core::paths::Paths;
 mod agent;
 mod backup;
 mod docker;
+mod doctor;
 mod flow;
 mod git;
 mod guard;
@@ -250,6 +251,8 @@ enum Cmd {
     /// Git access.
     #[command(subcommand)]
     Git(GitCmd),
+    /// Run the setup checks and test every model provider connection.
+    Doctor,
     /// Security overview.
     #[command(subcommand)]
     Security(SecurityCmd),
@@ -519,6 +522,7 @@ fn main() -> ExitCode {
             with_client(|c| docker::update(c, force, !no_pull))
         }
         Cmd::Status => status(),
+        Cmd::Doctor => doctor::run(json),
         Cmd::UserToken { rotate } => user_token(rotate),
         Cmd::Pair { host } => pair(host),
         Cmd::Ls => ls(),

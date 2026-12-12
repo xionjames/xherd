@@ -704,41 +704,56 @@ async fn plugin_install_with_several_plugins_asks_for_a_path() {
 /// One-shot HTTP server on a free port: answers the first request with
 /// `status` and `body`, and returns the request (head and body) it got.
 fn canned_server(status: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
+    let (url, h) = canned_replies(&[(status, body)]);
+    (url, std::thread::spawn(move || h.join().unwrap().remove(0)))
+}
+
+/// Like `canned_server`, answering one request with each reply in order.
+fn canned_replies(replies: &[(&str, &str)]) -> (String, std::thread::JoinHandle<Vec<String>>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let reply = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
+    let replies: Vec<String> = replies
+        .iter()
+        .map(|(status, body)| {
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        })
+        .collect();
     let h = std::thread::spawn(move || {
-        let (mut s, _) = listener.accept().unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut got = Vec::new();
-        let mut buf = [0u8; 4096];
-        loop {
-            let n = s.read(&mut buf).unwrap_or(0);
-            got.extend_from_slice(&buf[..n]);
-            let text = String::from_utf8_lossy(&got).into_owned();
-            if let Some((head, rest)) = text.split_once("\r\n\r\n") {
-                let len = head
-                    .lines()
-                    .find_map(|l| {
-                        l.to_ascii_lowercase()
-                            .strip_prefix("content-length:")
-                            .map(|v| v.trim().parse::<usize>().unwrap())
-                    })
-                    .unwrap_or(0);
-                if rest.len() >= len {
+        let mut requests = Vec::new();
+        for reply in replies {
+            let (mut s, _) = listener.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = s.read(&mut buf).unwrap_or(0);
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).into_owned();
+                if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                    let len = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if rest.len() >= len {
+                        break;
+                    }
+                }
+                if n == 0 {
                     break;
                 }
             }
-            if n == 0 {
-                break;
-            }
+            s.write_all(reply.as_bytes()).unwrap();
+            requests.push(String::from_utf8_lossy(&got).into_owned());
         }
-        s.write_all(reply.as_bytes()).unwrap();
-        String::from_utf8_lossy(&got).into_owned()
+        requests
     });
     (url, h)
 }
@@ -976,4 +991,87 @@ fn provider_test_and_models_print_the_answer_and_exit_by_status() {
     assert_eq!(code, Some(1));
     let printed: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(printed["message"], "gone");
+}
+
+#[test]
+fn doctor_prints_checks_and_connections_and_exits_by_what_fails() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str], replies: &[(&str, &str)]| {
+        let (url, h) = canned_replies(replies);
+        let env = [("XHERD_URL", url.as_str())];
+        let o = xherd(home.path(), home.path(), args, &env, "");
+        let requests = h.join().unwrap();
+        (
+            o.status.code(),
+            String::from_utf8(o.stdout).unwrap(),
+            requests,
+        )
+    };
+    let checks = r#"{"checks":[
+        {"id":"tmux","group":"system","label":"tmux","required":true,"ok":true,"detail":"3.5"},
+        {"id":"gh","group":"hosts","label":"gh","required":false,"ok":false,"detail":"missing"}]}"#;
+    let used =
+        r#"{"providers":[{"name":"work","usedBy":["agent:coder"]},{"name":"spare","usedBy":[]}]}"#;
+    let ok = r#"{"status":"ok","message":"the connection works"}"#;
+    let refused = r#"{"status":"key-refused","message":"refused"}"#;
+
+    // An optional check and an unused connection that fail do not fail it.
+    let (code, out, requests) = run(
+        &["doctor"],
+        &[
+            ("200 OK", checks),
+            ("200 OK", used),
+            ("200 OK", ok),
+            ("200 OK", refused),
+        ],
+    );
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "ok   tmux: 3.5\n\
+         WARN gh: missing\n\
+         ok   connection work (used by agent:coder): the connection works\n\
+         WARN connection spare (not used): refused\n"
+    );
+    assert!(requests[0].starts_with("GET /api/v1/checks "));
+    assert!(requests[1].starts_with("GET /api/v1/providers "));
+    assert!(requests[2].starts_with("POST /api/v1/providers/work/test "));
+
+    // A connection in use whose test is refused fails it.
+    let one = r#"{"providers":[{"name":"work","usedBy":["default"]}]}"#;
+    let none = r#"{"checks":[]}"#;
+    let (code, out, _) = run(
+        &["doctor"],
+        &[
+            ("200 OK", none),
+            ("200 OK", one),
+            ("422 Unprocessable Entity", r#"{"error":"no apiKey"}"#),
+        ],
+    );
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            Some(1),
+            "FAIL connection work (used by default): no apiKey\n"
+        )
+    );
+
+    // So do a required check and a `providers` check.
+    for (group, required) in [("system", true), ("providers", false)] {
+        let bad = format!(
+            r#"{{"checks":[{{"group":"{group}","label":"x","required":{required},"ok":false,"detail":"d"}}]}}"#
+        );
+        let (code, out, _) = run(
+            &["--json", "doctor"],
+            &[("200 OK", &bad), ("200 OK", r#"{"providers":[]}"#)],
+        );
+        assert_eq!(code, Some(1), "{group}");
+        let printed: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(printed["checks"][0]["group"], group);
+    }
+
+    // No daemon.
+    let env = [("XHERD_URL", "http://127.0.0.1:1")];
+    let o = xherd(home.path(), home.path(), &["doctor"], &env, "");
+    assert_eq!(o.status.code(), Some(2));
 }
