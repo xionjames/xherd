@@ -245,7 +245,8 @@ fn sorted(files: &[String]) -> Vec<&str> {
     v
 }
 
-fn next_id(commits: &[Commit], prefix: char) -> String {
+/// The next free commit id with `prefix`, as `U01`.
+pub fn next_id(commits: &[Commit], prefix: char) -> String {
     let n = commits
         .iter()
         .filter_map(|c| c.id.strip_prefix(prefix)?.parse::<u32>().ok())

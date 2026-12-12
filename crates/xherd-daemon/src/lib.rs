@@ -1778,6 +1778,18 @@ impl Daemon {
                     "files": files, "others": Vec::<String>::new(), "diff": diff,
                 }));
             }
+            Some("yours") => {
+                let files: Vec<String> = yours(&git, wd, &a)
+                    .await?
+                    .into_iter()
+                    .map(|e| e.path)
+                    .collect();
+                let diff = git.diff_proposed(wd, &files).await.map_err(git_err)?;
+                return Ok(serde_json::json!({
+                    "job": a.name, "head": head, "view": "yours", "files": files,
+                    "others": Vec::<String>::new(), "diff": diff,
+                }));
+            }
             Some("commit") => {
                 let id =
                     commit.ok_or_else(|| fail("bad_request", "commit=<id> is needed".into()))?;
@@ -1844,6 +1856,36 @@ impl Daemon {
         Ok(serde_json::json!({
             "job": a.name, "head": head, "commit": commit, "files": files,
             "others": others, "diff": diff,
+        }))
+    }
+
+    /// The job's "Your changes" (#296, R1, R2), read from git on each call:
+    /// `{job, merging, files: [{path, status, new}]}`. `new` marks a file
+    /// written after the job last left running. Read-only, run here rather
+    /// than in the actor.
+    pub async fn changes(&self, who: &str) -> Result<serde_json::Value, ActionError> {
+        let a = self.action(who, UserAction::Get).await?;
+        let wd = workdir_of(&a)?;
+        let git = xherd_git::Git::new("git");
+        let files: Vec<serde_json::Value> = yours(&git, wd, &a)
+            .await?
+            .into_iter()
+            .map(|e| {
+                use xherd_git::ChangeKind;
+                let status = match e.kind {
+                    ChangeKind::Added => "added",
+                    ChangeKind::Modified => "modified",
+                    ChangeKind::Deleted => "deleted",
+                    ChangeKind::Conflicted => "conflicted",
+                };
+                let new = e.kind != ChangeKind::Deleted
+                    && a.stopped_at
+                        .is_some_and(|at| modified_at(&wd.join(&e.path)).is_some_and(|m| m > at));
+                serde_json::json!({"path": e.path, "status": status, "new": new})
+            })
+            .collect();
+        Ok(serde_json::json!({
+            "job": a.name, "merging": git.merge_in_progress(wd).await, "files": files,
         }))
     }
 
@@ -2184,7 +2226,7 @@ fn diff_sides(a: &Job, view: Option<&str>, commit: Option<&str>) -> Result<Sides
             .ok_or_else(|| fail("no_base", format!("{} has no base branch", a.name)))
     };
     match view {
-        Some("uncommitted") => Ok(Sides {
+        Some("uncommitted" | "yours") => Ok(Sides {
             old: Some(Rev::Head),
             new: None,
         }),
@@ -2228,6 +2270,31 @@ fn diff_sides(a: &Job, view: Option<&str>, commit: Option<&str>) -> Result<Sides
             },
         }),
     }
+}
+
+/// `git status` of the job's worktree, narrowed to what is the user's to
+/// commit (#296, R1).
+async fn yours(
+    git: &xherd_git::Git,
+    wd: &std::path::Path,
+    a: &Job,
+) -> Result<Vec<xherd_git::StatusEntry>, ActionError> {
+    let entries = git
+        .status(wd)
+        .await
+        .map_err(|e| action_error("git", e.to_string()))?;
+    Ok(xherd_core::changes::your_changes(
+        entries,
+        |e| &e.path,
+        &a.commits,
+    ))
+}
+
+/// A file's mtime in the job's clock; `None` when it cannot be read.
+fn modified_at(path: &std::path::Path) -> Option<xherd_core::job::Millis> {
+    let t = path.symlink_metadata().ok()?.modified().ok()?;
+    let since = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
 }
 
 /// The revision git reads a side from; `None` for a root commit's old side.

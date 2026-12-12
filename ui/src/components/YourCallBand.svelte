@@ -10,6 +10,8 @@
   import { ago } from '../lib/format';
   import { prGate, stageLabel } from '../lib/flow';
   import { href } from '../lib/router.svelte';
+  import { offersCommitFirst } from '../lib/changes';
+  import CommitFirst from './CommitFirst.svelte';
 
   let { agent, flow, tabId }: { agent: Job; flow?: FlowInfo; tabId?: string } = $props();
   let text = $state('');
@@ -148,8 +150,11 @@
     }
     const body: Record<string, unknown> = { expect };
     if (g?.kind === 'commit' && msg.trim() && msg.trim() !== proposed.trim()) body.message = msg.trim();
-    run('approve', body, 'Could not approve');
+    const send = () => run('approve', body, 'Could not approve');
+    if (offersCommitFirst(g)) commitFirst?.before(send);
+    else send();
   }
+  let commitFirst = $state<CommitFirst>();
 </script>
 
 <section class="gband" aria-label="Your call">
@@ -233,3 +238,5 @@
     </div>
   {/if}
 </section>
+
+<CommitFirst bind:this={commitFirst} {agent} />

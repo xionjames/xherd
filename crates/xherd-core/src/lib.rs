@@ -5,6 +5,7 @@ pub mod action;
 pub mod action_detect;
 pub mod agent_def;
 pub mod autonomy;
+pub mod changes;
 pub mod chat;
 pub mod config;
 pub mod container;
