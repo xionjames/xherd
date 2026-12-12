@@ -1,5 +1,5 @@
-//! `xherd provider add|list|remove` (issue #267, R12): model provider
-//! connections over the API. A secret is read from stdin (one line per
+//! `xherd provider add|ls|rm|test|models` (issue #267, R12, R-1525): model
+//! provider connections over the API. A secret is read from stdin (one line per
 //! `--secret` field, in flag order), never a flag, and is never printed.
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -29,6 +29,15 @@ pub enum ProviderCmd {
     Ls,
     /// Delete a connection nothing names.
     Rm { name: String },
+    /// Check that a connection answers and takes its key (sends no prompt).
+    Test { name: String },
+    /// List the models a connection offers.
+    Models {
+        name: String,
+        /// Name the models as this runtime expects them.
+        #[arg(long)]
+        runtime: Option<String>,
+    },
 }
 
 /// `--value baseUrl=https://…`.
@@ -112,6 +121,14 @@ pub fn table(providers: &[Value]) -> String {
     out
 }
 
+/// 0 when the provider answered well or cannot be asked, else 1.
+fn exit_code(answer: &Value) -> i32 {
+    i32::from(!matches!(
+        answer["status"].as_str(),
+        Some("ok" | "unsupported")
+    ))
+}
+
 fn fail(what: &str, e: impl std::fmt::Display) -> i32 {
     eprintln!("xherd provider {what}: {e}");
     2
@@ -181,6 +198,42 @@ pub fn run(cmd: ProviderCmd, json: bool) -> i32 {
             }
             Err(e) => fail("rm", e),
         },
+        ProviderCmd::Test { name } => {
+            match c.call("POST", &format!("/providers/{name}/test"), None) {
+                Ok(v) => {
+                    if json {
+                        println!("{v}");
+                    } else {
+                        println!("{name}: {}", v["message"].as_str().unwrap_or("?"));
+                    }
+                    exit_code(&v)
+                }
+                Err(e) => fail("test", e),
+            }
+        }
+        ProviderCmd::Models { name, runtime } => {
+            let query = runtime.map(|r| format!("?runtime={r}")).unwrap_or_default();
+            match c.call("GET", &format!("/providers/{name}/models{query}"), None) {
+                Ok(v) => {
+                    if json {
+                        println!("{v}");
+                        return exit_code(&v);
+                    }
+                    for model in v["models"].as_array().into_iter().flatten() {
+                        println!("{}", model.as_str().unwrap_or("?"));
+                    }
+                    // Only the ids go to stdout, so the list can be piped.
+                    if v["status"] != json!("ok") {
+                        eprintln!("{name}: {}", v["message"].as_str().unwrap_or("?"));
+                    }
+                    if let Some(n) = v["dropped"].as_u64().filter(|n| *n > 0) {
+                        eprintln!("{n} ids left out");
+                    }
+                    exit_code(&v)
+                }
+                Err(e) => fail("models", e),
+            }
+        }
     }
 }
 

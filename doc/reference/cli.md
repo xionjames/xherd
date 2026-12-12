@@ -113,6 +113,8 @@ A connection tells a runtime to send its model requests somewhere else than its 
 | `xherd provider add <name> --provider <plugin> [--value FIELD=VALUE]… [--secret FIELD]…` | Save a connection (`name`: letters, digits, `.`, `_`, `-`). `--provider` is a provider plugin (`openrouter`, `bedrock`, `ollama`, `custom-provider`…). `--value` repeats for each plain field. Each `--secret FIELD` reads one line from stdin, in the order the flags are given (a prompt on a terminal, which does not hide what you type): a secret is never a flag, so it stays out of shell history and `ps` |
 | `xherd provider ls` | Connections with their provider, values, whether each secret is set (never the value), status and the agents that use them |
 | `xherd provider rm <name>` | Delete a connection; refused with `provider_in_use` while an agent, a profile or `defaultProvider` names it |
+| `xherd provider test <name> [--json]` | Check that the provider answers and takes the key, with requests that send no prompt. Exit 0 when the connection works or its provider cannot be tested, 1 when the key is refused, the provider cannot be reached or its answer is unexpected, 2 when the check could not run (unknown or incomplete connection, daemon not reachable) |
+| `xherd provider models <name> [--runtime R] [--json]` | The models the connection offers, one per line; with `--runtime`, named as that runtime expects them. Why there is no list, and how many ids were left out, goes to stderr. Exit codes as for `test` |
 
 ```sh
 printf '%s\n' "$KEY" | xherd provider add work --provider openrouter --secret apiKey
