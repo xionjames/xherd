@@ -19,6 +19,8 @@ services:
       XHERD_GID: ${XHERD_GID:?set XHERD_GID in .env (id -g)}
     # Loopback only: the daemon gives local rights to what arrives here.
     ports: ["127.0.0.1:${XHERD_PORT:-4740}:4740"]
+    # A model provider on this machine (Ollama…): Linux does not name it by itself.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       # Same path inside and out, so worktrees open in your IDE.
       - ${XHERD_WORKSPACE}:${XHERD_WORKSPACE}

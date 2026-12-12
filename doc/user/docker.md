@@ -91,6 +91,13 @@ The `nvm` plugin provides pnpm, yarn (1.x and 2+), bun and TypeScript next to No
 
 Tools a plugin needs that the image does not carry (for example Atlassian's `acli` for the Jira tracker) are installed the same way from the plugin's options, into the agents' home.
 
+### Model providers on your machine
+
+A [model provider](guide.md#model-providers) connection on `localhost`, `127.0.0.1` or `[::1]` (Ollama, a local gateway) means your machine, not the container: at each spawn xherd gives the runtime `host.docker.internal` instead. The saved connection does not change, and neither does any other address. To reach a server running inside the container, name it `127.0.0.2` and have it listen on all addresses.
+
+- The compose files xherd ships and writes declare the name (`extra_hosts: ["host.docker.internal:host-gateway"]`). Where it does not resolve, the URL is left as it is. An existing Linux install needs the line: run `xherd docker init --force` again with the options you used before, or add it to your `compose.yaml`, then recreate the container.
+- On Linux, Ollama listens on `127.0.0.1` only, so the container cannot reach it until you set `OLLAMA_HOST` to an address it can reach (for example the Docker bridge's, or `0.0.0.0`). Ollama has no authentication: with `0.0.0.0`, firewall port 11434 from your network.
+
 ### Open in your IDE
 
 Because paths are identical, `xherd open <job>` or the UI's Open in menu starts your editor on the worktree directly (VS Code, Cursor, Zed; Dev Containers when running in Docker). `xherd attach` and `xherd shell` run in the container for you.

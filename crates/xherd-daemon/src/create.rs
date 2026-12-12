@@ -13,6 +13,7 @@ use xherd_core::resolve::{Assignment, Effective};
 use xherd_core::xap::Refusal;
 use xherd_core::{Job, Status};
 use xherd_git::Git;
+use xherd_plugin::provider::Provider;
 use xherd_plugin::runtime::{self, Terminal};
 
 use crate::{ActionError, Daemon};
@@ -208,6 +209,33 @@ impl Daemon {
             .filter(|n| self.check_provider_for(n, runtime).is_ok()))
     }
 
+    /// Refuses `model_required` when what `connection` gives `runtime` needs a
+    /// model and none is set (R8): the spawn could not be made.
+    pub(crate) fn require_model(
+        &self,
+        connection: Option<&str>,
+        runtime: &str,
+        model: Option<&str>,
+    ) -> Result<(), ActionError> {
+        let Some(name) = connection.filter(|_| model.is_none()) else {
+            return Ok(());
+        };
+        let needs = self
+            .live_config()
+            .provider_connections
+            .get(name)
+            .and_then(|c| self.plugins.get(&c.provider))
+            .and_then(|p| Provider::of(&p.manifest).ok())
+            .is_some_and(|p| p.needs_model(runtime));
+        if needs {
+            return Err(refuse(
+                "model_required",
+                format!("connection {name} needs a model for {runtime}: choose one"),
+            ));
+        }
+        Ok(())
+    }
+
     /// One agent of a job, resolved once and kept (R37, R40): the runtime
     /// (the request's, else its own, else its fallback), autonomy, mode,
     /// model and the launch line. `new_job` and promote share it.
@@ -253,6 +281,7 @@ impl Daemon {
         snap.permission_mode = Some(eff.mode);
         snap.model = eff.model.clone();
         snap.provider = self.resolve_provider(eff.provider.as_deref(), &eff.runtime)?;
+        self.require_model(snap.provider.as_deref(), &eff.runtime, eff.model.as_deref())?;
         snap.launch = mode_launch(&term, eff.mode, eff.model.as_deref(), self.sandbox)?;
         // The skills it lists, not copied yet: the first stage's agent gets
         // them at creation, the others when the job switches to them (R39).
@@ -525,6 +554,10 @@ impl Daemon {
             None => self.resolve_provider(eff.provider.as_deref(), rt_name)?,
         };
         let driver = new::driver_for(req.driver, profile.as_ref(), &self.config, rt_name);
+        // An ACP job ignores the provider, so it needs no model for it.
+        if driver != xherd_core::job::Driver::Acp {
+            self.require_model(provider.as_deref(), rt_name, model.as_deref())?;
+        }
         let launch = if driver == xherd_core::job::Driver::Acp {
             // The ACP agent is its own process, started by the host (R8);
             // agents with their own launch line are not supported over it.
@@ -1101,7 +1134,7 @@ pub fn runtime_kits(
                     trust,
                     root: worktrees.to_path_buf(),
                 }),
-                resume: t.resume.map(|r| Resumer(r, Vec::new())),
+                resume: t.resume.map(|r| Resumer(r, Vec::new(), Vec::new())),
                 usage: t.usage,
                 prompt_args: t.prompt_args,
                 terminal: Some(terminal),
@@ -1117,13 +1150,14 @@ const EXPORT_MAX: usize = 64 * 1024 * 1024;
 /// Continue the runtime's last conversation (R-027): the launch arguments for
 /// a session id, only while the runtime still has that session's transcript.
 #[derive(Debug, Clone)]
-pub struct Resumer(pub runtime::Resume, pub Vec<String>);
+pub struct Resumer(pub runtime::Resume, pub Vec<String>, pub Vec<String>);
 
 impl Resumer {
     /// The same resumer whose export runs behind `launcher` (the provider's
-    /// `sh` prefix, R8); an empty one runs it as it is.
-    pub fn launched(&self, launcher: Vec<String>) -> Self {
-        Self(self.0.clone(), launcher)
+    /// `sh` prefix, R8) with the provider's `args` after it (R5); empty ones
+    /// run it as it is.
+    pub fn launched(&self, launcher: Vec<String>, args: Vec<String>) -> Self {
+        Self(self.0.clone(), launcher, args)
     }
 
     pub async fn argv(
@@ -1194,6 +1228,7 @@ impl Resumer {
     async fn export(&self, session: &str, file: &str) -> Option<String> {
         let mut argv = self.1.clone();
         argv.extend(self.0.export_argv(session, file)?);
+        argv.extend(self.2.iter().cloned());
         let mut cmd = xherd_core::exec::Cmd::new(argv)
             .timeout(std::time::Duration::from_secs(60))
             .as_agent();
@@ -1480,6 +1515,7 @@ mod tests {
                 prompt_args: Vec::new(),
             },
             Vec::new(),
+            Vec::new(),
         );
         let env = |_: &str| None;
         assert_eq!(
@@ -1510,6 +1546,7 @@ mod tests {
                 prompt_env: Default::default(),
             },
             Vec::new(),
+            Vec::new(),
         );
         let env = |_: &str| None;
         assert_eq!(
@@ -1539,6 +1576,7 @@ mod tests {
                 ..r.0
             },
             Vec::new(),
+            Vec::new(),
         );
         assert!(
             r.argv("s-1", &env).await.is_some(),
@@ -1553,7 +1591,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_export_runs_behind_the_provider_launcher() {
-        // Succeeds only when the launcher put XP in the export's env (R8).
+        // Succeeds only when the launcher put XP in the export's env and the
+        // provider's argument follows the command (R5, R8).
         let r = Resumer(
             runtime::Resume {
                 args: vec!["--session".into(), "{session}".into()],
@@ -1564,16 +1603,17 @@ mod tests {
                 export: vec![
                     "sh".into(),
                     "-c".into(),
-                    r#"test "$XP" = 1 && echo '{}'"#.into(),
+                    r#"test "$XP" = 1 && test "$1" = --arg && echo '{}'"#.into(),
                     "{session}".into(),
                 ],
                 prompt_env: Default::default(),
             },
             Vec::new(),
+            Vec::new(),
         );
         let env = |_: &str| None;
         assert_eq!(r.argv("s-1", &env).await, None, "no env: the export fails");
-        let r = r.launched(vec!["env".into(), "XP=1".into()]);
+        let r = r.launched(vec!["env".into(), "XP=1".into()], vec!["--arg".into()]);
         assert!(r.argv("s-1", &env).await.is_some());
     }
 

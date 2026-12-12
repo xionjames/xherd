@@ -1547,17 +1547,11 @@ impl Actor {
             self.runtime_name().to_string(),
         );
         tokio::spawn(async move {
-            let prefix = providers
-                .wrap(
-                    &id,
-                    provider.as_deref(),
-                    &runtime,
-                    model.as_deref(),
-                    Vec::new(),
-                )
+            let p = providers
+                .parts(&id, provider.as_deref(), &runtime, model.as_deref())
                 .await
                 .unwrap_or_default();
-            let r = r.launched(prefix);
+            let r = r.launched(p.prefix, p.args);
             // The transcript is in the agent user's home (R-1203).
             let env = xherd_core::runner::agent_env;
             let Some(text) = r.read(&session, &env, scratch.as_deref()).await else {
@@ -5344,13 +5338,15 @@ impl Actor {
     /// `launch` with the job's provider env in front (R7, R8), for a spawn
     /// of the agent's runtime; an unavailable connection refuses the spawn.
     /// The provider is the current agent's, else the job's own.
-    /// The provider connection and model of the agent that runs now, else the
-    /// job's.
+    /// The provider connection of the agent that runs now, else the job's; the
+    /// model is always the job's, which an agent switch sets and the user may
+    /// change since.
     fn provider_choice(&self) -> (Option<String>, Option<String>) {
-        match self.job.agent() {
-            Some(a) => (a.provider.clone(), a.model.clone()),
-            None => (self.job.provider.clone(), self.job.model.clone()),
-        }
+        let provider = match self.job.agent() {
+            Some(a) => a.provider.clone(),
+            None => self.job.provider.clone(),
+        };
+        (provider, self.job.model.clone())
     }
 
     /// `r` with its export behind the provider's launcher, so a runtime that
@@ -5359,19 +5355,18 @@ impl Actor {
     /// export runs as it is.
     async fn provider_resumer(&self, r: &crate::Resumer) -> crate::Resumer {
         let (provider, model) = self.provider_choice();
-        let prefix = self
+        let p = self
             .env
             .providers
-            .wrap(
+            .parts(
                 &self.job.id,
                 provider.as_deref(),
                 self.runtime_name(),
                 model.as_deref(),
-                Vec::new(),
             )
             .await
             .unwrap_or_default();
-        r.launched(prefix)
+        r.launched(p.prefix, p.args)
     }
 
     async fn provider_argv(&self, launch: Vec<String>) -> Result<Vec<String>, ActionError> {
@@ -6218,8 +6213,13 @@ impl Actor {
             .clone()
             .filter(|a| !a.is_empty())
             .ok_or_else(|| refuse("no_launch", "no runtime command to start"))?;
-        // Before the prompt is stored: a refused respawn changes nothing.
-        let argv = self.provider_argv(argv).await?;
+        // Before the prompt is stored: a refused respawn changes nothing. An
+        // ACP job takes no provider, as at its launch.
+        let argv = if self.job.driver == xherd_core::job::Driver::Acp {
+            argv
+        } else {
+            self.provider_argv(argv).await?
+        };
         self.job.next_prompt = Some(cmd.to_string());
         let argv = self.with_launch_prompt(argv);
         self.apply_mcp_allow().await;

@@ -1,0 +1,54 @@
+{
+  "name": "ollama",
+  "kind": "provider",
+  "version": "0.1.0",
+  "label": "Ollama",
+  "description": "Run an agent on models served by an Ollama server, with no API key.",
+  "data": {
+    "fields": [
+      { "id": "baseUrl", "label": "Base URL", "default": "http://localhost:11434", "url": true }
+    ],
+    "runtimes": {
+      "claude-code": {
+        "env": {
+          "ANTHROPIC_BASE_URL": "{baseUrl}",
+          "ANTHROPIC_AUTH_TOKEN": "ollama",
+          "ANTHROPIC_API_KEY": ""
+        },
+        "modelEnv": [
+          "ANTHROPIC_DEFAULT_SONNET_MODEL",
+          "ANTHROPIC_DEFAULT_OPUS_MODEL",
+          "ANTHROPIC_DEFAULT_HAIKU_MODEL"
+        ],
+        "models": [],
+        "notes": "Set a model: one you have pulled, with tool use. It is used for every Claude Code model slot. Ollama must serve the Anthropic Messages API."
+      },
+      "opencode": {
+        "jsonEnv": {
+          "LLM_PROVIDER_CONFIG": {
+            "xherd": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": { "baseURL": "{baseUrl}/v1" },
+              "models": { "{model}": {} }
+            }
+          }
+        },
+        "model": "xherd/{model}",
+        "modelEnv": [],
+        "models": [],
+        "notes": "A model is required: name it as Ollama does (for example qwen3-coder:30b)."
+      },
+      "codex": {
+        "args": [
+          "-c", "model_provider=\"xherd\"",
+          "-c", "model_providers.xherd.name=\"xherd\"",
+          "-c", "model_providers.xherd.base_url=\"{baseUrl}/v1\"",
+          "-c", "model_providers.xherd.wire_api=\"responses\""
+        ],
+        "modelEnv": [],
+        "models": [],
+        "notes": "Set a model, named as Ollama does. Ollama must serve the OpenAI Responses API."
+      }
+    }
+  }
+}

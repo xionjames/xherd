@@ -48,6 +48,8 @@ pub fn builtins() -> Vec<Manifest> {
         include_str!("../../../plugins/herd-tiles/xherd-plugin.json"),
         include_str!("../../../plugins/custom-provider/xherd-plugin.json"),
         include_str!("../../../plugins/openrouter/xherd-plugin.json"),
+        include_str!("../../../plugins/bedrock/xherd-plugin.json"),
+        include_str!("../../../plugins/ollama/xherd-plugin.json"),
     ]
     .into_iter()
     .map(|json| Manifest::parse(json).expect("built-in plugin manifest is valid (tested)"))
@@ -485,13 +487,27 @@ mod provider_builtins {
             .collect()
     }
 
+    fn codex_args(base: &str, key: &str) -> Vec<String> {
+        [
+            "model_provider=\"xherd\"".to_string(),
+            "model_providers.xherd.name=\"xherd\"".to_string(),
+            format!("model_providers.xherd.base_url=\"{base}\""),
+            format!("model_providers.xherd.env_key=\"{key}\""),
+            "model_providers.xherd.wire_api=\"responses\"".to_string(),
+        ]
+        .into_iter()
+        .flat_map(|v| ["-c".to_string(), v])
+        .collect()
+    }
+
     #[test]
-    fn openrouter_renders_the_env_for_both_runtimes() {
+    fn openrouter_renders_each_runtime() {
         let p = provider("openrouter");
         let v = values(&[("apiKey", "sk-or")]);
         let env = p
-            .render_env("claude-code", &v, Some("vendor/model"))
-            .unwrap();
+            .render("claude-code", &v, Some("vendor/model"), None)
+            .unwrap()
+            .env;
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("ANTHROPIC_BASE_URL"), Some("https://openrouter.ai/api"));
         assert_eq!(get("ANTHROPIC_AUTH_TOKEN"), Some("sk-or"));
@@ -502,12 +518,86 @@ mod provider_builtins {
                 Some("vendor/model")
             );
         }
-        let env = p.render_env("opencode", &v, Some("ignored")).unwrap();
+        let env = p.render("opencode", &v, Some("ignored"), None).unwrap().env;
         assert_eq!(
             env,
             [("OPENROUTER_API_KEY".to_string(), "sk-or".to_string())]
         );
-        assert!(!p.supports("codex"));
+        let r = p.render("codex", &v, Some("vendor/model"), None).unwrap();
+        assert_eq!(
+            r.env,
+            [("OPENROUTER_API_KEY".to_string(), "sk-or".to_string())]
+        );
+        assert_eq!(
+            r.args,
+            codex_args("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY")
+        );
+        assert_eq!(r.model, None);
+    }
+
+    #[test]
+    fn bedrock_renders_each_runtime() {
+        let p = provider("bedrock");
+        assert_eq!(p.missing(&values(&[])), ["region", "apiKey"]);
+        let v = values(&[("region", "eu-west-1"), ("apiKey", "k")]);
+        let aws = [
+            ("AWS_BEARER_TOKEN_BEDROCK".to_string(), "k".to_string()),
+            ("AWS_REGION".to_string(), "eu-west-1".to_string()),
+        ];
+        for runtime in ["claude-code", "opencode", "codex"] {
+            assert!(!p.needs_model(runtime), "{runtime}");
+        }
+        let env = p.render("claude-code", &v, Some("m1"), None).unwrap().env;
+        assert!(env.starts_with(&aws));
+        assert_eq!(env[2], ("CLAUDE_CODE_USE_BEDROCK".into(), "1".into()));
+        for (i, slot) in ["SONNET", "OPUS", "HAIKU"].iter().enumerate() {
+            assert_eq!(
+                env[3 + i],
+                (format!("ANTHROPIC_DEFAULT_{slot}_MODEL"), "m1".into())
+            );
+        }
+        let r = p.render("opencode", &v, Some("m1"), None).unwrap();
+        assert_eq!(r.env, aws);
+        assert!(r.args.is_empty() && r.model.is_none());
+        let r = p.render("codex", &v, Some("m1"), None).unwrap();
+        assert_eq!(r.env, aws);
+        assert_eq!(r.args, ["-c", "model_provider=\"amazon-bedrock\""]);
+    }
+
+    #[test]
+    fn ollama_renders_each_runtime_without_a_key() {
+        let p = provider("ollama");
+        let v = values(&[]);
+        assert!(p.missing(&v).is_empty());
+        assert!(p.needs_model("opencode"));
+        assert!(!p.needs_model("claude-code") && !p.needs_model("codex"));
+        let env = p.render("claude-code", &v, Some("m1"), None).unwrap().env;
+        assert_eq!(
+            env[..3],
+            [
+                ("ANTHROPIC_API_KEY".to_string(), String::new()),
+                ("ANTHROPIC_AUTH_TOKEN".into(), "ollama".into()),
+                ("ANTHROPIC_BASE_URL".into(), "http://localhost:11434".into()),
+            ]
+        );
+        assert_eq!(env.len(), 6);
+        let r = p.render("opencode", &v, Some("m1"), None).unwrap();
+        assert_eq!(r.model.as_deref(), Some("xherd/m1"));
+        assert_eq!(r.env.len(), 1);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&r.env[0].1).unwrap(),
+            serde_json::json!({"xherd": {
+                "npm": "@ai-sdk/openai-compatible",
+                "options": {"baseURL": "http://localhost:11434/v1"},
+                "models": {"m1": {}}
+            }})
+        );
+        let v = values(&[("baseUrl", "http://gpu.lan:11434/")]);
+        let r = p.render("codex", &v, None, None).unwrap();
+        assert!(r.env.is_empty());
+        let mut want = codex_args("http://gpu.lan:11434/v1", "none");
+        want.drain(6..8); // no key, so no `env_key`
+        assert_eq!(r.args, want);
     }
 
     #[test]
@@ -515,19 +605,34 @@ mod provider_builtins {
         let p = provider("custom-provider");
         assert_eq!(p.missing(&values(&[])), ["baseUrl", "apiKey"]);
         let v = values(&[("baseUrl", "http://localhost:4000"), ("apiKey", "k")]);
-        let env = p.render_env("opencode", &v, None).unwrap();
+        assert!(p.needs_model("opencode"));
+        assert!(!p.needs_model("claude-code") && !p.needs_model("codex"));
+        let r = p.render("opencode", &v, Some("m1"), None).unwrap();
+        assert_eq!(r.model.as_deref(), Some("xherd/m1"));
+        assert_eq!(r.env[0], ("LLM_PROVIDER_API_KEY".into(), "k".into()));
+        assert_eq!(r.env[1].0, "LLM_PROVIDER_CONFIG");
+        assert_eq!(r.env.len(), 2);
         assert_eq!(
-            env,
-            [
-                ("OPENAI_API_KEY".to_string(), "k".to_string()),
-                (
-                    "OPENAI_BASE_URL".to_string(),
-                    "http://localhost:4000".to_string()
-                ),
-            ]
+            serde_json::from_str::<serde_json::Value>(&r.env[1].1).unwrap(),
+            serde_json::json!({"xherd": {
+                "npm": "@ai-sdk/openai-compatible",
+                "options": {
+                    "baseURL": "http://localhost:4000",
+                    "apiKey": "{env:LLM_PROVIDER_API_KEY}"
+                },
+                "models": {"m1": {}}
+            }})
         );
-        let env = p.render_env("claude-code", &v, None).unwrap();
+        let env = p.render("claude-code", &v, None, None).unwrap().env;
         assert!(env.contains(&("ANTHROPIC_BASE_URL".into(), "http://localhost:4000".into())));
-        assert!(p.notes("opencode").contains("Not confirmed"));
+        let r = p.render("codex", &v, None, None).unwrap();
+        assert_eq!(
+            r.env,
+            [("LLM_PROVIDER_API_KEY".to_string(), "k".to_string())]
+        );
+        assert_eq!(
+            r.args,
+            codex_args("http://localhost:4000", "LLM_PROVIDER_API_KEY")
+        );
     }
 }

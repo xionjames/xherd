@@ -4,6 +4,7 @@
 //! write-only: no view, log or error carries one.
 
 use std::collections::BTreeMap;
+use std::net::ToSocketAddrs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use xherd_core::Status;
 use xherd_core::config::{Config, ProviderConnection, Secrets};
 use xherd_core::paths::Paths;
-use xherd_plugin::{Kind, Registry, provider::Provider};
+use xherd_plugin::{
+    Kind, Registry,
+    provider::{Provider, Rendered},
+};
 
 use crate::{ActionError, Daemon};
 
@@ -400,7 +404,13 @@ impl Daemon {
 
     /// What the actors read a connection's env through (R7).
     pub fn provider_env(&self) -> ProviderEnv {
-        ProviderEnv::new(&self.paths, &self.config, &self.secrets, &self.plugins)
+        ProviderEnv::new(
+            &self.paths,
+            &self.config,
+            &self.secrets,
+            &self.plugins,
+            self.sandbox,
+        )
     }
 }
 
@@ -415,6 +425,17 @@ fn plugin_of(plugins: &Registry, name: &str, c: &Config) -> Result<Provider, Act
     Provider::of(&p.manifest).map_err(|e| err("bad_manifest", e))
 }
 
+/// What a connection adds to a command line.
+#[derive(Debug, Default)]
+pub struct Parts {
+    /// Goes before the command: the launcher that loads the env file.
+    pub prefix: Vec<String>,
+    /// Goes after the command's own arguments.
+    pub args: Vec<String>,
+    /// The name to give the runtime in place of the model, if it differs.
+    pub model: Option<String>,
+}
+
 /// Reads a connection's env from the saved config and secrets. Cheap to
 /// clone; the actors hold one, the files it reads are re-read at each call.
 #[derive(Clone)]
@@ -423,6 +444,9 @@ pub struct ProviderEnv {
     config: Arc<Config>,
     secrets: Arc<Secrets>,
     plugins: Arc<Registry>,
+    /// The daemon runs in the xherd container, where a loopback URL does not
+    /// reach the user's machine (R6).
+    container: bool,
 }
 
 impl ProviderEnv {
@@ -431,12 +455,14 @@ impl ProviderEnv {
         config: &Arc<Config>,
         secrets: &Arc<Secrets>,
         plugins: &Arc<Registry>,
+        container: bool,
     ) -> Self {
         Self {
             paths: paths.clone(),
             config: config.clone(),
             secrets: secrets.clone(),
             plugins: plugins.clone(),
+            container,
         }
     }
 
@@ -474,6 +500,16 @@ impl ProviderEnv {
         runtime: &str,
         model: Option<&str>,
     ) -> Result<Vec<(String, String)>, ActionError> {
+        self.render(name, runtime, model, None).map(|r| r.env)
+    }
+
+    fn render(
+        &self,
+        name: &str,
+        runtime: &str,
+        model: Option<&str>,
+        host_alias: Option<&str>,
+    ) -> Result<Rendered, ActionError> {
         self.check(name, runtime)
             .map_err(|e| err("provider_unavailable", e.message))?;
         let c = self.live_config();
@@ -483,15 +519,13 @@ impl ProviderEnv {
         let secrets =
             Secrets::load(&self.paths.secrets()).unwrap_or_else(|_| (*self.secrets).clone());
         values.extend(secrets.connection_secrets(name));
-        p.render_env(runtime, &values, model)
+        p.render(runtime, &values, model, host_alias)
             .map_err(|e| err("provider_unavailable", format!("{name}: {e}")))
     }
 
-    /// `argv` run with the env of connection `name` (R7, R8): the env goes in
-    /// a 0600 file outside the worktree, which a `sh` launcher reads just
-    /// before it execs `argv`, so no value is in an argv or the tmux
-    /// environment. With no connection a stale file of the job is removed.
-    /// Any failure refuses the spawn and starts nothing.
+    /// `argv` run with what connection `name` gives the runtime (R5, R7, R8):
+    /// behind the launcher of `parts`, with the value after `--model` renamed
+    /// and the provider's arguments at the end.
     pub async fn wrap(
         &self,
         job: &str,
@@ -500,14 +534,42 @@ impl ProviderEnv {
         model: Option<&str>,
         argv: Vec<String>,
     ) -> Result<Vec<String>, ActionError> {
+        let p = self.parts(job, connection, runtime, model).await?;
+        let mut argv = argv;
+        if let Some(model) = p.model
+            && let Some(i) = argv.iter().position(|a| a == "--model")
+            && let Some(value) = argv.get_mut(i + 1)
+        {
+            *value = model;
+        }
+        let mut out = p.prefix;
+        out.extend(argv);
+        out.extend(p.args);
+        Ok(out)
+    }
+
+    /// Writes the env of connection `name` to a 0600 file outside the
+    /// worktree and returns the `sh` launcher that reads it just before it
+    /// execs what follows, so no env value is in an argv or the tmux
+    /// environment (R7, R8). Arguments never hold a secret (R1). With no
+    /// connection a stale file of the job is removed. Any failure refuses the
+    /// spawn and starts nothing.
+    pub async fn parts(
+        &self,
+        job: &str,
+        connection: Option<&str>,
+        runtime: &str,
+        model: Option<&str>,
+    ) -> Result<Parts, ActionError> {
         let file = self.env_file(job);
         let dir = file.parent().expect("a file in the env folder");
         let Some(name) = connection else {
             let _ = xherd_core::runner::remove_file(&file, dir).await;
-            return Ok(argv);
+            return Ok(Parts::default());
         };
-        let env = self.resolve(name, runtime, model)?;
-        let text = xherd_plugin::provider::env_file_text(&env);
+        let alias = host_alias(self.container, || (HOST_ALIAS, 0).to_socket_addrs().is_ok()).await;
+        let rendered = self.render(name, runtime, model, alias)?;
+        let text = xherd_plugin::provider::env_file_text(&rendered.env);
         // The error text is the io kind, never the content.
         let io = |e: std::io::Error| err("provider_unavailable", format!("{name}: env file: {e}"));
         xherd_core::runner::mkdir(dir, 0o700).await.map_err(io)?;
@@ -523,8 +585,11 @@ impl ProviderEnv {
         .map(String::from)
         .into();
         out.push(file.to_string_lossy().into_owned());
-        out.extend(argv);
-        Ok(out)
+        Ok(Parts {
+            prefix: out,
+            args: rendered.args,
+            model: rendered.model,
+        })
     }
 
     /// Where a job's env file lives: outside its worktree (R8).
@@ -536,5 +601,35 @@ impl ProviderEnv {
     }
 }
 
+/// The name the container reaches the user's machine by.
+const HOST_ALIAS: &str = "host.docker.internal";
+
+/// The name that replaces a loopback host in a connection's URLs (R6):
+/// `HOST_ALIAS`, only in the container and only when `resolves` says it
+/// resolves there. `resolves` blocks and is not run outside the container.
+async fn host_alias(
+    container: bool,
+    resolves: impl FnOnce() -> bool + Send + 'static,
+) -> Option<&'static str> {
+    if !container {
+        return None;
+    }
+    let found = tokio::task::spawn_blocking(resolves).await;
+    found.unwrap_or(false).then_some(HOST_ALIAS)
+}
+
 /// The folder of the env files, under the workspace and outside any worktree.
 pub const ENV_DIR: &str = ".xherd-providers";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn loopback_alias_only_in_a_container_where_it_resolves() {
+        assert_eq!(host_alias(true, || true).await, Some(HOST_ALIAS));
+        assert_eq!(host_alias(true, || false).await, None);
+        let outside = host_alias(false, || panic!("looked up outside the container"));
+        assert_eq!(outside.await, None);
+    }
+}

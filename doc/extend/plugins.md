@@ -14,7 +14,7 @@ A plugin is a folder with an `xherd-plugin.json` manifest. xherd loads built-in 
 | `gitlab` | host | The same for GitLab merge requests through `glab api` |
 | `bitbucket` | host | Git access only (a token kept by xherd); no pull request support yet |
 | `jira`, `github-issues`, `gitlab-issues` | tracker | Ticket keys as links, the Ticket tab (reading the ticket and its comments), posting a summary you accepted |
-| `openrouter`, `custom-provider` | provider | Where a runtime sends its model requests: an OpenRouter key, or any endpoint you name, for Claude Code and opencode ([Model provider plugins](#model-provider-plugins-kind-provider)) |
+| `openrouter`, `bedrock`, `ollama`, `custom-provider` | provider | Where a runtime sends its model requests: an OpenRouter key, Amazon Bedrock, an Ollama server or any endpoint you name, for Claude Code, opencode and Codex ([Model provider plugins](#model-provider-plugins-kind-provider)) |
 | `sdkman`, `nvm`, `uv`, `go`, `rustup` | toolchain | Which version files they read and how to find or install a tool |
 
 `rustup` also has an optional check for a C compiler (`cc`), which Rust needs to link. In the container, where nothing can install system packages, its Fix downloads a pinned Zig into `~/.local/zig` and adds a `cc` shim that runs `zig cc`; natively it shows how to install the platform's compiler.
@@ -321,7 +321,7 @@ Claude Code, opencode, Codex and Pi are built in. A job's runtime is chosen when
 
 ## Model provider plugins (kind `provider`)
 
-A provider plugin says how to point a runtime at another model endpoint (a gateway, OpenRouter, a company proxy). It holds no values and no code: it declares the fields a connection asks for and, for each runtime it supports, the environment variables to set. The user saves a *connection* (a name, the provider and its values) in Settings → Model providers or with `xherd provider add`, and a saved agent names it. See [Model providers](../user/guide.md#model-providers).
+A provider plugin says how to point a runtime at another model endpoint (a gateway, OpenRouter, a company proxy). It holds no values and no code: it declares the fields a connection asks for and, for each runtime it supports, the environment variables and launch arguments to set. The user saves a *connection* (a name, the provider and its values) in Settings → Model providers or with `xherd provider add`, and a saved agent names it. See [Model providers](../user/guide.md#model-providers).
 
 ```json
 {
@@ -329,7 +329,7 @@ A provider plugin says how to point a runtime at another model endpoint (a gatew
   "data": {
     "fields": [
       { "id": "apiKey", "label": "API key", "secret": true, "required": true },
-      { "id": "baseUrl", "label": "Base URL", "default": "https://openrouter.ai/api" }
+      { "id": "baseUrl", "label": "Base URL", "default": "https://openrouter.ai/api", "url": true }
     ],
     "runtimes": {
       "claude-code": {
@@ -343,16 +343,19 @@ A provider plugin says how to point a runtime at another model endpoint (a gatew
 }
 ```
 
-- `data.fields`: `id`, `label`, `secret` (stored only in `secrets.json`, write-only everywhere), `required` and `default`.
+- `data.fields`: `id`, `label`, `secret` (stored only in `secrets.json`, write-only everywhere), `required`, `default` and `url` (a URL: a trailing `/` is trimmed, in the container a loopback host becomes `host.docker.internal`, and one with a user or password may not go into `args`).
 - `data.runtimes.<runtime>`: a provider supports exactly the runtimes it has an entry for; an agent whose runtime has none is refused (`provider_unsupported`).
   - `env`: variable → value. `{field}` is replaced by the connection's value; an unknown placeholder is refused when the manifest loads. An empty value (`"ANTHROPIC_API_KEY": ""`) sets the variable empty, which hides one the user's own login would set. Names must match `[A-Z_][A-Z0-9_]*` and may not be `PATH`, `HOME` or `XHERD_*`.
   - `modelEnv`: variables that receive the agent's model when it has one (Claude Code has one per model slot, so all three get it).
+  - `args`: arguments added at the end of the runtime's command line, with `{field}` placeholders (Codex: `["-c", "model_provider=\"xherd\""]`). A manifest whose arguments name a secret field is refused; a value with `"`, `\` or a control character is refused at spawn.
+  - `jsonEnv`: variable → JSON, for a runtime that takes its config that way. `{field}` and `{model}` are replaced in keys and strings and the result is serialised, so values are escaped; other braces (`{env:X}`) stay. A name may not be in `env` or `modelEnv` too. opencode's launcher reads `LLM_PROVIDER_CONFIG` as its `provider` config.
+  - `model`: the name the runtime is given in place of the agent's model (`"xherd/{model}"`). An entry with one needs a model: a job or agent without it is refused (`model_required`). `{model}` in `jsonEnv` requires this template.
   - `models`: suggestions for the agent form, in the same forms as a runtime's `models`; they replace the runtime's own list for an agent that uses the provider. Any name can still be typed.
   - `notes`: text shown under the Model provider select for that runtime.
-- Delivery: at every spawn of the job's runtime (start, respawn at approval, resume, the headless export and TODO checks) xherd writes the rendered variables to a mode `0600` file outside the worktree and starts the runtime through a launcher that sources it. Values are quoted, so a value with `'` or `$(…)` stays literal. They never go in argv, the tmux environment, `.xherd/`, events or logs. See [Security](../user/security.md#secrets).
+- Delivery: at every spawn of the job's runtime (start, respawn at approval, resume, the headless export and TODO checks) xherd writes the rendered variables to a mode `0600` file outside the worktree and starts the runtime through a launcher that sources it, with `args` added to the command. Env values are quoted, so a value with `'` or `$(…)` stays literal. They never go in argv, the tmux environment, `.xherd/`, events or logs. See [Security](../user/security.md#secrets).
 - External providers are installed like any plugin; the preview shows the manifest. A provider's `env` runs nothing by itself, but it decides where the agent's requests and key go: read it before installing one.
 
-Not confirmed: the built-in `custom-provider` gives opencode `OPENAI_BASE_URL` and `OPENAI_API_KEY`, and some opencode versions ignore the base URL for their `openai` provider. Mapping a provider into a runtime's own config file (needed for Codex) is not supported yet.
+No runtime config file is edited: everything applies to that run only. What each built-in needs, and which pairs were not checked against the real service, is in the [guide](../user/guide.md#what-each-pair-needs).
 
 ## External plugins
 

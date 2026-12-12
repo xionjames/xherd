@@ -3,10 +3,10 @@
   "kind": "provider",
   "version": "0.1.0",
   "label": "Custom endpoint",
-  "description": "Run an agent against any endpoint you name: a gateway, a proxy or a local server. Claude Code needs one that speaks the Anthropic API; opencode one that speaks the OpenAI API.",
+  "description": "Run an agent against any endpoint you name: a gateway, a proxy or a local server. Claude Code needs one that speaks the Anthropic API; opencode one that speaks the OpenAI API, Codex one that speaks the OpenAI Responses API.",
   "data": {
     "fields": [
-      { "id": "baseUrl", "label": "Base URL", "required": true },
+      { "id": "baseUrl", "label": "Base URL", "required": true, "url": true },
       { "id": "apiKey", "label": "API key", "secret": true, "required": true }
     ],
     "runtimes": {
@@ -26,12 +26,36 @@
       },
       "opencode": {
         "env": {
-          "OPENAI_BASE_URL": "{baseUrl}",
-          "OPENAI_API_KEY": "{apiKey}"
+          "LLM_PROVIDER_API_KEY": "{apiKey}"
         },
+        "jsonEnv": {
+          "LLM_PROVIDER_CONFIG": {
+            "xherd": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": { "baseURL": "{baseUrl}", "apiKey": "{env:LLM_PROVIDER_API_KEY}" },
+              "models": { "{model}": {} }
+            }
+          }
+        },
+        "model": "xherd/{model}",
         "modelEnv": [],
         "models": [],
-        "notes": "The endpoint must speak the OpenAI API. Not confirmed: opencode's openai provider may ignore OPENAI_BASE_URL in some versions; if the endpoint is not reached, opencode's own provider config is needed."
+        "notes": "The endpoint must speak the OpenAI Chat Completions API. The Base URL is used as it is, so it usually ends in /v1. A model is required: name it as the endpoint does."
+      },
+      "codex": {
+        "env": {
+          "LLM_PROVIDER_API_KEY": "{apiKey}"
+        },
+        "args": [
+          "-c", "model_provider=\"xherd\"",
+          "-c", "model_providers.xherd.name=\"xherd\"",
+          "-c", "model_providers.xherd.base_url=\"{baseUrl}\"",
+          "-c", "model_providers.xherd.env_key=\"LLM_PROVIDER_API_KEY\"",
+          "-c", "model_providers.xherd.wire_api=\"responses\""
+        ],
+        "modelEnv": [],
+        "models": [],
+        "notes": "The endpoint must speak the OpenAI Responses API. The Base URL is used as it is, so it usually ends in /v1. Name the model as the endpoint does."
       }
     }
   }

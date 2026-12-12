@@ -3,6 +3,7 @@
 //! permissions as config content for a private server, because its
 //! full-screen client takes no `--model`, its shared background service
 //! never sees a job's environment and it does not read `OPENCODE_PERMISSION`.
+//! A model provider's `LLM_PROVIDER_CONFIG` goes into the same content.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -41,6 +42,7 @@ fn run(version: &str, args: &[&str]) -> Vec<String> {
         .env("PATH", path)
         .env("OPENCODE_PERMISSION", r#"{"*":"deny","edit":"deny"}"#)
         .env_remove("OPENCODE_CONFIG_CONTENT")
+        .env_remove("LLM_PROVIDER_CONFIG")
         .output()
         .unwrap();
     assert!(
@@ -105,4 +107,62 @@ fn opencode_2_without_model_or_permissions() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("ARGS:--standalone --session s"), "{text}");
     assert!(text.contains("CFG:{}"), "{text}");
+}
+
+/// Runs the launch and the check command with a provider config in the
+/// environment and returns the `CFG:` line of each.
+fn configs_with_provider(version: &str, args: &[&str]) -> [String; 2] {
+    let dir = tempfile::tempdir().unwrap();
+    fake_opencode(dir.path(), version);
+    let m = xherd_plugin::builtins()
+        .into_iter()
+        .find(|m| m.name == "opencode")
+        .unwrap();
+    let t = Terminal::of(&m).unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    [t.launch.clone(), t.check.unwrap().argv].map(|argv| {
+        let out = Command::new(&argv[0])
+            .args(&argv[1..])
+            .args(args)
+            .env("PATH", &path)
+            .env("LLM_PROVIDER_CONFIG", r#"{"xherd":{"name":"a b"}}"#)
+            .env_remove("OPENCODE_PERMISSION")
+            .env_remove("OPENCODE_CONFIG_CONTENT")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find(|l| l.starts_with("CFG:"))
+            .unwrap()
+            .to_string()
+    })
+}
+
+#[test]
+fn opencode_1_gets_the_provider_as_config_content() {
+    for cfg in configs_with_provider("1.19.6", &[]) {
+        assert_eq!(cfg, r#"CFG:{"provider":{"xherd":{"name":"a b"}}}"#);
+    }
+}
+
+#[test]
+fn opencode_2_gets_the_provider_beside_model_and_permissions() {
+    let [launch, check] = configs_with_provider("opencode v2.4.5", &["--model", "xherd/m"]);
+    assert_eq!(
+        launch,
+        r#"CFG:{"model":"xherd/m","provider":{"xherd":{"name":"a b"}}}"#
+    );
+    // The check command sets its own read-only permissions.
+    assert!(
+        check.starts_with(r#"CFG:{"model":"xherd/m","permission":{"*":"deny""#),
+        "{check}"
+    );
+    assert!(
+        check.ends_with(r#","provider":{"xherd":{"name":"a b"}}}"#),
+        "{check}"
+    );
 }

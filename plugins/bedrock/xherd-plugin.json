@@ -1,0 +1,48 @@
+{
+  "name": "bedrock",
+  "kind": "provider",
+  "version": "0.1.0",
+  "label": "Amazon Bedrock",
+  "description": "Run an agent on models served by Amazon Bedrock, with a region and a Bedrock API key.",
+  "data": {
+    "fields": [
+      { "id": "region", "label": "AWS region", "required": true },
+      { "id": "apiKey", "label": "Bedrock API key", "secret": true, "required": true }
+    ],
+    "runtimes": {
+      "claude-code": {
+        "env": {
+          "CLAUDE_CODE_USE_BEDROCK": "1",
+          "AWS_REGION": "{region}",
+          "AWS_BEARER_TOKEN_BEDROCK": "{apiKey}"
+        },
+        "modelEnv": [
+          "ANTHROPIC_DEFAULT_SONNET_MODEL",
+          "ANTHROPIC_DEFAULT_OPUS_MODEL",
+          "ANTHROPIC_DEFAULT_HAIKU_MODEL"
+        ],
+        "models": [],
+        "notes": "Set a model: a Bedrock model or inference profile id for your region. It is used for every Claude Code model slot."
+      },
+      "opencode": {
+        "env": {
+          "AWS_REGION": "{region}",
+          "AWS_BEARER_TOKEN_BEDROCK": "{apiKey}"
+        },
+        "modelEnv": [],
+        "models": [],
+        "notes": "Set a model, named as amazon-bedrock/<model>."
+      },
+      "codex": {
+        "env": {
+          "AWS_REGION": "{region}",
+          "AWS_BEARER_TOKEN_BEDROCK": "{apiKey}"
+        },
+        "args": ["-c", "model_provider=\"amazon-bedrock\""],
+        "modelEnv": [],
+        "models": [],
+        "notes": "Set a model. Codex uses Bedrock's OpenAI-compatible endpoint: OpenAI-style models in some regions only, not Claude models."
+      }
+    }
+  }
+}

@@ -510,7 +510,13 @@ impl Daemon {
             .collect::<Vec<_>>();
         let (config, secrets, plugins) = (Arc::new(config), Arc::new(secrets), Arc::new(plugins));
         let env = actor::Env {
-            providers: providers::ProviderEnv::new(&paths, &config, &secrets, &plugins),
+            providers: providers::ProviderEnv::new(
+                &paths,
+                &config,
+                &secrets,
+                &plugins,
+                opts.sandbox,
+            ),
             store: store.clone(),
             driver: opts.driver.clone(),
             hub: hub.clone(),
@@ -750,6 +756,19 @@ impl Daemon {
     pub async fn set_model(&self, who: &str, model: Option<&str>) -> Result<Job, ActionError> {
         let model = create::clean_model(model)?;
         let a = self.action(who, UserAction::Get).await?;
+        // The next spawn goes through the running agent's connection (R8); an
+        // ACP job takes none.
+        if a.driver != xherd_core::job::Driver::Acp {
+            let provider = match a.agent() {
+                Some(agent) => &agent.provider,
+                None => &a.provider,
+            };
+            let runtime = a
+                .runtime
+                .as_deref()
+                .unwrap_or(xherd_flow::approve::DEFAULT_RUNTIME);
+            self.require_model(provider.as_deref(), runtime, model.as_deref())?;
+        }
         let mode = a.permission_mode.unwrap_or_default();
         let launch = self.agent_launch(&a, mode, model.as_deref())?;
         self.action(who, UserAction::SetModel { model, launch })
