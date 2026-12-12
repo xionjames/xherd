@@ -1832,6 +1832,23 @@ async fn commit_changes_reports_a_refusing_hook() {
     assert!(!git(t.wt.path(), &["status", "--porcelain"]).is_empty());
     let events = t.d.store.events(&t.a.id, 50).await.unwrap();
     assert!(events.iter().any(|e| e.kind == "commit-failed"));
+
+    // A later success leaves no stale error behind.
+    std::fs::remove_file(&hook).unwrap();
+    act(&t, commit_changes(&["a.txt"], "Add a", false))
+        .await
+        .unwrap();
+    assert!(!t.wt.path().join(".xherd/commit-error.txt").exists());
+
+    // Staged, then put back: git has nothing to commit and says so on stdout.
+    write(&t, "a.txt", "other\n");
+    git(t.wt.path(), &["add", "a.txt"]);
+    write(&t, "a.txt", "a\n");
+    let e = act(&t, commit_changes(&["a.txt"], "Nothing", false))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "commit_failed");
+    assert!(e.message.contains("match the last commit"), "{e}");
 }
 
 /// During a merge every file it stages must be chosen (R4); a staged rename

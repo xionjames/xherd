@@ -6262,13 +6262,29 @@ impl Actor {
         let sha = match git.commit_paths(&wd, &chosen, message).await {
             Ok(sha) => sha,
             Err(e) => {
-                let text = e.to_string();
+                let mut text = e.to_string();
+                // "Nothing to commit" goes to stdout, which the error drops.
+                if matches!(&e, xherd_git::GitError::Failed { stderr, .. } if stderr.is_empty()) {
+                    text.push_str(
+                        "no message: the chosen files may match the last commit, \
+                         or a hook printed only to stdout",
+                    );
+                }
                 let _ = xherd_core::paths::write_atomic(&error_file, text.as_bytes(), None);
                 self.log(None, "commit-failed", Some(json!({"error": text})))
                     .await;
                 return Err(refuse("commit_failed", text));
             }
         };
+        // An error left for an approved proposal is the agent's to read.
+        if !self
+            .job
+            .commits
+            .iter()
+            .any(|c| c.status == CommitStatus::Approved)
+        {
+            let _ = std::fs::remove_file(&error_file);
+        }
         let id = xherd_core::domain::next_id(&self.job.commits, 'U');
         self.job.commits.push(Commit {
             id: id.clone(),
