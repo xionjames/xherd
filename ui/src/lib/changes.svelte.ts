@@ -6,20 +6,25 @@ import type { ChangesAnswer } from './types';
 
 const sets = $state<Record<string, ChangesAnswer>>({});
 // The newest request of each job wins: an older answer may arrive later.
-const latest: Record<string, number> = {};
+const latest: Record<string, Promise<void>> = {};
 
 export function yourChanges(jobId: string): ChangesAnswer | undefined {
   return sets[jobId];
 }
 
-export async function loadChanges(jobId: string): Promise<void> {
-  if (app.device) return;
-  const n = (latest[jobId] = (latest[jobId] ?? 0) + 1);
-  try {
-    const r = await get<ChangesAnswer>(`/jobs/${encodeURIComponent(jobId)}/changes`);
-    if (latest[jobId] === n) sets[jobId] = r;
-  } catch {
-    // No worktree (removed, or not made yet): there is nothing to offer.
-    if (latest[jobId] === n) delete sets[jobId];
-  }
+/** Resolves once the newest answer is in, also when a later call overtook this one. */
+export function loadChanges(jobId: string): Promise<void> {
+  if (app.device) return Promise.resolve();
+  const request: Promise<void> = get<ChangesAnswer>(`/jobs/${encodeURIComponent(jobId)}/changes`).then(
+    (r) => {
+      if (latest[jobId] !== request) return latest[jobId];
+      sets[jobId] = r;
+    },
+    () => {
+      if (latest[jobId] !== request) return latest[jobId];
+      // No worktree (removed, or not made yet): there is nothing to offer.
+      delete sets[jobId];
+    },
+  );
+  return (latest[jobId] = request);
 }
