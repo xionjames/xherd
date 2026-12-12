@@ -1101,7 +1101,7 @@ pub fn runtime_kits(
                     trust,
                     root: worktrees.to_path_buf(),
                 }),
-                resume: t.resume.map(|r| Resumer(r, Vec::new())),
+                resume: t.resume.map(|r| Resumer(r, Vec::new(), Vec::new())),
                 usage: t.usage,
                 prompt_args: t.prompt_args,
                 terminal: Some(terminal),
@@ -1117,13 +1117,14 @@ const EXPORT_MAX: usize = 64 * 1024 * 1024;
 /// Continue the runtime's last conversation (R-027): the launch arguments for
 /// a session id, only while the runtime still has that session's transcript.
 #[derive(Debug, Clone)]
-pub struct Resumer(pub runtime::Resume, pub Vec<String>);
+pub struct Resumer(pub runtime::Resume, pub Vec<String>, pub Vec<String>);
 
 impl Resumer {
     /// The same resumer whose export runs behind `launcher` (the provider's
-    /// `sh` prefix, R8); an empty one runs it as it is.
-    pub fn launched(&self, launcher: Vec<String>) -> Self {
-        Self(self.0.clone(), launcher)
+    /// `sh` prefix, R8) with the provider's `args` after it (R5); empty ones
+    /// run it as it is.
+    pub fn launched(&self, launcher: Vec<String>, args: Vec<String>) -> Self {
+        Self(self.0.clone(), launcher, args)
     }
 
     pub async fn argv(
@@ -1194,6 +1195,7 @@ impl Resumer {
     async fn export(&self, session: &str, file: &str) -> Option<String> {
         let mut argv = self.1.clone();
         argv.extend(self.0.export_argv(session, file)?);
+        argv.extend(self.2.iter().cloned());
         let mut cmd = xherd_core::exec::Cmd::new(argv)
             .timeout(std::time::Duration::from_secs(60))
             .as_agent();
@@ -1480,6 +1482,7 @@ mod tests {
                 prompt_args: Vec::new(),
             },
             Vec::new(),
+            Vec::new(),
         );
         let env = |_: &str| None;
         assert_eq!(
@@ -1510,6 +1513,7 @@ mod tests {
                 prompt_env: Default::default(),
             },
             Vec::new(),
+            Vec::new(),
         );
         let env = |_: &str| None;
         assert_eq!(
@@ -1539,6 +1543,7 @@ mod tests {
                 ..r.0
             },
             Vec::new(),
+            Vec::new(),
         );
         assert!(
             r.argv("s-1", &env).await.is_some(),
@@ -1553,7 +1558,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_export_runs_behind_the_provider_launcher() {
-        // Succeeds only when the launcher put XP in the export's env (R8).
+        // Succeeds only when the launcher put XP in the export's env and the
+        // provider's argument follows the command (R5, R8).
         let r = Resumer(
             runtime::Resume {
                 args: vec!["--session".into(), "{session}".into()],
@@ -1564,16 +1570,17 @@ mod tests {
                 export: vec![
                     "sh".into(),
                     "-c".into(),
-                    r#"test "$XP" = 1 && echo '{}'"#.into(),
+                    r#"test "$XP" = 1 && test "$1" = --arg && echo '{}'"#.into(),
                     "{session}".into(),
                 ],
                 prompt_env: Default::default(),
             },
             Vec::new(),
+            Vec::new(),
         );
         let env = |_: &str| None;
         assert_eq!(r.argv("s-1", &env).await, None, "no env: the export fails");
-        let r = r.launched(vec!["env".into(), "XP=1".into()]);
+        let r = r.launched(vec!["env".into(), "XP=1".into()], vec!["--arg".into()]);
         assert!(r.argv("s-1", &env).await.is_some());
     }
 

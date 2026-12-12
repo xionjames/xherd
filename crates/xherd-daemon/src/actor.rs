@@ -1547,17 +1547,11 @@ impl Actor {
             self.runtime_name().to_string(),
         );
         tokio::spawn(async move {
-            let prefix = providers
-                .wrap(
-                    &id,
-                    provider.as_deref(),
-                    &runtime,
-                    model.as_deref(),
-                    Vec::new(),
-                )
+            let p = providers
+                .parts(&id, provider.as_deref(), &runtime, model.as_deref())
                 .await
                 .unwrap_or_default();
-            let r = r.launched(prefix);
+            let r = r.launched(p.prefix, p.args);
             // The transcript is in the agent user's home (R-1203).
             let env = xherd_core::runner::agent_env;
             let Some(text) = r.read(&session, &env, scratch.as_deref()).await else {
@@ -5359,19 +5353,18 @@ impl Actor {
     /// export runs as it is.
     async fn provider_resumer(&self, r: &crate::Resumer) -> crate::Resumer {
         let (provider, model) = self.provider_choice();
-        let prefix = self
+        let p = self
             .env
             .providers
-            .wrap(
+            .parts(
                 &self.job.id,
                 provider.as_deref(),
                 self.runtime_name(),
                 model.as_deref(),
-                Vec::new(),
             )
             .await
             .unwrap_or_default();
-        r.launched(prefix)
+        r.launched(p.prefix, p.args)
     }
 
     async fn provider_argv(&self, launch: Vec<String>) -> Result<Vec<String>, ActionError> {

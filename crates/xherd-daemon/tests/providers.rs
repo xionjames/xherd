@@ -299,6 +299,10 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 
 /// A daemon that can create jobs in a temp repo; the trust file is a fixture.
 async fn job_setup() -> (T, tempfile::TempDir) {
+    job_setup_with(|_| {}).await
+}
+
+async fn job_setup_with(tweak: impl FnOnce(&mut Options)) -> (T, tempfile::TempDir) {
     let home = tempfile::tempdir().unwrap();
     let ws = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
@@ -324,6 +328,7 @@ async fn job_setup() -> (T, tempfile::TempDir) {
         .find(|m| m.name == "claude-code")
         .unwrap();
     rt.data.get_mut("terminal").unwrap()["trust"]["file"] = trust.to_string_lossy().into();
+    tweak(&mut o);
     let d = Daemon::start(paths, o).await.unwrap();
     let wsp = ws.path().to_path_buf();
     std::mem::forget(ws);
@@ -608,6 +613,16 @@ async fn a_changed_key_applies_at_the_next_spawn_and_stale_files_go_at_start() {
 
 /// A daemon whose runtime check answers `met` when the key is in its env.
 async fn check_setup() -> T {
+    let script = r#"if env | grep -q sk-sentinel; then
+  echo 'XHERD_RESULT {"met": true, "summary": "key seen"}'
+else
+  echo 'XHERD_RESULT {"met": false, "summary": "no key"}'
+fi"#;
+    check_setup_with(script, |_| {}).await
+}
+
+/// A daemon whose runtime check runs `script`, with its argv after `$0`.
+async fn check_setup_with(script: &str, tweak: impl FnOnce(&mut Options)) -> T {
     let home = tempfile::tempdir().unwrap();
     let ws = tempfile::tempdir().unwrap();
     let paths = Paths::at(home.path());
@@ -619,11 +634,6 @@ async fn check_setup() -> T {
     cfg.save(&paths.config()).unwrap();
     let fake = Arc::new(FakeDriver::default());
     let mut o = Options::new(fake.clone(), Arc::new(SystemClock));
-    let script = r#"if env | grep -q sk-sentinel; then
-  echo 'XHERD_RESULT {"met": true, "summary": "key seen"}'
-else
-  echo 'XHERD_RESULT {"met": false, "summary": "no key"}'
-fi"#;
     let rt = o
         .builtin_plugins
         .iter_mut()
@@ -631,6 +641,7 @@ fi"#;
         .unwrap();
     rt.data["terminal"]["check"]["argv"] =
         serde_json::json!(["sh", "-c", script, "sh", "{prompt}", "{system}"]);
+    tweak(&mut o);
     let d = Daemon::start(paths, o).await.unwrap();
     let wsp = ws.path().to_path_buf();
     std::mem::forget(ws);
@@ -644,6 +655,10 @@ fi"#;
 
 /// Run one check of a new TODO and return its last check.
 async fn checked(t: &T) -> xherd_core::todo::LastCheck {
+    checked_with(t, None).await
+}
+
+async fn checked_with(t: &T, model: Option<&str>) -> xherd_core::todo::LastCheck {
     use xherd_core::todo::TodoStatus;
     let todo =
         t.d.create_todo(xherd_daemon::todos::TodoInput {
@@ -652,7 +667,7 @@ async fn checked(t: &T) -> xherd_core::todo::LastCheck {
             due: t.d.clock.now() + 3_600_000,
             repeat_minutes: Some(10),
             condition: Some("anything".into()),
-            model: None,
+            model: model.map(Into::into),
         })
         .await
         .unwrap();
@@ -723,4 +738,111 @@ async fn a_check_with_an_unavailable_default_fails_without_a_value() {
     assert!(summary.contains("work"), "{summary}");
     assert!(!summary.contains(SENTINEL));
     assert_eq!(check_files(&t), 0);
+}
+
+// ---- provider arguments and model name at every spawn (R1, R5) ----
+
+/// A provider that gives Claude Code an argument and its own model name.
+fn fixture_provider(o: &mut Options) {
+    let manifest = r#"{"name": "fixture", "kind": "provider", "version": "0.1.0", "data": {
+        "fields": [{"id": "baseUrl", "label": "URL", "url": true}],
+        "runtimes": {"claude-code": {"args": ["--endpoint", "{baseUrl}"], "model": "fix/{model}"}}
+    }}"#;
+    o.builtin_plugins
+        .push(xherd_plugin::Manifest::parse(manifest).unwrap());
+}
+
+async fn connect_fixture(t: &T) {
+    t.d.create_provider(
+        "fix",
+        ProviderInput {
+            provider: "fixture".into(),
+            ..input(None)
+        },
+    )
+    .await
+    .unwrap();
+}
+
+const ENDPOINT: &str = "--endpoint https://llm.example.com";
+
+#[tokio::test]
+async fn the_arguments_and_model_name_reach_the_launch_and_the_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let projects = dir.path().join("projects");
+    std::fs::create_dir_all(projects.join("p")).unwrap();
+    std::fs::write(projects.join("p/s1.jsonl"), "{}\n").unwrap();
+    let (t, repo) = job_setup_with(|o| {
+        fixture_provider(o);
+        let rt = o
+            .builtin_plugins
+            .iter_mut()
+            .find(|m| m.name == "claude-code")
+            .unwrap();
+        rt.data["terminal"]["resume"]["transcripts"] = projects.to_string_lossy().into();
+    })
+    .await;
+    connect_fixture(&t).await;
+    let mut r = new_req(&repo, "j1");
+    r.provider = Some("fix".into());
+    r.model = Some("m1".into());
+    let j = t.d.new_job(r).await.unwrap();
+    let call = started(&t, "j1").await;
+    assert!(call.contains("--model fix/m1"), "{call}");
+    assert!(call.ends_with(ENDPOINT), "{call}");
+    // The job keeps the model as chosen: the name is applied at each spawn.
+    assert_eq!(j.model.as_deref(), Some("m1"));
+
+    t.d.report(xherd_core::report::Report {
+        id: "r1".into(),
+        job_id: j.id.clone(),
+        event: xherd_core::report::ReportEvent::SessionStart,
+        payload: serde_json::json!({"session_id": "s1"}),
+        seq: 1,
+        at: 0,
+    })
+    .await;
+    for _ in 0..300 {
+        let now = t.d.action(&j.id, UserAction::Get).await.unwrap();
+        if now.session.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    t.fake.alive.lock().unwrap().clear();
+    t.d.reconcile().await;
+    let mut resumed = None;
+    for _ in 0..300 {
+        resumed = t
+            .fake
+            .calls()
+            .into_iter()
+            .find(|c| c.starts_with("start j1 ") && c.contains("--resume s1"));
+        if resumed.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let resumed = resumed.unwrap_or_else(|| panic!("no resume: {:?}", t.fake.calls()));
+    assert!(resumed.contains("--model fix/m1"), "{resumed}");
+    assert!(resumed.contains(ENDPOINT), "{resumed}");
+}
+
+#[tokio::test]
+async fn a_check_gets_the_arguments_and_model_name() {
+    use xherd_core::todo::CheckOutcome;
+    let script = r#"case "$*" in
+  *"--model fix/m1 --endpoint https://llm.example.com")
+    echo 'XHERD_RESULT {"met": true, "summary": "args seen"}' ;;
+  *) echo 'XHERD_RESULT {"met": false, "summary": "no args"}' ;;
+esac"#;
+    let t = check_setup_with(script, fixture_provider).await;
+    connect_fixture(&t).await;
+    t.d.save_config(ConfigPatch {
+        default_provider: Some("fix".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let c = checked_with(&t, Some("m1")).await;
+    assert_eq!(c.outcome, CheckOutcome::Met, "{c:?}");
 }
