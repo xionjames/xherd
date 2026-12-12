@@ -1652,6 +1652,51 @@ async fn diff_views_uncommitted_branch_and_commit() {
     }
 }
 
+/// "Your changes" (#296, R1, R2): what git status lists, without the open
+/// proposal's files and the shared memory, marked when edited after the stop.
+#[tokio::test]
+async fn changes_lists_the_users_edits_and_diffs_them() {
+    let t = setup().await;
+    std::fs::write(t.wt.path().join(".git/info/exclude"), ".xherd/\n").unwrap();
+    for f in ["kept.txt", "gone.txt"] {
+        std::fs::write(t.wt.path().join(f), "old\n").unwrap();
+    }
+    git(t.wt.path(), &["add", "kept.txt", "gone.txt"]);
+    git(t.wt.path(), &["commit", "-q", "-m", "two files"]);
+    std::fs::write(t.wt.path().join("kept.txt"), "new\n").unwrap();
+    std::fs::remove_file(t.wt.path().join("gone.txt")).unwrap();
+    std::fs::write(t.wt.path().join("AGENTS.md"), "memory\n").unwrap();
+    // Proposes a.txt, leaves b.txt, and stops.
+    commit_gate(&t).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    std::fs::write(t.wt.path().join("later.txt"), "later\n").unwrap();
+
+    let v = t.d.changes("SC-1").await.unwrap();
+    assert_eq!(v["merging"], false);
+    assert_eq!(
+        v["files"],
+        json!([
+            {"path": "b.txt", "status": "added", "new": false},
+            {"path": "gone.txt", "status": "deleted", "new": false},
+            {"path": "kept.txt", "status": "modified", "new": false},
+            {"path": "later.txt", "status": "added", "new": true},
+        ])
+    );
+
+    let v = t.d.diff("SC-1", Some("yours"), None).await.unwrap();
+    assert_eq!(
+        v["files"],
+        json!(["b.txt", "gone.txt", "kept.txt", "later.txt"])
+    );
+    let diff = v["diff"].as_str().unwrap();
+    assert!(diff.contains("+later") && !diff.contains("a/a.txt"));
+    let v =
+        t.d.diff_source("SC-1", "kept.txt", Some("yours"), None)
+            .await
+            .unwrap();
+    assert_eq!(v["text"], "new\n");
+}
+
 #[tokio::test]
 async fn diff_source_reads_the_new_side() {
     let t = setup().await;
