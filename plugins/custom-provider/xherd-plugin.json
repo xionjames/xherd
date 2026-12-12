@@ -9,6 +9,13 @@
       { "id": "baseUrl", "label": "Base URL", "required": true, "url": true },
       { "id": "apiKey", "label": "API key", "secret": true, "required": true }
     ],
+    "api": {
+      "headers": { "Authorization": "Bearer {apiKey}" },
+      "models": [
+        { "url": "{baseUrl}/v1/models", "items": "/data", "id": "id" },
+        { "url": "{baseUrl}/models", "items": "/data", "id": "id" }
+      ]
+    },
     "runtimes": {
       "claude-code": {
         "env": {

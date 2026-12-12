@@ -9,6 +9,13 @@
       { "id": "region", "label": "AWS region", "required": true },
       { "id": "apiKey", "label": "Bedrock API key", "secret": true, "required": true }
     ],
+    "api": {
+      "headers": { "Authorization": "Bearer {apiKey}" },
+      "models": [
+        { "url": "https://bedrock.{region}.amazonaws.com/inference-profiles", "items": "/inferenceProfileSummaries", "id": "inferenceProfileId" },
+        { "url": "https://bedrock.{region}.amazonaws.com/foundation-models", "items": "/modelSummaries", "id": "modelId" }
+      ]
+    },
     "runtimes": {
       "claude-code": {
         "env": {
@@ -25,6 +32,7 @@
         "notes": "Set a model: a Bedrock model or inference profile id for your region. It is used for every Claude Code model slot."
       },
       "opencode": {
+        "suggest": "amazon-bedrock/{model}",
         "env": {
           "AWS_REGION": "{region}",
           "AWS_BEARER_TOKEN_BEDROCK": "{apiKey}"

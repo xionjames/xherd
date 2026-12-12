@@ -463,3 +463,72 @@ async fn probe_returns_the_requirement_output() {
     let e = probe(p, &c, &reqs[1]).await.unwrap_err();
     assert!(e.starts_with("bad token") && !e.contains("s3cr3t"), "{e}");
 }
+
+/// The test and model-list requests of each built-in provider (R-1522).
+#[test]
+fn builtin_providers_declare_their_test_and_model_list() {
+    let provider = |name: &str| {
+        let m = builtins().into_iter().find(|m| m.name == name).unwrap();
+        xherd_plugin::provider::Provider::of(&m).unwrap()
+    };
+    let requests = |name: &str, values: &[(&str, &str)], alias: Option<&str>| {
+        let values = values
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let r = provider(name)
+            .api_requests(&values, alias)
+            .unwrap()
+            .unwrap();
+        let models: Vec<String> = r
+            .models
+            .iter()
+            .map(|s| format!("{} {} {}", s.url, s.items, s.id))
+            .collect();
+        (r.headers, r.test, models)
+    };
+    let bearer = vec![("Authorization".to_string(), "Bearer k".to_string())];
+
+    let (headers, test, models) = requests("openrouter", &[("apiKey", "k")], None);
+    assert_eq!(headers, bearer);
+    assert_eq!(test.as_deref(), Some("https://openrouter.ai/api/v1/key"));
+    assert_eq!(models, ["https://openrouter.ai/api/v1/models /data id"]);
+
+    let values = [("apiKey", "k"), ("baseUrl", "https://gw.test/v1/")];
+    let (headers, test, models) = requests("custom-provider", &values, None);
+    assert_eq!((headers, test), (bearer.clone(), None));
+    assert_eq!(
+        models,
+        [
+            "https://gw.test/v1/v1/models /data id",
+            "https://gw.test/v1/models /data id"
+        ]
+    );
+
+    let (headers, test, models) = requests("ollama", &[], Some("host.internal"));
+    assert_eq!((headers, test), (vec![], None));
+    assert_eq!(models, ["http://host.internal:11434/v1/models /data id"]);
+
+    let values = [("apiKey", "k"), ("region", "eu-west-1")];
+    let (headers, test, models) = requests("bedrock", &values, None);
+    assert_eq!((headers, test), (bearer, None));
+    let base = "https://bedrock.eu-west-1.amazonaws.com";
+    assert_eq!(
+        models,
+        [
+            format!("{base}/inference-profiles /inferenceProfileSummaries inferenceProfileId"),
+            format!("{base}/foundation-models /modelSummaries modelId"),
+        ]
+    );
+
+    for (name, listed) in [
+        ("openrouter", "openrouter/a/b"),
+        ("custom-provider", "a/b"),
+        ("ollama", "a/b"),
+        ("bedrock", "amazon-bedrock/a/b"),
+    ] {
+        let p = provider(name);
+        assert_eq!(p.suggested(Some("opencode"), "a/b").unwrap(), listed);
+        assert_eq!(p.suggested(Some("claude-code"), "a/b").unwrap(), "a/b");
+    }
+}

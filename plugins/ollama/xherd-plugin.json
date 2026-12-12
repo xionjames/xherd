@@ -8,6 +8,11 @@
     "fields": [
       { "id": "baseUrl", "label": "Base URL", "default": "http://localhost:11434", "url": true }
     ],
+    "api": {
+      "models": [
+        { "url": "{baseUrl}/v1/models", "items": "/data", "id": "id" }
+      ]
+    },
     "runtimes": {
       "claude-code": {
         "env": {
