@@ -427,3 +427,21 @@ In Docker, prefix these with `docker exec -u xherd-daemon xherd` (for example `d
 | `xherd security check` | Exposure overview: binding, user split, plugins, limits |
 
 The full list is in the [CLI reference](../reference/cli.md).
+
+## Driving xherd from a coding agent
+
+A coding agent with a shell, outside xherd, can start and follow jobs for you through the same CLI. The repository has a skill that teaches it how: [`skills/xherd-operator`](../../skills/xherd-operator/SKILL.md). It is not installed by xherd; copy it into your agent's skills folder. For Claude Code, from a checkout of this repository:
+
+```sh
+mkdir -p ~/.claude/skills && cp -R skills/xherd-operator ~/.claude/skills/
+```
+
+Then ask for what you want ("start a quick job in `~/code/api` to bump the version", "what are my jobs waiting for?"). The skill tells the agent to show you each gate and to approve only when you say so.
+
+That is an instruction, not a control: the CLI cannot tell the agent from you (see [Security](security.md#an-agent-that-runs-the-cli)). In Claude Code, you can also have it ask before it approves, in `~/.claude/settings.json`:
+
+```json
+{ "permissions": { "ask": ["Bash(xherd approve:*)"] } }
+```
+
+The rule matches the command as typed, so with Docker it has to match the `docker exec … xherd approve` form instead. There is no command that waits for a job and `xherd ls` prints a table, not JSON; a program that needs more can use the [HTTP API](../reference/http-api.md).
