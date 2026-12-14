@@ -15,5 +15,5 @@
     {/each}
   </div>
 {:else}
-  <span class="muted">no workflow</span>
+  <span class="muted">no flow</span>
 {/if}

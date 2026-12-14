@@ -32,8 +32,8 @@
       return names.map((n) => ({ key: n, label: n, jobs: sortJobs(shown.filter((j) => agentLane(j) === n)) }));
     }
     if (group === 'flow') {
-      const names = [...new Set(shown.map((j) => j.flow ?? 'no workflow'))].sort();
-      return names.map((n) => ({ key: n, label: n, jobs: sortJobs(shown.filter((j) => (j.flow ?? 'no workflow') === n)) }));
+      const names = [...new Set(shown.map((j) => j.flow ?? 'no flow'))].sort();
+      return names.map((n) => ({ key: n, label: n, jobs: sortJobs(shown.filter((j) => (j.flow ?? 'no flow') === n)) }));
     }
     return GROUPS.filter((g) => shown.some((j) => jobGroup(j) === g)).map((g) => ({ key: g, label: GROUP_LABEL[g], need: g === 'needs', jobs: sortJobs(shown.filter((j) => jobGroup(j) === g)) }));
   });
@@ -69,7 +69,7 @@
             <div class="jrow" class:need={jobGroup(a) === 'needs'} onclick={() => open(a)}>
               <div class="jname">
                 <a href={href(`/jobs/${a.name}`)} onclick={(e) => e.stopPropagation()}>{a.name}</a>
-                <span class="hint">{#if a.ticket}<TicketPill ticket={a.ticket} />{' · '}{/if}{repoName(a)}{' · '}{a.flow ?? 'no workflow'}{#if svc(a) > 0}{' · '}<span class="num" title="{svc(a)} running service{svc(a) === 1 ? '' : 's'}">▶ {svc(a)}</span>{/if}</span>
+                <span class="hint">{#if a.ticket}<TicketPill ticket={a.ticket} />{' · '}{/if}{repoName(a)}{' · '}{a.flow ?? 'no flow'}{#if svc(a) > 0}{' · '}<span class="num" title="{svc(a)} running service{svc(a) === 1 ? '' : 's'}">▶ {svc(a)}</span>{/if}</span>
               </div>
               <StageTrack job={a} {flows} />
               <div class="jnow">

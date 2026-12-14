@@ -49,7 +49,7 @@ export function stageLanes(agents: Job[], flows: FlowInfo[]): Lane[] {
     const cols = key === NO_FLOW ? plainCols(list) : flowCols(list, flows);
     let label = '';
     if (keys.length > 1) {
-      if (key === NO_FLOW) label = 'No workflow';
+      if (key === NO_FLOW) label = 'No flow';
       else {
         const name = names[i];
         const nice = name.charAt(0).toUpperCase() + name.slice(1);

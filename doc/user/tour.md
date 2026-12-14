@@ -6,12 +6,12 @@ The screens and the CLI, all with mocked data. A short video of the same tour is
 
 | | |
 |---|---|
-| ![Jobs: counters that filter, jobs grouped by what you must do, each with a pill per stage of its workflow and the initials of the agent that runs it, and who in the team is busy](../assets/herd.jpg) | ![Jobs by stage: one lane per workflow, a column per stage, with the same counters](../assets/stages.jpg) |
-| **Jobs.** What needs you first; a pill per stage, the agent's initials below it. | **Jobs by stage.** One lane per workflow (feature, bugfix…), a column per stage. |
+| ![Jobs: counters that filter, jobs grouped by what you must do, each with a pill per stage of its flow and the initials of the agent that runs it, and who in the team is busy](../assets/herd.jpg) | ![Jobs by stage: one lane per flow, a column per stage, with the same counters](../assets/stages.jpg) |
+| **Jobs.** What needs you first; a pill per stage, the agent's initials below it. | **Jobs by stage.** One lane per flow (feature, bugfix…), a column per stage. |
 | ![Inbox: what waits for you on the left, the picked item with its stage pills and a Review button on the right](../assets/inbox.jpg) | ![The Board: stages and tasks of every job in Pending, In progress and Done, with TODOs](../assets/board.jpg) |
 | **Inbox.** Everything that stops a job, and what xherd approved for you. | **Board.** Every stage and task of every job, and your TODOs. |
-| ![Team: one card per saved agent with its runtime, live jobs and tokens today](../assets/team.jpg) | ![A workflow's stages, each with the agent that runs it and a switch to always wait for you](../assets/flows.jpg) |
-| **Team.** Saved agents: who they are, what they run on and how busy they are. | **Flows.** Give each stage of a workflow to an agent. |
+| ![Team: one card per saved agent with its runtime, live jobs and tokens today](../assets/team.jpg) | ![A flow's stages, each with the agent that runs it and a switch to always wait for you](../assets/flows.jpg) |
+| **Team.** Saved agents: who they are, what they run on and how busy they are. | **Flows.** Give each stage of a flow to an agent. |
 | ![A job's live terminal: it works on a task, runs the tests and reports to xherd](../assets/terminal.jpg) | ![The spec of a ticket: problem, numbered requirements and how each is checked](../assets/spec.jpg) |
 | **Terminal.** Each job's live session, in the browser. | **Spec.** Problem, requirements and acceptance, written by the agent. |
 | ![A job waiting at the design gate: the your-call band with Approve and Request changes, and the design document](../assets/review-design.jpg) | ![A design document with a flowchart of the coupon check](../assets/design.jpg) |

@@ -82,7 +82,7 @@
     if (!flow) {
       // Flow `none`: the agent is the one unit of work.
       const col: Col = a.status === 'done' || a.status === 'watching' ? 'done' : a.status === 'queued' ? 'pending' : 'doing';
-      return [{ kind: 'stage', key: a.id, lane, col, agent: a, by: agentFor(a), label: a.name, tab: 'terminal', hint: 'no workflow', needs: waits }];
+      return [{ kind: 'stage', key: a.id, lane, col, agent: a, by: agentFor(a), label: a.name, tab: 'terminal', hint: 'no flow', needs: waits }];
     }
     const tasks = a.tasks ?? [];
     const gateTasks = a.gate?.kind === 'commit' ? a.gate.tasks : [];
@@ -157,7 +157,7 @@
       <label class="f chk"><input type="checkbox" checked={finished} onchange={(e) => go({ finished: e.currentTarget.checked ? '1' : undefined })} /> Finished</label>
     </span>
     <select aria-label="Swimlanes" value={lanes} onchange={(e) => go({ lanes: e.currentTarget.value === 'none' ? undefined : e.currentTarget.value })}>
-      <option value="none">No swimlanes</option><option value="agent">Lanes by job</option><option value="agent-def">Lanes by agent</option><option value="repo">Lanes by repository</option><option value="flow">Lanes by workflow</option>
+      <option value="none">No swimlanes</option><option value="agent">Lanes by job</option><option value="agent-def">Lanes by agent</option><option value="repo">Lanes by repository</option><option value="flow">Lanes by flow</option>
     </select>
     <select aria-label="Agent" value={only} onchange={(e) => go({ agent: e.currentTarget.value || undefined })}>
       <option value="">All jobs</option>
