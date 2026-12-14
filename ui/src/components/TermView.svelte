@@ -6,7 +6,7 @@
   import { WebglAddon } from '@xterm/addon-webgl';
   import { Unicode11Addon } from '@xterm/addon-unicode11';
   import { pathLinks, urlLinks } from '../lib/termLinks';
-  import { pastePaths } from '../lib/upload';
+  import { pastePaths, transferFiles } from '../lib/upload';
   import { downloadUrl, uploadFiles } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
 
@@ -119,6 +119,10 @@
         progress = null;
       }
     };
+    const take = (files: File[], problem: string | null) => {
+      if (problem) showError('Folder not attached', problem);
+      void upload(files);
+    };
     const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
     const onDragOver = (e: DragEvent) => {
       if (!hasFiles(e)) return;
@@ -132,16 +136,17 @@
       if (!hasFiles(e)) return;
       e.preventDefault();
       dropping = false;
-      void upload([...(e.dataTransfer?.files ?? [])]);
+      const { files, problem } = transferFiles(e.dataTransfer);
+      take(files, problem);
     };
     // Capture phase: xterm's own paste handler must not see a file paste.
     // Text pastes carry no files and go through untouched.
     const onPaste = (e: ClipboardEvent) => {
-      const list = [...(e.clipboardData?.files ?? [])];
-      if (!list.length) return;
+      const { files, problem } = transferFiles(e.clipboardData);
+      if (!files.length && !problem) return;
       e.preventDefault();
       e.stopPropagation();
-      void upload(list);
+      take(files, problem);
     };
     if (target) {
       screen.addEventListener('dragover', onDragOver);

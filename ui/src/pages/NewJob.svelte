@@ -3,7 +3,7 @@
   // repository and instructions; the rest under "More options" (#114, #115).
   import { onMount, untrack } from 'svelte';
   import { get, post, postForm } from '../lib/api';
-  import { attachedProblem, sizeLabel, uploadLimits } from '../lib/upload';
+  import { attachedProblem, sizeLabel, transferFiles, uploadLimits } from '../lib/upload';
   import { upsertJob, app } from '../lib/store.svelte';
   import { go, href, route } from '../lib/router.svelte';
   import { showError } from '../lib/errors.svelte';
@@ -260,12 +260,15 @@
   let dropping = $state(false);
   const attachedBad = $derived(attachedProblem(attached, uploadLimits(app.state?.config)));
   const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-  const attach = (list: File[]) => { attached = [...attached, ...list]; };
+  function attach(files: File[], problem: string | null) {
+    if (problem) showError('Folder not attached', problem);
+    attached = [...attached, ...files];
+  }
   function onpaste(e: ClipboardEvent) {
-    const list = [...(e.clipboardData?.files ?? [])];
-    if (!list.length) return;
+    const { files, problem } = transferFiles(e.clipboardData);
+    if (!files.length && !problem) return;
     e.preventDefault();
-    attach(list);
+    attach(files, problem);
   }
   function ondragover(e: DragEvent) {
     if (!hasFiles(e)) return;
@@ -276,7 +279,8 @@
     if (!hasFiles(e)) return;
     e.preventDefault();
     dropping = false;
-    attach([...(e.dataTransfer?.files ?? [])]);
+    const { files, problem } = transferFiles(e.dataTransfer);
+    attach(files, problem);
   }
 
   const sourceOk = $derived(isProject ? projectOk : input !== '' && !repoBad);

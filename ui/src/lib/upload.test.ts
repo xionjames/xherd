@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attachedProblem, pastePaths, shellQuote, sizeLabel, uploadLimits } from './upload';
+import { attachedProblem, pastePaths, shellQuote, sizeLabel, transferFiles, uploadLimits } from './upload';
 
 describe('attachedProblem', () => {
   const l = { maxBytes: 100, maxJobBytes: 150, maxFiles: 2 };
@@ -50,5 +50,24 @@ describe('pastePaths', () => {
 
   it('gives an empty string for no paths', () => {
     expect(pastePaths([])).toBe('');
+  });
+});
+
+describe('transferFiles', () => {
+  const item = (name: string, isDirectory: boolean) => ({
+    kind: 'file',
+    webkitGetAsEntry: () => ({ name, isDirectory }),
+    getAsFile: () => ({ name }),
+  });
+  const dt = (...items: unknown[]) => ({ items }) as unknown as DataTransfer;
+
+  it('keeps files and names the folders left out', () => {
+    const r = transferFiles(dt(item('a.png', false), item('src', true), { kind: 'string' }));
+    expect(r.files.map((f) => f.name)).toEqual(['a.png']);
+    expect(r.problem).toMatch(/\(src\)/);
+  });
+  it('has no problem without folders', () => {
+    expect(transferFiles(dt(item('a.png', false))).problem).toBeNull();
+    expect(transferFiles(null)).toEqual({ files: [], problem: null });
   });
 });

@@ -24,3 +24,24 @@ export function attachedProblem(files: { name: string; size: number }[], l: Uplo
 
 /** Text to paste into the terminal for stored paths: quoted, space-separated, one trailing space, no newline (R7). */
 export const pastePaths = (paths: string[]): string => paths.map((p) => `${shellQuote(p)} `).join('');
+
+/**
+ * The files of a drop or paste, without folders: a folder comes through as a
+ * file that cannot be read, and the upload fails. Call it inside the event
+ * handler, the data is gone after it. `problem` names the folders left out.
+ */
+export function transferFiles(dt: DataTransfer | null): { files: File[]; problem: string | null } {
+  const files: File[] = [];
+  const folders: string[] = [];
+  const items = [...(dt?.items ?? [])].filter((i) => i.kind === 'file');
+  for (const item of items) {
+    const entry = item.webkitGetAsEntry?.();
+    if (entry?.isDirectory) folders.push(entry.name);
+    else {
+      const file = item.getAsFile();
+      if (file) files.push(file);
+    }
+  }
+  const problem = folders.length ? `Folders cannot be attached (${folders.join(', ')}). Attach the files inside, or a zip of the folder.` : null;
+  return { files, problem };
+}

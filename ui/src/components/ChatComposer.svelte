@@ -4,7 +4,7 @@
   // to the message being written; `/` opens the pack's slash commands.
   import { post, uploadFiles } from '../lib/api';
   import { slashMatches } from '../lib/chat';
-  import { pastePaths } from '../lib/upload';
+  import { pastePaths, transferFiles } from '../lib/upload';
   import { app, upsertJob } from '../lib/store.svelte';
   import { showError } from '../lib/errors.svelte';
   import type { Job } from '../lib/types';
@@ -82,12 +82,16 @@
     } catch (err) { showError('Could not upload', err); }
     finally { progress = null; }
   }
+  function take(files: File[], problem: string | null) {
+    if (problem) showError('Folder not attached', problem);
+    void upload(files);
+  }
   const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
   function onpaste(e: ClipboardEvent) {
-    const list = [...(e.clipboardData?.files ?? [])];
-    if (!list.length) return;
+    const { files, problem } = transferFiles(e.clipboardData);
+    if (!files.length && !problem) return;
     e.preventDefault();
-    void upload(list);
+    take(files, problem);
   }
   function ondragover(e: DragEvent) {
     if (!hasFiles(e)) return;
@@ -98,7 +102,8 @@
     if (!hasFiles(e)) return;
     e.preventDefault();
     dropping = false;
-    void upload([...(e.dataTransfer?.files ?? [])]);
+    const { files, problem } = transferFiles(e.dataTransfer);
+    take(files, problem);
   }
 </script>
 
