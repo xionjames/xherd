@@ -9,7 +9,7 @@ describe('board lanes', () => {
   it('?lanes=flow groups cards by the agent workflow', () => {
     expect(boardLane(a({ flow: 'bugfix' }), 'flow')).toBe('Bugfix');
     expect(boardLane(a({ flow: 'feature' }), 'flow')).toBe('Feature');
-    expect(boardLane(a({}), 'flow')).toBe('No workflow');
+    expect(boardLane(a({}), 'flow')).toBe('No flow');
   });
 
   it('the other switches keep their lanes', () => {
@@ -21,7 +21,7 @@ describe('board lanes', () => {
   it('TODOs keep their own lane, last', () => {
     expect(todoLane('flow')).toBe('TODOs');
     expect(todoLane('none')).toBe('');
-    expect(laneOrder(['TODOs', 'No workflow', 'Feature', 'Bugfix', 'Feature'])).toEqual(['Bugfix', 'Feature', 'No workflow', 'TODOs']);
+    expect(laneOrder(['TODOs', 'No flow', 'Feature', 'Bugfix', 'Feature'])).toEqual(['Bugfix', 'Feature', 'No flow', 'TODOs']);
   });
 });
 

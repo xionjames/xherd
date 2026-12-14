@@ -36,7 +36,7 @@ describe('stageLanes', () => {
     expect(shape(lanes)).toEqual([
       { label: 'Feature', cols: ['Spec:1', 'Tasks:0', 'Build:0', 'Watching PR:1', 'Finished:0'] },
       { label: 'Bugfix', cols: ['Analysis:1', 'Reproduce:0', 'Fix:0', 'Watching PR:0', 'Finished:0'] },
-      { label: 'No workflow', cols: ['In progress:1', 'Watching PR:0', 'Finished:1'] },
+      { label: 'No flow', cols: ['In progress:1', 'Watching PR:0', 'Finished:1'] },
     ]);
   });
 

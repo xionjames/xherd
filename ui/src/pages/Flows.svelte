@@ -82,15 +82,15 @@
   });
 </script>
 
-<PageHead title="Team" sub="Give each stage of a workflow to a saved agent.">
+<PageHead title="Team" sub="Give each stage of a flow to a saved agent.">
   {#snippet tabs()}<TeamTabs current="flows" />{/snippet}
 </PageHead>
 <div class="stack">
   {#if !list.length}
-    <p class="empty">No workflows.</p>
+    <p class="empty">No flows.</p>
   {:else}
     <div class="flw">
-      <nav class="flw-list" aria-label="Workflows">
+      <nav class="flw-list" aria-label="Flows">
         {#each list as f (f.pack + '/' + f.flow)}
           {@const n = jobsOf(f.flow)}
           <a class="flw-item" class:on={f.pack === pack && f.flow === flowName} href={href(`/flows/${f.pack}/${f.flow}`)}>

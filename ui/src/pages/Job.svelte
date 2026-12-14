@@ -226,7 +226,7 @@
   <div class="htop">
     <div class="hid">
       <div class="row">
-        <span class="lbl">{repoName(agent)} · {agent.flow ?? 'no workflow'}</span>
+        <span class="lbl">{repoName(agent)} · {agent.flow ?? 'no flow'}</span>
         <TicketPill ticket={agent.ticket} />
       </div>
       <h1 class="hname"><AgentDot {agent} />{agent.name}</h1>

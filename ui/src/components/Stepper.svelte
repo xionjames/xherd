@@ -23,5 +23,5 @@
     {/each}
   </ol>
 {:else}
-  <div><span class="pill">No workflow</span></div>
+  <div><span class="pill">No flow</span></div>
 {/if}

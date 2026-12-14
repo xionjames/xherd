@@ -247,7 +247,7 @@
   let confirming = $state(false);
   const facts = $derived({
     source: isProject ? `New project projects/${projectName.trim() || f.name || 'name'}` : `${repo.data?.path ?? input}${f.base.trim() ? ` (base ${f.base.trim()})` : ''}`,
-    flow: f.flow === 'none' ? `No workflow${agent ? `, agent ${agent.name}` : ''}` : f.pack === 'xherd' ? f.flow : `${f.pack} / ${f.flow}`,
+    flow: f.flow === 'none' ? `No flow${agent ? `, agent ${agent.name}` : ''}` : f.pack === 'xherd' ? f.flow : `${f.pack} / ${f.flow}`,
     runtime: own ? runtimeText : "Each stage's agent",
     autonomy: own ? f.autonomy : "Each stage's agent",
     mode: own ? modeText : "Each stage's agent",
@@ -349,19 +349,17 @@
 <svelte:window onkeydown={onKey} />
 <form class="stack narrow" bind:this={form} onsubmit={submit}>
   <Panel>
-    <div class="g2">
-      <label class="f">Name
-        <input class="mono" bind:value={f.name} placeholder={agent ? `${agent.name}-1` : 'refund-retry'} required={!agent} autocomplete="off"
-          oninput={() => (f.name = f.name.toLowerCase())} />
-        {#if f.name && !nameOk}<span class="hint err">Lowercase letters, digits and -, up to 41.</span>
-        {:else if f.name}<span class="hint">Branch <span class="mono">{branch}</span>{nameFilled !== '' && f.name === nameFilled ? ' · from the ticket, edit freely' : ''}</span>
-        {:else if agent}<span class="hint">Empty: <span class="mono">{agent.name}</span>-ticket key, else a number.</span>
-        {:else}<span class="hint">Job, session and worktree folder.</span>{/if}</label>
-      <div class="f">Workflow
-        <Seg label="Workflow" value={f.flow === 'none' ? 'none' : `${f.pack}/${f.flow}`}
-          onchange={(v) => { const [p, ...r] = v.split('/'); if (v === 'none') f.flow = 'none'; else { f.pack = p; f.flow = r.join('/'); } }}
-          options={[...flows.map((x) => ({ value: `${x.pack}/${x.flow}`, label: x.pack === 'xherd' ? (x.flow === 'auto' ? 'Auto (triage)' : x.flow) : `${x.pack} / ${x.flow}` })), { value: 'none', label: 'No workflow' }]} /></div>
-    </div>
+    <label class="f">Name
+      <input class="mono" bind:value={f.name} placeholder={agent ? `${agent.name}-1` : 'refund-retry'} required={!agent} autocomplete="off"
+        oninput={() => (f.name = f.name.toLowerCase())} />
+      {#if f.name && !nameOk}<span class="hint err">Lowercase letters, digits and -, up to 41.</span>
+      {:else if f.name}<span class="hint">Branch <span class="mono">{branch}</span>{nameFilled !== '' && f.name === nameFilled ? ' · from the ticket, edit freely' : ''}</span>
+      {:else if agent}<span class="hint">Empty: <span class="mono">{agent.name}</span>-ticket key, else a number.</span>
+      {:else}<span class="hint">Job, session and worktree folder.</span>{/if}</label>
+    <div class="f">Flow
+      <Seg wrap label="Flow" value={f.flow === 'none' ? 'none' : `${f.pack}/${f.flow}`}
+        onchange={(v) => { const [p, ...r] = v.split('/'); if (v === 'none') f.flow = 'none'; else { f.pack = p; f.flow = r.join('/'); } }}
+        options={[...flows.map((x) => ({ value: `${x.pack}/${x.flow}`, label: x.pack === 'xherd' ? (x.flow === 'auto' ? 'Auto (triage)' : x.flow) : `${x.pack} / ${x.flow}` })), { value: 'none', label: 'No flow' }]} /></div>
     {#if flowView}
       <FlowPreview {rows} />
     {/if}
@@ -397,7 +395,7 @@
       </select>
       {#if agent}<span class="hint">Fields marked <span class="frm">from agent</span> come from <a href={href(`/agents/${agent.name}`)}>{agent.name}</a> v{agent.version}; change any of them for this job only.
         {#if agent.liveJobs >= agent.maxLiveJobs}It has {agent.liveJobs} live job{agent.liveJobs === 1 ? '' : 's'} (limit {agent.maxLiveJobs}): this one waits in the queue.{/if}</span>
-      {:else if agents.length}<span class="hint">A saved setup for a job with no workflow. With a workflow, agents are assigned per stage.</span>
+      {:else if agents.length}<span class="hint">A saved setup for a job with no flow. With a flow, agents are assigned per stage.</span>
       {:else}<span class="hint">No saved agents yet. <a href={href('/agents/new')}>Create one</a>.</span>{/if}</label>
     {/if}
     <label class="f">Ticket (optional)

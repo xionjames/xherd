@@ -193,6 +193,7 @@ label.f.chk.top { align-items: flex-start; }
 /* ---- segmented control: switch a view inside a panel ---- */
 .seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--pen-2); border-radius: 8px; max-width: 100%; overflow-x: auto; scrollbar-width: none; flex-shrink: 1; }
 .seg::-webkit-scrollbar { display: none; }
+.seg.wrap { flex-wrap: wrap; }
 .f > .seg { align-self: flex-start; }
 .seg button { flex: none; height: 28px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; font: 500 12.5px var(--sans); color: var(--ink-2); cursor: pointer; white-space: nowrap; }
 .seg button:hover:not(:disabled) { color: var(--ink); }
@@ -683,7 +684,7 @@ label.f.chk.top { align-items: flex-start; }
 .stc.cur i, .stc.now i { color: var(--ink); }
 .stc.ok i { color: var(--ink-3); }
 
-/* ---- Team → Flows: list of workflows, a card per stage, the picked stage below. */
+/* ---- Team → Flows: list of flows, a card per stage, the picked stage below. */
 .flw { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 20px; align-items: start; }
 .flw-list { display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--pen); border: 1px solid var(--fence); border-radius: 12px; }
 .flw-item { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 8px; color: var(--ink); text-decoration: none; }
