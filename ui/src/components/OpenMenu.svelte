@@ -27,9 +27,14 @@
     try { await post(`/jobs/${job}/open-files${query}`, {}); }
     catch (e) { showError(path ? 'Could not show the file' : 'Could not open the folder', e); }
   }
+  // A press anywhere outside closes the menu, so only one is open at a time.
+  let root = $state<HTMLElement>();
+  const outside = (e: PointerEvent) => { if (open && root && !root.contains(e.target as Node)) open = false; };
 </script>
 
-<div class="anchor">
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape') open = false; }} onpointerdown={outside} />
+
+<div class="anchor" bind:this={root}>
   <button class="btn" class:sm={small} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>{label}</button>
   {#if open}
     <div class="pop" role="menu">
