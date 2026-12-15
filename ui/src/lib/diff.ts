@@ -39,22 +39,40 @@ export function hunkStart(text: string): { old: number; new: number; oldLen: num
   return { old: +m[1] + (oldLen === 0 ? 1 : 0), new: +m[3] + (newLen === 0 ? 1 : 0), oldLen, newLen };
 }
 
+const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 };
+
+/** The text of a path git quoted (without its quotes): escapes, with non-ASCII as octal UTF-8 bytes. */
+function unquote(s: string): string {
+  const bytes: number[] = [];
+  const utf8 = new TextEncoder();
+  for (const [, octal, esc, plain] of s.matchAll(/\\([0-7]{3})|\\(.)|([^\\]+)/g)) {
+    if (octal) bytes.push(parseInt(octal, 8));
+    else if (esc) bytes.push(ESCAPES[esc]);
+    else bytes.push(...utf8.encode(plain));
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+/** A path as a `rename` line shows it: quoted by git, or as it is. */
+const gitPath = (s: string) => (s.startsWith('"') ? unquote(s.slice(1, -1)) : s);
+
 export function parseUnified(diff: string): FileDiff[] {
   const files: FileDiff[] = [];
   let f: FileDiff | null = null;
   let o = 0, n = 0;
   for (const raw of diff.split('\n')) {
     if (raw.startsWith('diff --git ')) {
-      const m = raw.match(/^diff --git a\/(.*) b\/(.*)$/);
-      f = { path: m ? m[2] : raw.slice(11), status: 'modified', adds: 0, dels: 0, lines: [] };
+      // Git quotes each side on its own.
+      const m = raw.match(/^diff --git (?:"a\/(?:[^"\\]|\\.)*"|a\/.*) (?:"b\/((?:[^"\\]|\\.)*)"|b\/(.*))$/);
+      f = { path: m ? (m[1] !== undefined ? unquote(m[1]) : m[2]) : raw.slice(11), status: 'modified', adds: 0, dels: 0, lines: [] };
       files.push(f);
       continue;
     }
     if (!f) continue;
     if (raw.startsWith('new file mode')) f.status = 'added';
     else if (raw.startsWith('deleted file mode')) f.status = 'deleted';
-    else if (raw.startsWith('rename from ')) f.oldPath = raw.slice(12);
-    else if (raw.startsWith('rename to ')) { f.status = 'renamed'; f.path = raw.slice(10); }
+    else if (raw.startsWith('rename from ')) f.oldPath = gitPath(raw.slice(12));
+    else if (raw.startsWith('rename to ')) { f.status = 'renamed'; f.path = gitPath(raw.slice(10)); }
     else if (raw.startsWith('Binary files')) f.binary = true;
     else if (raw.startsWith('index ') && f.lines.length === 0) {
       const m = raw.match(/^index ([0-9a-f]+)\.\.([0-9a-f]+)/);
