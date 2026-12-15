@@ -26,6 +26,10 @@ describe('parseUnified', () => {
     expect(f[0].lines[3]).toEqual({ kind: 'a', new: 4, text: 'new' });
   });
 
+  it('keeps a folder ending in " b" in the path', () => {
+    expect(parseUnified('diff --git a/d b/c.txt b/d b/c.txt\n@@ -1 +1 @@\n-x\n+y')[0].path).toBe('d b/c.txt');
+  });
+
   it('reads a file the daemon left out as too large', () => {
     const f = parseUnified('diff --git a/heap.hprof b/heap.hprof\nNot shown: heap.hprof is 6.0 GiB, over the 8.0 MiB limit\n');
     expect(f).toEqual([{

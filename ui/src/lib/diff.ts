@@ -64,7 +64,9 @@ export function parseUnified(diff: string): FileDiff[] {
     if (raw.startsWith('diff --git ')) {
       // Git quotes each side on its own.
       const m = raw.match(/^diff --git (?:"a\/(?:[^"\\]|\\.)*"|a\/.*) (?:"b\/((?:[^"\\]|\\.)*)"|b\/(.*))$/);
-      f = { path: m ? (m[1] !== undefined ? unquote(m[1]) : m[2]) : raw.slice(11), status: 'modified', adds: 0, dels: 0, lines: [] };
+      // Unquoted and not renamed, both sides are the same: that splits a path containing " b/".
+      const same = raw.match(/^diff --git a\/(.*) b\/\1$/);
+      f = { path: same ? same[1] : m ? (m[1] !== undefined ? unquote(m[1]) : m[2]) : raw.slice(11), status: 'modified', adds: 0, dels: 0, lines: [] };
       files.push(f);
       continue;
     }
