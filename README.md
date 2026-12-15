@@ -119,6 +119,7 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 ### Your view of the work
 
 - **Jobs**: four counters that filter, every job with a pill per stage and the agent that runs it, by list, by stage, or a view plugin of your own. A **Board** of every stage and task. An **Inbox** with everything that stops a job and what xherd approved for you. A **Team** page for agents, flows and skills.
+- Drive it from your own coding agent: a [skill](skills/xherd-operator/SKILL.md) teaches it to start and follow jobs through the CLI ([how](doc/user/guide.md#driving-xherd-from-a-coding-agent)).
 - Notifications in the bell, the browser, the desktop (native installs) and on your phone through Web Push or ntfy.
 - Keyboard shortcuts (`?` lists them) and a hint mode to click anything from the keyboard.
 - Issue trackers (Jira, GitHub issues, GitLab issues): ticket keys become links, the ticket shows beside the job, and you can post a summary once the PR is open.

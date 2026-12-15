@@ -23,6 +23,10 @@ xherd runs coding agents that can read, write and execute. This page says what i
 - Docker-in-Docker is not available, and the container shares one network between jobs.
 - It is a single-user tool. There are no roles, and the only remote access is the [proxy setup](#remote-access-through-a-proxy); do not expose the port itself.
 
+## An agent that runs the CLI
+
+Whatever runs `xherd` as your user has your rights, approvals included: a coding agent you let [drive xherd](guide.md#driving-xherd-from-a-coding-agent) can pass a gate without you, `pr-review` among them. The human-only gates limit what autonomy approves, not what calls the CLI. A permission rule in that agent stops the plain command only. If the gates must hold, approve them yourself and do not allow the agent to run `xherd approve`.
+
 ## MCP servers
 
 - MCP servers are not sandboxed. A job's runtime loads the ones configured for the agents' user (and a repository's `.mcp.json`), and each acts with the accounts and tokens you gave it. Natively that is your own user; in the container it is only what you connected inside it. Connect only servers you would let any job use.
