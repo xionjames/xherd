@@ -389,7 +389,7 @@
 </div>
 
 {#snippet removeWarning()}
-  Uncommitted changes and the spec documents in <span class="mono">.xherd/</span> are deleted. The branch <span class="mono">{agent.branch}</span> and the agent's record are kept.
+  {#if agent.status === 'done' && agent.noOrigin && agent.repo}Your files are saved in <span class="mono">{agent.repo}</span>. Removing the worktree only deletes this job's working copy and its notes.{:else}Uncommitted changes and the spec documents in <span class="mono">.xherd/</span> are deleted. The branch <span class="mono">{agent.branch}</span> and the agent's record are kept.{/if}
 {/snippet}
 
 <CommitFirst bind:this={commitFirst} {agent} />
