@@ -52,7 +52,7 @@ export const AGENT_VIEW: TabDef[] = [
   { id: 'activity', panel: 'log', label: 'Activity', icon: 'activity', noFlow: true, worktree: false },
 ];
 
-/** Tabs whose panel exists, filtered for flow `none`. */
+/** Tabs whose panel exists, filtered for flow `none`; no Pull request tab while there is no remote and no PR. */
 export function agentTabs(a: Job): TabDef[] {
-  return AGENT_VIEW.filter((t) => PANELS[t.panel] && (a.flow || t.noFlow) && (t.id !== 'agent-memory' || hasAgents(a)));
+  return AGENT_VIEW.filter((t) => PANELS[t.panel] && (a.flow || t.noFlow) && (t.id !== 'agent-memory' || hasAgents(a)) && (t.id !== 'pr' || a.prUrl || !a.noOrigin));
 }
