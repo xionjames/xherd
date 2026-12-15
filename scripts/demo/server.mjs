@@ -410,7 +410,18 @@ const srv = http.createServer((q, r) => {
     }
     if ((m = k.match(/^\/jobs\/([^/]+)$/))) return json(r, { ...(jobById[m[1]] ?? {}), events });
     if (k === '/jobs/tax-rounding/findings') return json(r, { findings: FINDINGS });
-    if (/^\/jobs\/[^/]+\/(viewed|open-targets|findings|memory|agent-memory|ticket|ticket-status)$/.test(k)) return json(r, { viewed: {}, targets: [], findings: [], current: '', proposed: null, text: '' });
+    if (/^\/jobs\/[^/]+\/open-targets$/.test(k)) {
+      const path = url.searchParams.get('path');
+      const at = `/home/me/work/web-store${path ? `/${path.split('/').map(encodeURIComponent).join('/')}` : ''}`;
+      return json(r, { targets: [
+        { id: 'vscode', label: 'VS Code', kind: 'url', url: `vscode://file${at}` },
+        { id: 'cursor', label: 'Cursor', kind: 'url', url: `cursor://file${at}` },
+        { id: 'zed', label: 'Zed', kind: 'url', url: `zed://file${at}` },
+        { id: 'files', label: path ? 'Show in Finder' : 'Finder', kind: 'run' },
+        ...(path ? [{ id: 'link:idea', label: 'IntelliJ IDEA', kind: 'url', url: `idea://open?file=${at}` }] : []),
+      ] });
+    }
+    if (/^\/jobs\/[^/]+\/(viewed|findings|memory|agent-memory|ticket|ticket-status)$/.test(k)) return json(r, { viewed: {}, targets: [], findings: [], current: '', proposed: null, text: '' });
     return json(r, {});
   }
   let f = path.join(DIST, u === '/' ? 'index.html' : u);
