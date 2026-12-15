@@ -250,17 +250,21 @@ pub fn terminal_link(dir: &str, terminal: Option<&str>) -> Target {
     link("terminal", "Terminal", u)
 }
 
-/// The user's links (R-706), `{dir}` and `{agent}` replaced, encoded.
-pub fn user_links(dir: &str, agent: &str, links: &[OpenLink]) -> Vec<Target> {
+/// The user's links (R-706), `{dir}`, `{agent}` and `{file}` replaced,
+/// encoded. With a `file`, only the links that contain `{file}`; without one,
+/// only the others.
+pub fn user_links(dir: &str, agent: &str, file: Option<&str>, links: &[OpenLink]) -> Vec<Target> {
     let (dir, agent) = (pct_path(dir), pct_all(agent));
+    let file = file.map(pct_path);
     links
         .iter()
+        .filter(|l| l.url.contains("{file}") == file.is_some())
         .map(|l| {
-            link(
-                &format!("link:{}", l.id),
-                &l.label,
-                l.url.replace("{dir}", &dir).replace("{agent}", &agent),
-            )
+            let mut u = l.url.replace("{dir}", &dir).replace("{agent}", &agent);
+            if let Some(f) = &file {
+                u = u.replace("{file}", f);
+            }
+            link(&format!("link:{}", l.id), &l.label, u)
         })
         .collect()
 }
@@ -294,7 +298,7 @@ pub fn agent_targets(
     if handler {
         out.push(terminal_link(dir, cfg.terminal.as_deref()));
     }
-    out.extend(user_links(dir, agent, &cfg.links));
+    out.extend(user_links(dir, agent, None, &cfg.links));
     out.retain(|t| !cfg.hidden.contains(&t.id));
     out
 }
@@ -554,7 +558,7 @@ mod tests {
             label: "IntelliJ IDEA".into(),
             url: "idea://open?file={dir}&name={agent}&again={dir}".into(),
         }];
-        let t = user_links("/w/my app/a&b", "x/y z", &links);
+        let t = user_links("/w/my app/a&b", "x/y z", None, &links);
         assert_eq!(t.len(), 1);
         assert_eq!(t[0].id, "link:idea");
         assert_eq!(t[0].label, "IntelliJ IDEA");
@@ -562,6 +566,31 @@ mod tests {
             t[0].url.as_deref(),
             Some("idea://open?file=/w/my%20app/a%26b&name=x%2Fy%20z&again=/w/my%20app/a%26b")
         );
+    }
+
+    #[test]
+    fn links_with_file_are_for_a_file_and_the_others_for_the_worktree() {
+        let link = |id: &str, url: &str| OpenLink {
+            id: id.into(),
+            label: id.into(),
+            url: url.into(),
+        };
+        let links = [
+            link("dir", "idea://open?file={dir}"),
+            link("file", "ed://open?f={file}&d={dir}&a={agent}&again={file}"),
+        ];
+        let t = user_links("/w/my app", "x/y", Some("/w/my app/a#é.rs"), &links);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].id, "link:file");
+        assert_eq!(
+            t[0].url.as_deref(),
+            Some(
+                "ed://open?f=/w/my%20app/a%23%C3%A9.rs&d=/w/my%20app&a=x%2Fy&again=/w/my%20app/a%23%C3%A9.rs"
+            )
+        );
+        let t = user_links("/w/my app", "x/y", None, &links);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].id, "link:dir");
     }
 
     #[test]
