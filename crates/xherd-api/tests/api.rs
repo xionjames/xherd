@@ -1731,7 +1731,7 @@ async fn open_targets_has_no_files_entry_in_the_container() {
     // In the container a loopback request has no local rights (only the
     // gateway counts), so ask the daemon as the API would for a local one.
     let ids: Vec<String> = c
-        .open_targets("SC-2", true)
+        .open_targets("SC-2", true, None)
         .await
         .unwrap()
         .into_iter()
@@ -1762,7 +1762,7 @@ fn fake_opener(dir: &std::path::Path, code: i32) -> Vec<String> {
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\nprintf %s \"$1\" > '{}'\necho boom >&2\nexit {code}\n",
+            "#!/bin/sh\nprintf %s \"$*\" > '{}'\necho boom >&2\nexit {code}\n",
             dir.join("got").display()
         ),
     )
@@ -1794,6 +1794,56 @@ async fn open_files_opens_the_worktree_for_a_local_request() {
     assert_eq!(s, StatusCode::OK, "{v}");
     let got = std::fs::read_to_string(bin.path().join("got")).unwrap();
     assert_eq!(got, format!("{}/app/sc-2", d.worktrees_root()));
+}
+
+#[tokio::test]
+async fn open_in_routes_take_one_file_of_the_worktree() {
+    let bin = tempfile::tempdir().unwrap();
+    let opener = fake_opener(bin.path(), 0);
+    let (_dir, d, _a) = setup_opts(|o| o.file_opener = Some(opener), |_| {}).await;
+    open_targets_job(&d).await;
+    let wd = std::path::PathBuf::from(format!("{}/app/sc-2", d.worktrees_root()));
+    std::fs::create_dir_all(&wd).unwrap();
+    std::fs::write(wd.join("a b.rs"), "x").unwrap();
+    let app = || {
+        xherd_api::router(d.clone())
+            .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))))
+    };
+    let post = |uri: &str| {
+        Request::post(uri)
+            .header("host", "127.0.0.1:4740")
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let req = get("/api/v1/jobs/SC-2/open-targets?path=a%20b.rs")
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = call(app(), req).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["targets"][0]["url"],
+        format!(
+            "vscode://file{}/a%20b.rs",
+            xherd_daemon::open_in::pct_path(&wd.to_string_lossy())
+        )
+    );
+
+    let (s, v) = call(app(), post("/api/v1/jobs/SC-2/open-files?path=..%2Fa")).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::NOT_FOUND, json!("no_such_doc"))
+    );
+    assert!(!bin.path().join("got").exists());
+
+    let (s, v) = call(app(), post("/api/v1/jobs/SC-2/open-files?path=a%20b.rs")).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let got = std::fs::read_to_string(bin.path().join("got")).unwrap();
+    let argv = xherd_daemon::open_in::reveal_argv(
+        std::env::consts::OS,
+        &wd.join("a b.rs").canonicalize().unwrap(),
+    );
+    assert_eq!(got, argv[1..].join(" "));
 }
 
 #[tokio::test]

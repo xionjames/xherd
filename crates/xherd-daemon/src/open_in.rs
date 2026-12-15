@@ -199,6 +199,23 @@ pub fn opener_argv(os: &str, dir: &str) -> Vec<String> {
     vec![program.into(), dir.into()]
 }
 
+/// The label of the entry that shows one file in the file manager.
+pub fn reveal_label(os: &str) -> String {
+    format!("Show in {}", files_label(os))
+}
+
+/// The command that shows `file` selected in the OS file manager; `xdg-open`
+/// cannot select, so it gets the folder that holds the file. Never opens the
+/// file itself (R-709).
+pub fn reveal_argv(os: &str, file: &std::path::Path) -> Vec<String> {
+    let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    match os {
+        "macos" => vec!["open".into(), "-R".into(), text(file)],
+        "windows" => vec!["explorer".into(), "/select,".into(), text(file)],
+        _ => opener_argv(os, &text(file.parent().unwrap_or(file))),
+    }
+}
+
 /// Whether the opener's exit code means it worked: `explorer` exits 1 even
 /// when it opened the folder.
 pub fn opener_succeeded(os: &str, code: Option<i32>) -> bool {
@@ -303,28 +320,61 @@ pub fn agent_targets(
     out
 }
 
+/// Every entry for one file of a worktree (R-709): editors, the reveal entry
+/// (`files`, as in `agent_targets`) and the user's `{file}` links, minus the
+/// hidden ids. No terminal and no Dev Containers.
+pub fn file_targets(file: &str, dir: &str, agent: &str, cfg: &OpenIn, files: bool) -> Vec<Target> {
+    let mut out = url_targets(file, None);
+    if files {
+        out.push(Target {
+            label: reveal_label(std::env::consts::OS),
+            ..files_target()
+        });
+    }
+    out.extend(user_links(dir, agent, Some(file), &cfg.links));
+    out.retain(|t| !cfg.hidden.contains(&t.id));
+    out
+}
+
 impl Daemon {
     /// `GET /jobs/:id/open-targets`: what works for this agent from a
     /// local browser (R-671), minus what Settings hides (R-706). `local`: the
     /// request came from this computer; only then (and not in the container)
-    /// is the file manager listed.
-    pub async fn open_targets(&self, who: &str, local: bool) -> Result<Vec<Target>, ActionError> {
+    /// is the file manager listed. With `path`, the entries for that file of
+    /// the worktree (R-709).
+    pub async fn open_targets(
+        &self,
+        who: &str,
+        local: bool,
+        path: Option<&str>,
+    ) -> Result<Vec<Target>, ActionError> {
         let a = self.action(who, UserAction::Get).await?;
-        let dir = crate::workdir_of(&a)?.to_string_lossy().into_owned();
+        let wd = crate::workdir_of(&a)?;
+        let dir = wd.to_string_lossy().into_owned();
+        let open_in = self.live_config().open_in.clone();
+        let files = local && !self.sandbox;
+        if let Some(p) = path {
+            crate::worktree_file(wd, p)?;
+            // Not the canonical path: links match the host as the worktree's
+            // do (R-701).
+            let file = wd.join(p).to_string_lossy().into_owned();
+            return Ok(file_targets(&file, &dir, &a.name, &open_in, files));
+        }
         Ok(agent_targets(
             &dir,
             &a.name,
             self.container().as_deref(),
-            &self.live_config().open_in,
+            &open_in,
             self.handler_record().is_some(),
-            local && !self.sandbox,
+            files,
         ))
     }
 
-    /// `POST /jobs/:id/open-files` (native only): shows the job's worktree in
-    /// the OS file manager. The caller has checked that the request is local;
-    /// `openIn.hidden` does not matter, it only hides the menu entry.
-    pub async fn open_files(&self, who: &str) -> Result<(), ActionError> {
+    /// `POST /jobs/:id/open-files` (native only): shows the job's worktree, or
+    /// with `path` one of its files (R-709), in the OS file manager. The caller
+    /// has checked that the request is local; `openIn.hidden` does not matter,
+    /// it only hides the menu entry.
+    pub async fn open_files(&self, who: &str, path: Option<&str>) -> Result<(), ActionError> {
         if self.sandbox {
             return Err(ActionError {
                 code: "native_only",
@@ -332,12 +382,15 @@ impl Daemon {
             });
         }
         let a = self.action(who, UserAction::Get).await?;
-        let dir = crate::workdir_of(&a)?.to_string_lossy().into_owned();
+        let wd = crate::workdir_of(&a)?;
         let os = std::env::consts::OS;
-        let argv = match &self.file_opener {
-            Some(prefix) => prefix.iter().cloned().chain([dir]).collect(),
-            None => opener_argv(os, &dir),
+        let mut argv = match path {
+            Some(p) => reveal_argv(os, &crate::worktree_file(wd, p)?),
+            None => opener_argv(os, &wd.to_string_lossy()),
         };
+        if let Some(prefix) = &self.file_opener {
+            argv.splice(..1, prefix.iter().cloned());
+        }
         let mut cmd = xherd_core::exec::Cmd::new(argv).timeout(std::time::Duration::from_secs(10));
         // Not in the allowlist, but the desktop's opener reads them.
         for k in [
@@ -508,6 +561,51 @@ mod tests {
         assert_eq!(opener_argv("windows", r"C:\w\a"), ["explorer", r"C:\w\a"]);
         let dir = "/Users/me/x herd/wt/é; rm -rf";
         assert_eq!(opener_argv("macos", dir), ["open", dir]);
+    }
+
+    #[test]
+    fn a_file_is_revealed_never_opened() {
+        let f = std::path::Path::new("/w/a/x y/é;.sh");
+        assert_eq!(reveal_argv("macos", f), ["open", "-R", "/w/a/x y/é;.sh"]);
+        assert_eq!(
+            reveal_argv("windows", f),
+            ["explorer", "/select,", "/w/a/x y/é;.sh"]
+        );
+        assert_eq!(reveal_argv("linux", f), ["xdg-open", "/w/a/x y"]);
+        assert_eq!(reveal_label("macos"), "Show in Finder");
+        assert_eq!(reveal_label("windows"), "Show in File Explorer");
+        assert_eq!(reveal_label("linux"), "Show in Files");
+    }
+
+    #[test]
+    fn a_file_has_editors_the_reveal_and_its_own_links() {
+        let link = |id: &str, url: &str| OpenLink {
+            id: id.into(),
+            label: id.into(),
+            url: url.into(),
+        };
+        let ids = |t: &[Target]| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        let mut cfg = OpenIn {
+            links: vec![
+                link("dir", "idea://open?file={dir}"),
+                link("file", "ed://open?f={file}"),
+            ],
+            ..OpenIn::default()
+        };
+        let t = file_targets("/w/a b/x#é.rs", "/w/a b", "b", &cfg, true);
+        assert_eq!(ids(&t), ["vscode", "cursor", "zed", "files", "link:file"]);
+        assert_eq!(
+            t[0].url.as_deref(),
+            Some("vscode://file/w/a%20b/x%23%C3%A9.rs")
+        );
+        assert_eq!(t[3].kind, "run");
+        assert_eq!(t[3].label, reveal_label(std::env::consts::OS));
+        cfg.hidden = vec!["zed".into(), "files".into(), "link:file".into()];
+        let t = file_targets("/w/a/x", "/w/a", "b", &cfg, true);
+        assert_eq!(ids(&t), ["vscode", "cursor"]);
+        cfg.hidden.clear();
+        let t = file_targets("/w/a/x", "/w/a", "b", &cfg, false);
+        assert_eq!(ids(&t), ["vscode", "cursor", "zed", "link:file"]);
     }
 
     #[test]
