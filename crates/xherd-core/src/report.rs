@@ -185,6 +185,9 @@ pub fn apply_report(agent: &mut Job, r: &Report, origin: Origin, now: Millis) ->
             if origin == Origin::Daemon && !agent.screen_blocked {
                 return Outcome::Stale;
             }
+            if r.event == E::SessionStart {
+                agent.background_tasks = 0;
+            }
             // Parallel tools: one allowed tool's PostToolUse must not
             // unblock the others while a permission still waits (R19).
             if !agent.permission_waiting() {
@@ -229,6 +232,7 @@ pub fn apply_report(agent: &mut Job, r: &Report, origin: Origin, now: Millis) ->
                 Trigger::StoppedIdle
             };
             agent.fire(trigger, now);
+            agent.background_tasks = background_running(&r.payload);
             agent.generation += 1;
             effects.push(Effect::AfterStop);
         }
@@ -285,6 +289,29 @@ mod tests {
         .unwrap();
         assert_eq!(r.event, ReportEvent::UserPromptSubmit);
         assert_eq!(r.seq, 3);
+    }
+
+    #[test]
+    fn background_tasks_are_forgotten_on_a_new_session_or_a_dead_job() {
+        let stop = json!({"background_tasks": [{"status": "running"}]});
+        let mut a = running();
+        apply_report(
+            &mut a,
+            &rep(ReportEvent::Stop, 1, stop.clone()),
+            Origin::Job,
+            1,
+        );
+        assert_eq!(a.background_tasks, 1);
+        apply_report(
+            &mut a,
+            &rep(ReportEvent::SessionStart, 2, Value::Null),
+            Origin::Job,
+            2,
+        );
+        assert_eq!(a.background_tasks, 0);
+        apply_report(&mut a, &rep(ReportEvent::Stop, 3, stop), Origin::Job, 3);
+        a.fire(Trigger::Pause, 4);
+        assert_eq!(a.background_tasks, 0);
     }
 
     #[test]

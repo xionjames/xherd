@@ -15,6 +15,10 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 pub fn now_ms() -> Millis {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -380,6 +384,10 @@ pub struct Job {
     /// what the Inbox and the cards render without the chat socket.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<Waiting>,
+    /// Background tasks the last stop reported running (R-024): the agent
+    /// still works although the status is not `running`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub background_tasks: usize,
 }
 
 /// What a waiting card is about.
@@ -489,6 +497,7 @@ impl Job {
             no_origin: false,
             mcp_warning: None,
             waiting: Vec::new(),
+            background_tasks: 0,
             review_rounds: 0,
             pr_state: None,
             pr_comments_seen: Vec::new(),
@@ -601,6 +610,9 @@ impl Job {
             if to != Status::Blocked {
                 self.screen_blocked = false;
                 self.block_reason = None;
+            }
+            if !to.is_live() {
+                self.background_tasks = 0;
             }
         }
         Some(from)
