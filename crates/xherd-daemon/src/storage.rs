@@ -31,8 +31,6 @@ pub struct StorageReport {
     pub cleanup: Option<CleanupRun>,
 }
 
-/// Most items one cleanup request may name.
-const CLEANUP_MAX: usize = 200;
 /// How long removing one unknown folder may take.
 const FOLDER_RM_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -307,10 +305,10 @@ impl Daemon {
     /// on its own. One run at a time (`cleanup_running`).
     pub async fn start_cleanup(&self, req: CleanupRequest) -> Result<CleanupRun, ActionError> {
         let total = req.worktrees.len() + req.delete.len() + req.folders.len();
-        if total == 0 || total > CLEANUP_MAX {
+        if total == 0 {
             return Err(ActionError {
                 code: "bad_cleanup",
-                message: format!("a cleanup names 1 to {CLEANUP_MAX} items, not {total}"),
+                message: "a cleanup names at least one item".into(),
             });
         }
         let running = || ActionError {

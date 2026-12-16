@@ -302,6 +302,29 @@ async fn delete_job_removes_worktree_row_and_logs() {
 }
 
 #[tokio::test]
+async fn cleanup_has_no_item_limit() {
+    let t = setup().await;
+    let ids: Vec<String> = (0..201).map(|i| format!("nope-{i}")).collect();
+    let run =
+        t.d.start_cleanup(CleanupRequest {
+            delete: ids,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(run.items.len(), 201);
+    let run = loop {
+        let r = t.d.cleanup_status().unwrap();
+        if r.finished_at.is_some() {
+            break r;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    // Each unknown id fails on its own.
+    assert!(run.items.iter().all(|i| i.state == ItemState::Failed));
+}
+
+#[tokio::test]
 async fn cleanup_runs_in_the_background_item_by_item() {
     let t = setup().await;
     let paths = Paths::at(t.home.path());
@@ -324,7 +347,7 @@ async fn cleanup_runs_in_the_background_item_by_item() {
     let outside = tempfile::tempdir().unwrap();
     let clean_wt = wts.join("clean");
 
-    // Nothing, or too much, is refused.
+    // An empty request is refused.
     let e =
         t.d.start_cleanup(CleanupRequest::default())
             .await
