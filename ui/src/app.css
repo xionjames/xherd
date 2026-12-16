@@ -612,6 +612,9 @@ label.f.chk.top { align-items: flex-start; }
 .glabel { padding: 9px 16px; border-top: 1px solid var(--fence-soft); background: var(--well); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
 .glabel:first-child { border-top: 0; }
 .glabel.g { color: var(--gate); }
+button.glabel { width: 100%; border-width: 1px 0 0; border-radius: 0; font-family: var(--sans); text-align: left; cursor: pointer; }
+button.glabel:first-child { border-top-width: 0; }
+button.glabel:hover { color: var(--ink); }
 
 /* the stage track: a pill per stage (name inside, colored by state), the agent's initials below */
 .trk { display: flex; flex-wrap: wrap; gap: 4px; row-gap: 6px; align-items: flex-start; }

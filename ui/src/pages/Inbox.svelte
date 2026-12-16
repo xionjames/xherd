@@ -41,10 +41,16 @@
   const updates = $derived((attention.reviews ?? []).filter((i) => !i.seen));
   const needsCount = $derived(waiting.length + todos.length);
 
+  // Under "All" the updates are folded until asked for, so they stay out of the
+  // way of what needs you; a link to one opens them. The Updates filter shows
+  // them always (on a phone it is the only list that has them).
+  let open = $state(route.query.get('item')?.startsWith('a:') ?? false);
+  const unfolded = $derived(show !== 'all' || open);
+
   const items = $derived.by(() => [
     ...(show !== 'updates' ? waiting.map((j) => ({ id: `j:${j.name}`, kind: 'job' as const, job: j })) : []),
     ...(show !== 'updates' ? todos.map((t) => ({ id: `t:${t.id}`, kind: 'todo' as const, todo: t })) : []),
-    ...(show !== 'needs' ? updates.map((u) => ({ id: key(u), kind: 'approval' as const, ap: u })) : []),
+    ...(show !== 'needs' && unfolded ? updates.map((u) => ({ id: key(u), kind: 'approval' as const, ap: u })) : []),
   ]);
   const sel = $derived(items.find((i) => i.id === route.query.get('item')) ?? items[0]);
 
@@ -117,7 +123,7 @@
         {/each}
       </section>
     {/if}
-  {:else if !items.length}
+  {:else if !items.length && !(show === 'all' && updates.length)}
     <p class="empty">{needsCount || updates.length ? 'Nothing here.' : 'Nothing needs you right now.'}</p>
   {:else}
     <div class="jcols inbox">
@@ -136,7 +142,11 @@
             </a>
           {/if}
         {/each}
-        {#if updates.length && show !== 'needs'}<div class="glabel">Updates · {updates.length}</div>{/if}
+        {#if updates.length && show === 'all'}
+          <button class="glabel fold" aria-expanded={open} onclick={() => (open = !open)}><span aria-hidden="true">{open ? '▾' : '▸'}</span> Updates · {updates.length}</button>
+        {:else if updates.length && show === 'updates'}
+          <div class="glabel">Updates · {updates.length}</div>
+        {/if}
         {#each items.filter((i) => i.kind === 'approval') as it (it.id)}
           {#if it.kind === 'approval'}
             <a class="item plain" class:on={sel?.id === it.id} href={href('/inbox', { show: show === 'all' ? undefined : show, item: it.id })}>
@@ -186,6 +196,8 @@
             <span class="grow"></span>
             <button class="btn" onclick={() => markSeen([it])}>Mark seen</button>
           </div>
+        {:else}
+          <p class="empty">Nothing needs you right now.</p>
         {/if}
       </section>
     </div>
