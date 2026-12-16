@@ -100,9 +100,12 @@ pub struct JobUse {
     /// The repository's folder name.
     pub repo: Option<String>,
     pub path: Option<String>,
-    /// The worktree is on disk; otherwise `size` is the job's chat and action logs.
+    /// The worktree is on disk.
     pub worktree: bool,
+    /// The worktree; zero without one.
     pub size: Size,
+    /// The job's chat and action logs.
+    pub logs: Size,
     /// When it ended (done, cancelled), else its last activity.
     pub since: Millis,
     /// Uncommitted changes; `None` when git could not tell.
@@ -229,6 +232,7 @@ impl Daemon {
                 path: job.workdir.clone(),
                 worktree: worktree.is_some(),
                 size: Size::default(),
+                logs: Size::default(),
                 since: if ended(job.status) {
                     job.status_since
                 } else {
@@ -254,22 +258,22 @@ impl Daemon {
         let report = tokio::task::spawn_blocking(move || {
             let deadline = Instant::now() + REPORT_DEADLINE;
             for row in &mut rows {
-                row.size = if row.worktree {
-                    row.path
-                        .as_deref()
-                        .map(|p| dir_size(Path::new(p), deadline))
-                        .unwrap_or_default()
-                } else {
-                    let chat = dir_size(&paths.chat_dir(&row.job), deadline);
-                    let logs = dir_size(&paths.root.join("action-logs").join(&row.job), deadline);
-                    add(chat, logs)
-                };
+                if row.worktree
+                    && let Some(p) = row.path.as_deref()
+                {
+                    row.size = dir_size(Path::new(p), deadline);
+                }
+                let chat = dir_size(&paths.chat_dir(&row.job), deadline);
+                let logs = dir_size(&paths.root.join("action-logs").join(&row.job), deadline);
+                row.logs = add(chat, logs);
             }
-            // Largest worktrees first (R2); ended jobs without one after them.
+            // Largest worktrees first (R2); ended jobs without one after them,
+            // largest job data first.
             rows.sort_by(|a, b| {
                 b.worktree
                     .cmp(&a.worktree)
                     .then(b.size.bytes.cmp(&a.size.bytes))
+                    .then(b.logs.bytes.cmp(&a.logs.bytes))
             });
             let (unknown, data, repos) = input.measure(deadline);
             StorageReport {

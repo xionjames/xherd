@@ -53,7 +53,8 @@ fn job(name: &str, status: Status, repo: &Path, wt: &Path) -> Job {
 }
 
 /// A clone `repos/acme` with an origin, and in `worktrees/acme/`:
-/// - `done`: done, an unpushed commit and an untracked file (30 kB);
+/// - `done`: done, an unpushed commit and an untracked file (30 kB), 3 bytes of
+///   action logs;
 /// - `live`: paused, an untracked file (20 kB);
 /// - `clean`: cancelled, its branch pushed, nothing changed;
 /// - `gone`: done, worktree removed, 7 bytes of chat and 5 of action logs;
@@ -118,6 +119,9 @@ async fn setup() -> T {
     let logs = paths.action_log(&a_gone.id, "dev");
     std::fs::create_dir_all(logs.parent().unwrap()).unwrap();
     std::fs::write(&logs, b"12345").unwrap();
+    let logs = paths.action_log(&a_done.id, "dev");
+    std::fs::create_dir_all(logs.parent().unwrap()).unwrap();
+    std::fs::write(&logs, b"123").unwrap();
     std::fs::write(paths.backups().join("b.tar"), vec![0u8; 100]).unwrap();
     let mut ids = Vec::new();
     {
@@ -167,6 +171,8 @@ async fn report_lists_worktrees_with_flags_largest_first() {
     assert_eq!(done.repo.as_deref(), Some("acme"));
     assert!(done.worktree && done.ended);
     assert!(done.size.bytes >= 30_000 && !done.size.partial);
+    // The job's chat and action logs are counted apart from the worktree (R1).
+    assert_eq!((done.logs.bytes, done.logs.partial), (3, false));
     assert_eq!(done.since, 222);
     assert_eq!(
         (done.dirty, done.not_on_origin, done.no_origin),
@@ -188,10 +194,11 @@ async fn report_lists_worktrees_with_flags_largest_first() {
         (Some(false), Some(0), Some(false))
     );
 
-    // Worktree removed: only its chat and action logs, no flags.
+    // Worktree removed: nothing but its chat and action logs, no flags.
     let gone = row("gone");
     assert!(!gone.worktree && gone.ended);
-    assert_eq!((gone.size.bytes, gone.size.partial), (12, false));
+    assert_eq!((gone.size.bytes, gone.size.partial), (0, false));
+    assert_eq!((gone.logs.bytes, gone.logs.partial), (12, false));
     assert_eq!(gone.since, 111);
     assert_eq!(
         (gone.dirty, gone.not_on_origin, gone.no_origin),
@@ -220,7 +227,7 @@ async fn report_lists_unknown_folders_and_xherd_data() {
     assert!(r.data.database.bytes > 0);
     assert_eq!(r.data.backups.bytes, 100);
     assert_eq!(r.data.chat.bytes, 7);
-    assert_eq!(r.data.action_logs.bytes, 5);
+    assert_eq!(r.data.action_logs.bytes, 8);
     // `config.json` and the trust fixture, at least; never the parts above.
     let config = std::fs::metadata(t.home.path().join("config.json"))
         .unwrap()
