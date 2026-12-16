@@ -381,6 +381,9 @@ async fn cleanup_runs_in_the_background_item_by_item() {
     );
     let outside = tempfile::tempdir().unwrap();
     let clean_wt = wts.join("clean");
+    let clean_log = paths.action_log(t.id("clean"), "dev");
+    std::fs::create_dir_all(clean_log.parent().unwrap()).unwrap();
+    std::fs::write(&clean_log, b"1").unwrap();
 
     // An empty request is refused.
     let e =
@@ -490,6 +493,10 @@ async fn cleanup_runs_in_the_background_item_by_item() {
     assert_eq!(left.len(), 2, "{left:?}");
     let clean = t.d.action(t.id("clean"), UserAction::Get).await.unwrap();
     assert!(clean.worktree_removed_at.is_some());
+    // Job data stays on removal, and branches on removal and deletion.
+    assert!(clean_log.exists());
+    git(&repo, &["rev-parse", "--verify", "refs/heads/clean"]);
+    git(&repo, &["rev-parse", "--verify", "refs/heads/done"]);
     let events = t.d.store.events(t.id("clean"), 100).await.unwrap();
     assert!(events.iter().any(|e| e.kind == "worktree-removed"));
 
