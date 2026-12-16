@@ -13,6 +13,7 @@
   import { reviewDecision, fixMessage } from '../lib/review';
   import { reviews, loadFindings, findingsKey, clearChoices } from '../lib/reviewState.svelte';
   import { href } from '../lib/router.svelte';
+  import { agentFor } from '../lib/agents';
   import { offersCommitFirst } from '../lib/changes';
   import CommitFirst from './CommitFirst.svelte';
 
@@ -35,16 +36,15 @@
     }
   }
   $effect(() => { if (gitBlocked && agentId) checkGit(); else doctor = null; });
-  // The band stays one line high; long text opens on demand.
-  let open = $state(false);
   let answerBox = $state<HTMLTextAreaElement>();
-  // The answer box grows with its text, from one line up to four.
+  // The text box grows with its text, from its CSS height up to its max-height.
   $effect(() => {
     text;
     if (!answerBox) return;
-    answerBox.style.height = 'auto';
-    answerBox.style.height = `${Math.min(answerBox.scrollHeight, 98)}px`;
+    answerBox.style.height = '';
+    if (text) answerBox.style.height = `${answerBox.scrollHeight + 2}px`;
   });
+  const who = $derived(agentFor(agent));
 
   const g = $derived(agent.gate);
   // Commit gate: the message xherd commits with, editable before approving.
@@ -96,9 +96,8 @@
     if (key !== chosenFor) { chosenFor = key; chosen = g?.kind === 'flow-pick' ? `${g.pack}/${g.flow}` : ''; }
   });
   const chosenFlow = $derived(candidates.find((f) => `${f.pack}/${f.flow}` === chosen));
-  function pickFlow() {
-    if (!chosenFlow) return;
-    run('pick-flow', { flow: chosenFlow.flow, pack: chosenFlow.pack }, 'Could not pick the flow');
+  function pickFlow(f: FlowInfo) {
+    run('pick-flow', { flow: f.flow, pack: f.pack }, 'Could not pick the flow');
   }
   const approvable = $derived(g?.kind === 'docs' || g?.kind === 'commit');
   // The user approves what they read: the controls show on the tab that
@@ -115,33 +114,41 @@
   );
 
   const title = $derived.by(() => {
-    if (!g) return agent.status === 'blocked' ? (agent.blockReason ? `the agent is blocked: ${agent.blockReason}` : 'the agent is blocked') : 'the agent asks you';
+    if (!g) return agent.status === 'blocked' ? (agent.blockReason ? `Blocked: ${agent.blockReason}` : 'The agent is blocked') : `${who ?? 'The agent'} asks a question`;
     switch (g.kind) {
-      case 'docs': if (prRound) return 'the agent\'s plan for the PR comments is ready';
-        return `${g.files.map((f) => f.path).join(', ') || g.stage} ${g.files.length > 1 ? 'are' : 'is'} ready for review`;
-      case 'commit': return `commit ${g.id} is ready`;
-      case 'question': return 'the agent asks you';
-      case 'flow-pick': return `triage picked the ${g.flow} flow`;
+      case 'docs': {
+        if (prRound) return 'Plan for the PR comments ready';
+        if (g.role === 'review') return 'Review ready — decide on the findings';
+        if (g.role === 'ship') return 'Pull request draft ready — ship it?';
+        const stage = flow?.stages.find((s) => s.id === g.stage);
+        const name = stage ? stageLabel(stage) : g.stage;
+        return `${name[0].toUpperCase()}${name.slice(1)} ready — approve it?`;
+      }
+      case 'commit': return `Commit ${g.id} ready — approve it?`;
+      case 'question': return `${who ?? 'The agent'} asks a question`;
+      case 'flow-pick': return `Triage picked the ${g.flow} flow`;
       case 'pr-triage': return `${g.count} new PR review comments`;
       case 'pr-replies': return `${g.count} PR replies to approve`;
     }
   });
+  // What happens next, under the title.
   const line = $derived.by(() => {
-    const wait = `Waiting ${ago(agent.statusSince)}.`;
-    if (!g) return wait;
-    if (decision) return `${decision.line} ${wait}`;
+    if (!g) return '';
+    if (decision) return decision.line;
     if (g.kind === 'docs') {
       const how = fresh ? ' in a fresh session' : '';
-      if (prRound) return `Check fix, reply or skip on each comment, then send the decisions: replies are posted on the PR, fixes go to the agent${how}. ${wait}`;
-      if (g.role === 'ship') return `Approve to push the branch and open the draft PR${how}. ${wait}`;
-      return nextStage ? `Approve to start the ${stageLabel(nextStage).toLowerCase()} step${how}. ${wait}` : `${wait}`;
+      if (prRound) return `Check fix, reply or skip on each comment, then send the decisions: replies are posted on the PR, fixes go to the agent${how}.`;
+      if (g.role === 'ship') return `Approve to push the branch and open the draft PR${how}.`;
+      return nextStage ? `Approve to start the ${stageLabel(nextStage).toLowerCase()} step${how}.` : '';
     }
-    if (g.kind === 'flow-pick') return `Use it, or choose another flow: the job then continues in that flow${fresh ? ', in a fresh session' : ''}. ${wait}`;
-    if (g.kind === 'commit') return `${g.subject} · ${g.files.length} files. Approve to let the agent commit them. ${wait}`;
-    return wait;
+    if (g.kind === 'flow-pick') return `Use it or pick another flow. The job continues in that flow${fresh ? ', in a fresh session' : ''}.`;
+    if (g.kind === 'commit') return `${g.files.length} ${g.files.length === 1 ? 'file' : 'files'}. Approve to commit ${g.files.length === 1 ? 'it' : 'them'}.`;
+    return '';
   });
   const held = $derived(g && 'needsHuman' in g ? g.needsHuman : undefined);
   const question = $derived(g?.kind === 'question' ? g.text : agent.lastMessage);
+  const others = $derived(candidates.filter((f) => `${f.pack}/${f.flow}` !== chosen));
+  const notePlaceholder = $derived(`Note for ${who ?? 'the agent'} (needed to request changes)`);
   const approveLabel = $derived(
     g?.kind === 'commit' ? `Approve ${g.id}` : g?.kind === 'docs' ? (g.role === 'ship' ? 'Approve and ship' : prRound ? 'Send decisions to the agent' : `Approve ${g.stage}`) : 'Approve',
   );
@@ -199,86 +206,84 @@
   let commitFirst = $state<CommitFirst>();
 </script>
 
-<section class="gband" aria-label="Your call">
-  <div class="gtop">
-    <div class="ghand" aria-hidden="true"><Icon name="handSolid" size={28} solid /></div>
-    <div class="gtitle" class:open class:more={true}>
-      <h2>Your call: {title}</h2>
-      <p class="muted">{line}</p>
-      {#if held}<p class="gwhy">Held: {held}</p>{/if}
-      {#if gitBlocked && doctor}
-        <p class="gwhy">
-          {#if doctor.checking}Checking git access…
-          {:else if doctor.error}Could not run the git doctor: {doctor.error}
-          {:else if doctor.first}{doctor.host}: {doctor.first.label} — {doctor.first.detail}{#if doctor.first.fix?.kind === 'command'} <span class="mono">{doctor.first.fix.text}</span>{:else if doctor.first.fix} ({doctor.first.fix.label}, in Settings){/if}
-          {:else}The doctor finds nothing wrong with {doctor.host} now; message the agent to carry on.{/if}
-          {#if !doctor.checking}<button class="btn ghost sm" onclick={checkGit}>Check again</button>{/if}
-        </p>
-      {/if}
-      {#if g?.kind === 'flow-pick'}<p class="gwhy">Why: {g.reason}</p>{/if}
-      {#if answering && question}<p class="gwhy">“{question}”</p>{/if}
-      {#if agent.memoryProposal}
-        <p class="gwhy">The agent proposes an update of AGENTS.md (shared memory):
-          {#if tabId === 'memory'}accept or dismiss it below; it never blocks the PR.
-          {:else}<a href={href(`/jobs/${agent.name}`, { s: 'memory' })}>review it</a>; it never blocks the PR.{/if}</p>
-      {/if}
-      {#if openQuestions}
-        <p class="gwhy">{openQuestions} open question{openQuestions === 1 ? '' : 's'}:
-          {#if tabId === 'spec'}answer them in the document, then send them with your comments.
-          {:else}<a href={href(`/jobs/${agent.name}`, { s: 'spec', ...(g?.kind === 'docs' && g.files[0] ? { doc: g.files[0].path } : {}), q: '1' })}>answer them in the document</a>.{/if}
-        </p>
-      {/if}
-      <button class="gtoggle" aria-expanded={open} onclick={() => (open = !open)}>{open ? 'Show less' : 'Show more'}</button>
-    </div>
-    <div class="gact">
-      {#if agent.status === 'blocked'}
-        {#if agent.blockReason === 'git access'}
-          <a class="btn gate lg" href={href('/settings', { tab: 'git' })}>Fix git access</a>
-        {/if}
-        <a class="btn gate lg" href={href(`/jobs/${agent.name}`, { s: 'terminal' })}>
-          <Icon name="term" />{agent.driver === 'acp' ? 'Open the chat' : 'Open the terminal'}</a>
-      {/if}
-      {#if approvable && !reviewing}
-        <a class="btn gate lg" href={reviewHref}><Icon name={reviewTab === 'spec' ? 'doc' : reviewTab === 'pr' ? 'pr' : 'diff'} />{openLabel}</a>
-      {:else if approvable}
-        <textarea bind:value={text} placeholder="Or tell the agent what to change…" aria-label="What to change"></textarea>
-        <button class="btn lg" disabled={busy || !text.trim()}
-          onclick={() => requestChanges('Could not request changes')}>Request changes</button>
-        <button class="btn gate lg" disabled={busy || decision?.disabled || (decision?.action === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name="check" />{decision?.label ?? approveLabel}</button>
-      {:else if picking}
-        <!-- the flow choice is below, see .ganswer -->
-      {:else if answering}
-        <!-- the answer box sits below the question, see .ganswer -->
-      {:else}
-        <span class="muted">PR follow-up is not in the UI yet.</span>
-      {/if}
-    </div>
+<section class="gband call" aria-label="Your call">
+  <div class="ghand" aria-hidden="true"><Icon name="handSolid" size={20} solid /></div>
+  <div class="ghead">
+    <h2>{title}</h2>
+    <span class="gmeta">{#if who}{who}{' · '}{/if}waiting {ago(agent.statusSince)}</span>
   </div>
-  {#if canPick}
-    <div class="ganswer">
-      <select bind:value={chosen} aria-label="Flow" style="flex:1 1 auto;min-width:0">
-        {#if !picking}<option value="" disabled>Choose a flow…</option>{/if}
-        {#each candidates as f (`${f.pack}/${f.flow}`)}<option value={`${f.pack}/${f.flow}`}>{f.flow} — {f.description}</option>{/each}
-      </select>
-      <button class="btn gate lg" disabled={busy || !chosenFlow} onclick={pickFlow}>{picking ? `Use ${chosenFlow?.flow ?? 'this flow'}` : 'Pick a flow'}</button>
-    </div>
-  {/if}
-  {#if answering && !approvable}
-    <div class="ganswer">
-      <textarea bind:this={answerBox} rows="1" bind:value={text} placeholder="Your answer" aria-label="Your answer"></textarea>
-      <button class="btn gate lg" disabled={busy || !text.trim()}
-        onclick={() => run('send', { text: text.trim() }, 'Could not send')}>Send answer</button>
-    </div>
-  {/if}
-  {#if g?.kind === 'commit' && reviewing}
-    <div class="gmore">
-      <label class="gbox" style="flex:1 1 100%">
-        <span class="lbl">Commit message · xherd commits {g.files.length} {g.files.length === 1 ? 'file' : 'files'} with it when you approve</span>
+  <div class="gbody">
+    {#if g?.kind === 'commit' && !reviewing}<p><b>{g.subject}</b></p>{/if}
+    {#if g?.kind === 'flow-pick'}<p class="glong"><b>Why:</b> {g.reason}</p>{/if}
+    {#if answering && question}<p class="gask glong">{question}</p>{/if}
+    {#if g?.kind === 'docs' && !prRound && g.files.length}
+      <p>{who ?? 'The agent'} wrote {#each g.files as f, i (f.path)}{i ? (i === g.files.length - 1 ? ' and ' : ', ') : ''}<code title={f.path}>{f.path.split('/').pop()}</code>{/each}. {line}</p>
+    {:else if line}<p>{line}</p>{/if}
+    {#if held}<p><b>Held:</b> {held}</p>{/if}
+    {#if gitBlocked && doctor}
+      <p>
+        {#if doctor.checking}Checking git access…
+        {:else if doctor.error}Could not run the git doctor: {doctor.error}
+        {:else if doctor.first}{doctor.host}: {doctor.first.label} — {doctor.first.detail}{#if doctor.first.fix?.kind === 'command'} <span class="mono">{doctor.first.fix.text}</span>{:else if doctor.first.fix} ({doctor.first.fix.label}, in Settings){/if}
+        {:else}The doctor finds nothing wrong with {doctor.host} now; message the agent to carry on.{/if}
+        {#if !doctor.checking}<button class="btn ghost sm" onclick={checkGit}>Check again</button>{/if}
+      </p>
+    {/if}
+    {#if agent.memoryProposal}
+      <p>The agent proposes an update of AGENTS.md (shared memory):
+        {#if tabId === 'memory'}accept or dismiss it below; it never blocks the PR.
+        {:else}<a href={href(`/jobs/${agent.name}`, { s: 'memory' })}>review it</a>; it never blocks the PR.{/if}</p>
+    {/if}
+    {#if openQuestions}
+      <p>{openQuestions} open question{openQuestions === 1 ? '' : 's'}:
+        {#if tabId === 'spec'}answer {openQuestions === 1 ? 'it' : 'them'} in the document, then send with your comments.
+        {:else}<a href={href(`/jobs/${agent.name}`, { s: 'spec', ...(g?.kind === 'docs' && g.files[0] ? { doc: g.files[0].path } : {}), q: '1' })}>answer {openQuestions === 1 ? 'it' : 'them'} in the document</a>.{/if}
+      </p>
+    {/if}
+    {#if g?.kind === 'commit' && reviewing}
+      <label class="gmsg">
+        <span class="lbl">Commit message</span>
         <textarea class="mono" rows="4" bind:value={msg} aria-label="Commit message"></textarea>
         {#if msg.trim() !== proposed.trim()}<span class="hint">Edited: your text replaces the agent's.</span>{/if}
       </label>
+    {/if}
+  </div>
+  <div class="gform">
+    {#if approvable && reviewing}
+      <textarea bind:this={answerBox} bind:value={text} placeholder={notePlaceholder} aria-label="What to change"></textarea>
+    {:else if answering && !approvable}
+      <textarea bind:this={answerBox} bind:value={text} placeholder="Your answer…" aria-label="Your answer"></textarea>
+    {/if}
+    <div class="gbtns">
+      {#if agent.status === 'blocked'}
+        {#if agent.blockReason === 'git access'}
+          <a class="btn gate" href={href('/settings', { tab: 'git' })}>Fix git access</a>
+        {/if}
+        <a class="btn" class:gate={agent.blockReason !== 'git access'} href={href(`/jobs/${agent.name}`, { s: 'terminal' })}>
+          <Icon name="term" />{agent.driver === 'acp' ? 'Open the chat' : 'Open the terminal'}</a>
+      {/if}
+      {#if approvable && !reviewing}
+        <a class="btn gate" href={reviewHref}><Icon name={reviewTab === 'spec' ? 'doc' : reviewTab === 'pr' ? 'pr' : 'diff'} />{openLabel}</a>
+      {:else if approvable}
+        <button class="btn gate" disabled={busy || decision?.disabled || (decision?.action === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name="check" />{decision?.label ?? approveLabel}</button>
+        <button class="btn" disabled={busy || !text.trim()}
+          onclick={() => requestChanges('Could not request changes')}>Request changes</button>
+      {:else if answering}
+        <button class="btn gate" disabled={busy || !text.trim()}
+          onclick={() => run('send', { text: text.trim() }, 'Could not send')}>Send answer</button>
+      {:else if !picking}
+        <span class="muted">PR follow-up is not in the UI yet.</span>
+      {/if}
+      {#if canPick}
+        {#if chosenFlow}
+          <button class="btn gate" disabled={busy} title={chosenFlow.description} onclick={() => pickFlow(chosenFlow)}>Use {chosenFlow.flow}</button>
+        {/if}
+        {#each others as f (`${f.pack}/${f.flow}`)}
+          <button class="btn" disabled={busy} title={f.description} onclick={() => pickFlow(f)}>{f.flow}</button>
+        {/each}
+      {/if}
     </div>
-  {/if}
+  </div>
 </section>
 
 {#if asking && decision}
