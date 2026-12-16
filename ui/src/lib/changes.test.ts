@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandText, committable, defaultSubject, groupByStatus, offersCommitFirst } from './changes';
+import { bandText, changedOutside, committable, defaultSubject, groupByStatus, offersCommitFirst } from './changes';
 import type { Job, Role, YourChange } from './types';
 
 const f = (path: string, status: YourChange['status'] = 'modified'): YourChange => ({ path, status, new: false });
@@ -33,6 +33,15 @@ describe('your changes', () => {
     expect(offersCommitFirst(docs('spec'))).toBe(false);
     expect(offersCommitFirst({ kind: 'question', text: '?' } as Job['gate'])).toBe(false);
     expect(offersCommitFirst(undefined)).toBe(false);
+  });
+
+  it('says nothing changed outside while the agent is still working', () => {
+    const job = (status: Job['status'], backgroundTasks?: number) => ({ status, backgroundTasks }) as Job;
+    expect(changedOutside(job('running'), 3)).toBe(0);
+    expect(changedOutside(job('queued'), 3)).toBe(0);
+    expect(changedOutside(job('blocked'), 3)).toBe(0);
+    expect(changedOutside(job('idle', 1), 3)).toBe(0);
+    expect(changedOutside(job('idle'), 3)).toBe(3);
   });
 
   it('words the band', () => {
