@@ -478,6 +478,11 @@ impl Daemon {
             }),
         };
         let packs = Arc::new(packs);
+        let pack_gate = packs::PackGate {
+            sources: Arc::new(pack_sources),
+            state: Arc::new(std::sync::Mutex::new(loaded_plugins.clone())),
+            loaded: Arc::new(loaded_plugins),
+        };
         let hosts = host_plugins(&plugins, &paths, &config, &secrets, &opts.xherd_bin);
         let hub = support::hub();
         let pr_poll_override = opts.pr_poll;
@@ -525,6 +530,7 @@ impl Daemon {
             settings: settings.clone(),
             sup: tokio::sync::mpsc::unbounded_channel().0, // replaced by the supervisor
             packs: packs.clone(),
+            pack_gate: pack_gate.clone(),
             git: xherd_git::Git::new("git"),
             hosts: hosts.clone(),
             secrets: paths.secrets(),
@@ -553,7 +559,7 @@ impl Daemon {
             store,
             plugins,
             packs,
-            pack_sources: Arc::new(pack_sources),
+            pack_sources: pack_gate.sources,
             pack_errors: Arc::new(pack_errors),
             hub,
             sup,
@@ -579,8 +585,8 @@ impl Daemon {
             plugin_install: opts.plugin_install,
             push_allow_local: opts.push_allow_local,
             allow_local_plugin_sources: opts.allow_local_plugin_sources,
-            plugin_state: Arc::new(std::sync::Mutex::new(loaded_plugins.clone())),
-            loaded_plugins: Arc::new(loaded_plugins),
+            plugin_state: pack_gate.state,
+            loaded_plugins: pack_gate.loaded,
             restart: Arc::default(),
             auth_limit: Arc::default(),
             pairing: Arc::default(),

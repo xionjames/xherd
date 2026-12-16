@@ -27,13 +27,14 @@ chooses the flow: change no file of the repository and write no `spec.md`,
    does; a bug with a known symptom is `bugfix`, a small local change with one
    obvious approach is `quick`, anything that needs a design decision, a data
    model or API change, or many files is `feature`. Never invent a flow and
-   never pick `none` or `auto`.
+   never pick `none` or `auto`. A flow listed with `--pack` comes from a plugin:
+   pick it when its description fits the work better than the others.
 5. Write `.xherd/spec/memory.md` (state: triage done and which flow, what you
    learned about the work, a short code map of the files you looked at, how to
    build and test).
 6. Pick the flow, with the reason in one sentence:
    `xherd triage pick bugfix --reason "Crash with a stack trace on login"`
-   For a flow from a plugin pack add `--pack` with the pack's name. xherd then
+   For a flow listed with `--pack`, add that option as written. xherd then
    moves the job to that flow, or asks the user to confirm it; stop either way.
    When no flow clearly fits, or two do, ask instead, naming the candidates and
    why:

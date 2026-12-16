@@ -881,10 +881,7 @@ impl Daemon {
                 .map_err(|e| refuse("runtime_trust", format!("{label}: {e}")))?;
         }
         let repo_instructions = self.profile_of(a).await.and_then(|p| p.instructions);
-        let candidates = pack
-            .filter(|_| a.flow.as_deref() == Some(new::FLOW_AUTO))
-            .map(|p| p.triage_candidates())
-            .unwrap_or_default();
+        let candidates = self.triage_candidates(a, rt_name);
         prepare_xherd_dir(&git, &workdir, a, repo_instructions.as_deref(), &candidates).await?;
         self.write_hook_files(&git, a, &workdir, &rt, pack, rt_name)
             .await?;
@@ -893,6 +890,29 @@ impl Daemon {
 
     /// The pre-push guard and the runtime's hook file, written only when
     /// their text differs. True when anything was written.
+    fn command_sources(&self, pack: Option<&xherd_flow::Pack>) -> Vec<(&str, &str)> {
+        pack.and_then(|p| self.pack_sources.get(&p.name))
+            .map(|s| {
+                s.files
+                    .iter()
+                    .map(|(n, t)| (n.as_str(), t.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The flows an `auto` job's triage may pick; none for any other job.
+    fn triage_candidates(&self, a: &Job, runtime: &str) -> Vec<(&str, &str, &str)> {
+        if a.flow.as_deref() != Some(new::FLOW_AUTO) {
+            return Vec::new();
+        }
+        self.pack_gate().triage_candidates(
+            &self.packs,
+            runtime,
+            &self.live_config().disabled_plugins,
+        )
+    }
+
     async fn write_hook_files(
         &self,
         git: &Git,
@@ -917,16 +937,17 @@ impl Daemon {
             .as_ref()
             .filter(|_| a.driver != xherd_core::job::Driver::Acp)
         {
-            let files: Vec<(&str, &str)> = pack
-                .and_then(|p| self.pack_sources.get(&p.name))
-                .map(|s| {
-                    s.files
-                        .iter()
-                        .map(|(n, t)| (n.as_str(), t.as_str()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let allow = permission_rules(pack, &files, rt_name);
+            let mut allow = permission_rules(pack, &self.command_sources(pack), rt_name);
+            // Triage may move the job to another pack in this worktree: its
+            // commands have to be readable too.
+            for (name, _, _) in self.triage_candidates(a, rt_name) {
+                let other = self.packs.get(name);
+                allow.read_dirs.extend(
+                    permission_rules(other, &self.command_sources(other), rt_name).read_dirs,
+                );
+            }
+            allow.read_dirs.sort();
+            allow.read_dirs.dedup();
             for h in h.all() {
                 wrote |= install_hooks(git, workdir, &h, &self.xherd_bin, &allow).await?;
             }
@@ -1366,7 +1387,7 @@ async fn prepare_xherd_dir(
     workdir: &Path,
     a: &Job,
     repo_instructions: Option<&str>,
-    triage_candidates: &[(&str, &str)],
+    triage_candidates: &[(&str, &str, &str)],
 ) -> Result<(), ActionError> {
     let io = |p: &Path, e: std::io::Error| refuse("io", format!("{}: {e}", p.display()));
     let dir: PathBuf = workdir.join(".xherd");

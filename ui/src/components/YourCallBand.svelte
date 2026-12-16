@@ -87,7 +87,7 @@
   const autoJob = $derived(agent.pack === 'xherd' && agent.flow === 'auto' && !agent.triage);
   const canPick = $derived(picking || (autoJob && answering));
   const candidates = $derived(
-    (app.state?.flows ?? []).filter((f) => f.pack === (g?.kind === 'flow-pick' ? g.pack : agent.pack) && f.description && f.flow !== 'auto' && f.flow !== 'none'),
+    (app.state?.flows ?? []).filter((f) => f.selectable !== false && f.description && f.flow !== 'auto' && f.flow !== 'none'),
   );
   let chosen = $state('');
   let chosenFor = '';
@@ -96,6 +96,7 @@
     if (key !== chosenFor) { chosenFor = key; chosen = g?.kind === 'flow-pick' ? `${g.pack}/${g.flow}` : ''; }
   });
   const chosenFlow = $derived(candidates.find((f) => `${f.pack}/${f.flow}` === chosen));
+  const flowName = (f: FlowInfo) => (f.pack === 'xherd' ? f.flow : `${f.pack} / ${f.flow}`);
   function pickFlow(f: FlowInfo) {
     run('pick-flow', { flow: f.flow, pack: f.pack }, 'Could not pick the flow');
   }
@@ -276,10 +277,10 @@
       {/if}
       {#if canPick}
         {#if chosenFlow}
-          <button class="btn gate" disabled={busy} title={chosenFlow.description} onclick={() => pickFlow(chosenFlow)}>Use {chosenFlow.flow}</button>
+          <button class="btn gate" disabled={busy} title={chosenFlow.description} onclick={() => pickFlow(chosenFlow)}>Use {flowName(chosenFlow)}</button>
         {/if}
         {#each others as f (`${f.pack}/${f.flow}`)}
-          <button class="btn" disabled={busy} title={f.description} onclick={() => pickFlow(f)}>{f.flow}</button>
+          <button class="btn" disabled={busy} title={f.description} onclick={() => pickFlow(f)}>{flowName(f)}</button>
         {/each}
       {/if}
     </div>

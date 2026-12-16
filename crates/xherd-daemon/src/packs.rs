@@ -3,6 +3,7 @@
 //! listed with its error and never stops the others.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use xherd_flow::Pack;
 use xherd_flow::install::check_plugin_install;
@@ -89,23 +90,68 @@ fn plugin_serves(
     enabled && loaded.get(name) == state.get(name)
 }
 
-impl Daemon {
-    /// A new job may use `pack`: the built-in always, a plugin's pack only
-    /// while its plugin is enabled and unchanged since start (R11, R10).
-    pub fn pack_selectable(&self, pack: &str) -> bool {
-        let Some(source) = self.pack_sources.get(pack) else {
+/// What decides which packs a job may use, shared with the job actors.
+#[derive(Clone)]
+pub struct PackGate {
+    pub sources: Arc<BTreeMap<String, PackSource>>,
+    pub loaded: Arc<BTreeMap<String, String>>,
+    pub state: Arc<Mutex<BTreeMap<String, String>>>,
+}
+
+impl PackGate {
+    /// The built-in pack always, a plugin's pack only while its plugin is
+    /// enabled (not in `off`) and unchanged since start (R11, R10).
+    pub fn selectable(&self, pack: &str, off: &[String]) -> bool {
+        let Some(source) = self.sources.get(pack) else {
             return false;
         };
         let Some(plugin) = &source.plugin else {
             return true;
         };
-        let state = self.plugin_state.lock().unwrap_or_else(|e| e.into_inner());
-        plugin_serves(
-            plugin,
-            self.plugin_enabled(plugin),
-            &self.loaded_plugins,
-            &state,
-        )
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let enabled = !off.iter().any(|n| n == plugin);
+        plugin_serves(plugin, enabled, &self.loaded, &state)
+    }
+
+    /// The flows triage may pick for a job on `runtime`, as `(pack, flow,
+    /// description)`: those of every selectable pack with commands for that
+    /// runtime, the built-in pack first.
+    pub fn triage_candidates<'a>(
+        &self,
+        packs: &'a BTreeMap<String, Pack>,
+        runtime: &str,
+        off: &[String],
+    ) -> Vec<(&'a str, &'a str, &'a str)> {
+        let mut usable: Vec<(&String, &Pack)> = packs
+            .iter()
+            .filter(|(n, p)| p.install.contains_key(runtime) && self.selectable(n, off))
+            .collect();
+        usable.sort_by_key(|(n, _)| (n.as_str() != xherd_flow::BUILTIN, n.as_str()));
+        usable
+            .into_iter()
+            .flat_map(|(n, p)| {
+                p.triage_candidates()
+                    .into_iter()
+                    .map(move |(flow, d)| (n.as_str(), flow, d))
+            })
+            .collect()
+    }
+}
+
+impl Daemon {
+    pub(crate) fn pack_gate(&self) -> PackGate {
+        PackGate {
+            sources: self.pack_sources.clone(),
+            loaded: self.loaded_plugins.clone(),
+            state: self.plugin_state.clone(),
+        }
+    }
+
+    /// A new job may use `pack`: the built-in always, a plugin's pack only
+    /// while its plugin is enabled and unchanged since start (R11, R10).
+    pub fn pack_selectable(&self, pack: &str) -> bool {
+        self.pack_gate()
+            .selectable(pack, &self.live_config().disabled_plugins)
     }
 }
 
