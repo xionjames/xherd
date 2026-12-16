@@ -780,9 +780,12 @@ export interface JobUse {
   status: Status;
   repo: string | null;
   path: string | null;
-  /** The worktree is on disk; otherwise `size` is the job's chat and action logs. */
+  /** The worktree is on disk. */
   worktree: boolean;
+  /** The worktree only; zero without one. */
   size: Size;
+  /** The job's chat and action logs. */
+  logs: Size;
   since: number;
   dirty: boolean | null;
   notOnOrigin: number | null;

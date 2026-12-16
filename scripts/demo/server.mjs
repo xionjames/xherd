@@ -251,10 +251,11 @@ function storageReport() {
   const ended = (j) => j.status === 'done' || j.status === 'cancelled';
   const jobs = JOBS.filter((j) => !deleted.has(j.id)).map((j) => {
     const [mb, flags] = USE[j.name] ?? [40 + (j.name.length * 37) % 300, {}]; const wt = !gone.has(j.id);
-    return { job: j.id, name: j.name, status: j.status, repo: j.repo.split('/').pop(), path: wt ? j.workdir : null, worktree: wt, size: wt ? sz(mb) : sz(1.4), since: j.statusSince, dirty: wt ? (flags.dirty ?? false) : null, notOnOrigin: wt ? (flags.notOnOrigin ?? 0) : null, noOrigin: wt ? (flags.noOrigin ?? false) : null, ended: ended(j) };
+    return { job: j.id, name: j.name, status: j.status, repo: j.repo.split('/').pop(), path: wt ? j.workdir : null, worktree: wt, size: wt ? sz(mb) : sz(0), logs: sz(1.4), since: j.statusSince, dirty: wt ? (flags.dirty ?? false) : null, notOnOrigin: wt ? (flags.notOnOrigin ?? 0) : null, noOrigin: wt ? (flags.noOrigin ?? false) : null, ended: ended(j) };
   }).sort((a, b) => b.worktree - a.worktree || b.size.bytes - a.size.bytes);
   return { measuredAt: Date.now(), timedOut: false, jobs, unknown: unknownFolders, data: { root: '/home/me/.local/share/xherd', database: sz(18), backups: sz(142), chat: sz(37), actionLogs: sz(6), other: sz(2) }, repos: { path: '/work/xherd/repos', size: sz(2310) }, cleanup: cleanupRun };
 }
+// keepUnsaved is not mocked: the page sends no unsaved job unless it is included.
 function startCleanup({ worktrees = [], delete: del = [], folders = [] }) {
   const label = (id) => jobById[id]?.name ?? id;
   const items = [...worktrees.filter((id) => !del.includes(id)).map((id) => ({ kind: 'worktree', target: id, label: label(id) })), ...del.map((id) => ({ kind: 'delete', target: id, label: label(id) })), ...folders.map((p) => ({ kind: 'folder', target: p, label: p.split('/').slice(-2).join('/') }))].map((i) => ({ ...i, state: 'pending', code: null, message: null }));

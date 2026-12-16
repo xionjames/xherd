@@ -929,6 +929,19 @@ async fn is_clean_sees_modified_and_untracked_files() {
     assert!(!g.is_clean(d.path()).await.unwrap());
 }
 
+/// Config that hides untracked files must not make their worktree look safe
+/// to remove.
+#[tokio::test]
+async fn is_clean_ignores_config_that_hides_untracked_files() {
+    let d = tempfile::tempdir().unwrap();
+    let g = init_repo(d.path()).await;
+    g.run(d.path(), &["config", "status.showUntrackedFiles", "no"])
+        .await
+        .unwrap();
+    std::fs::write(d.path().join("new.txt"), "x").unwrap();
+    assert!(!g.is_clean(d.path()).await.unwrap());
+}
+
 #[tokio::test]
 async fn run_bytes_keeps_bytes_and_refuses_output_over_the_limit() {
     let d = tempfile::tempdir().unwrap();

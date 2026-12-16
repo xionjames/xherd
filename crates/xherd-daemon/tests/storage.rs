@@ -53,7 +53,8 @@ fn job(name: &str, status: Status, repo: &Path, wt: &Path) -> Job {
 }
 
 /// A clone `repos/acme` with an origin, and in `worktrees/acme/`:
-/// - `done`: done, an unpushed commit and an untracked file (30 kB);
+/// - `done`: done, an unpushed commit and an untracked file (30 kB), 3 bytes of
+///   action logs;
 /// - `live`: paused, an untracked file (20 kB);
 /// - `clean`: cancelled, its branch pushed, nothing changed;
 /// - `gone`: done, worktree removed, 7 bytes of chat and 5 of action logs;
@@ -118,6 +119,9 @@ async fn setup() -> T {
     let logs = paths.action_log(&a_gone.id, "dev");
     std::fs::create_dir_all(logs.parent().unwrap()).unwrap();
     std::fs::write(&logs, b"12345").unwrap();
+    let logs = paths.action_log(&a_done.id, "dev");
+    std::fs::create_dir_all(logs.parent().unwrap()).unwrap();
+    std::fs::write(&logs, b"123").unwrap();
     std::fs::write(paths.backups().join("b.tar"), vec![0u8; 100]).unwrap();
     let mut ids = Vec::new();
     {
@@ -167,6 +171,8 @@ async fn report_lists_worktrees_with_flags_largest_first() {
     assert_eq!(done.repo.as_deref(), Some("acme"));
     assert!(done.worktree && done.ended);
     assert!(done.size.bytes >= 30_000 && !done.size.partial);
+    // The job's chat and action logs are counted apart from the worktree (R1).
+    assert_eq!((done.logs.bytes, done.logs.partial), (3, false));
     assert_eq!(done.since, 222);
     assert_eq!(
         (done.dirty, done.not_on_origin, done.no_origin),
@@ -188,10 +194,11 @@ async fn report_lists_worktrees_with_flags_largest_first() {
         (Some(false), Some(0), Some(false))
     );
 
-    // Worktree removed: only its chat and action logs, no flags.
+    // Worktree removed: nothing but its chat and action logs, no flags.
     let gone = row("gone");
     assert!(!gone.worktree && gone.ended);
-    assert_eq!((gone.size.bytes, gone.size.partial), (12, false));
+    assert_eq!((gone.size.bytes, gone.size.partial), (0, false));
+    assert_eq!((gone.logs.bytes, gone.logs.partial), (12, false));
     assert_eq!(gone.since, 111);
     assert_eq!(
         (gone.dirty, gone.not_on_origin, gone.no_origin),
@@ -220,7 +227,7 @@ async fn report_lists_unknown_folders_and_xherd_data() {
     assert!(r.data.database.bytes > 0);
     assert_eq!(r.data.backups.bytes, 100);
     assert_eq!(r.data.chat.bytes, 7);
-    assert_eq!(r.data.action_logs.bytes, 5);
+    assert_eq!(r.data.action_logs.bytes, 8);
     // `config.json` and the trust fixture, at least; never the parts above.
     let config = std::fs::metadata(t.home.path().join("config.json"))
         .unwrap()
@@ -295,6 +302,64 @@ async fn delete_job_removes_worktree_row_and_logs() {
 }
 
 #[tokio::test]
+async fn cleanup_has_no_item_limit() {
+    let t = setup().await;
+    let ids: Vec<String> = (0..201).map(|i| format!("nope-{i}")).collect();
+    let run =
+        t.d.start_cleanup(CleanupRequest {
+            delete: ids,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(run.items.len(), 201);
+    let run = loop {
+        let r = t.d.cleanup_status().unwrap();
+        if r.finished_at.is_some() {
+            break r;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    // Each unknown id fails on its own.
+    assert!(run.items.iter().all(|i| i.state == ItemState::Failed));
+}
+
+#[tokio::test]
+async fn cleanup_with_keep_unsaved_leaves_unsaved_work() {
+    let t = setup().await;
+    let wts = t._ws.path().join("worktrees/acme");
+    // Git cannot tell about `live` any more.
+    std::fs::write(wts.join("live/.git"), "gitdir: /nope\n").unwrap();
+    let req: CleanupRequest = serde_json::from_value(serde_json::json!({
+        "worktrees": [t.id("clean"), t.id("live")],
+        "delete": [t.id("done"), t.id("gone")],
+        "keepUnsaved": true,
+    }))
+    .unwrap();
+    t.d.start_cleanup(req).await.unwrap();
+    let run = loop {
+        let r = t.d.cleanup_status().unwrap();
+        if r.finished_at.is_some() {
+            break r;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    let state = |name: &str| {
+        let i = run.items.iter().find(|i| i.target == t.id(name)).unwrap();
+        (i.state, i.code)
+    };
+    assert_eq!(state("done"), (ItemState::Failed, Some("unsaved")));
+    assert_eq!(state("live"), (ItemState::Failed, Some("unsaved")));
+    assert_eq!(state("clean"), (ItemState::Done, None));
+    // No worktree on disk: nothing to lose.
+    assert_eq!(state("gone"), (ItemState::Done, None));
+    assert!(wts.join("done/blob").exists() && wts.join("live/blob").exists());
+    assert!(!wts.join("clean").exists());
+    let done = t.d.action(t.id("done"), UserAction::Get).await.unwrap();
+    assert!(done.worktree_removed_at.is_none());
+}
+
+#[tokio::test]
 async fn cleanup_runs_in_the_background_item_by_item() {
     let t = setup().await;
     let paths = Paths::at(t.home.path());
@@ -316,8 +381,11 @@ async fn cleanup_runs_in_the_background_item_by_item() {
     );
     let outside = tempfile::tempdir().unwrap();
     let clean_wt = wts.join("clean");
+    let clean_log = paths.action_log(t.id("clean"), "dev");
+    std::fs::create_dir_all(clean_log.parent().unwrap()).unwrap();
+    std::fs::write(&clean_log, b"1").unwrap();
 
-    // Nothing, or too much, is refused.
+    // An empty request is refused.
     let e =
         t.d.start_cleanup(CleanupRequest::default())
             .await
@@ -341,6 +409,7 @@ async fn cleanup_runs_in_the_background_item_by_item() {
                 s(&clean_wt),
                 s(outside.path()),
             ],
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -424,6 +493,10 @@ async fn cleanup_runs_in_the_background_item_by_item() {
     assert_eq!(left.len(), 2, "{left:?}");
     let clean = t.d.action(t.id("clean"), UserAction::Get).await.unwrap();
     assert!(clean.worktree_removed_at.is_some());
+    // Job data stays on removal, and branches on removal and deletion.
+    assert!(clean_log.exists());
+    git(&repo, &["rev-parse", "--verify", "refs/heads/clean"]);
+    git(&repo, &["rev-parse", "--verify", "refs/heads/done"]);
     let events = t.d.store.events(t.id("clean"), 100).await.unwrap();
     assert!(events.iter().any(|e| e.kind == "worktree-removed"));
 

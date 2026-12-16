@@ -31,8 +31,6 @@ pub struct StorageReport {
     pub cleanup: Option<CleanupRun>,
 }
 
-/// Most items one cleanup request may name.
-const CLEANUP_MAX: usize = 200;
 /// How long removing one unknown folder may take.
 const FOLDER_RM_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -49,6 +47,10 @@ pub struct CleanupRequest {
     /// Unknown folders under `<workspace>/worktrees/<repo>/`.
     #[serde(default)]
     pub folders: Vec<String>,
+    /// Leave a job whose worktree has unsaved work, or where git cannot
+    /// tell, untouched (`unsaved`); checked when its turn comes (R5).
+    #[serde(default)]
+    pub keep_unsaved: bool,
 }
 
 /// One cleanup, run in the background item by item.
@@ -100,9 +102,12 @@ pub struct JobUse {
     /// The repository's folder name.
     pub repo: Option<String>,
     pub path: Option<String>,
-    /// The worktree is on disk; otherwise `size` is the job's chat and action logs.
+    /// The worktree is on disk.
     pub worktree: bool,
+    /// The worktree; zero without one.
     pub size: Size,
+    /// The job's chat and action logs.
+    pub logs: Size,
     /// When it ended (done, cancelled), else its last activity.
     pub since: Millis,
     /// Uncommitted changes; `None` when git could not tell.
@@ -229,6 +234,7 @@ impl Daemon {
                 path: job.workdir.clone(),
                 worktree: worktree.is_some(),
                 size: Size::default(),
+                logs: Size::default(),
                 since: if ended(job.status) {
                     job.status_since
                 } else {
@@ -254,22 +260,22 @@ impl Daemon {
         let report = tokio::task::spawn_blocking(move || {
             let deadline = Instant::now() + REPORT_DEADLINE;
             for row in &mut rows {
-                row.size = if row.worktree {
-                    row.path
-                        .as_deref()
-                        .map(|p| dir_size(Path::new(p), deadline))
-                        .unwrap_or_default()
-                } else {
-                    let chat = dir_size(&paths.chat_dir(&row.job), deadline);
-                    let logs = dir_size(&paths.root.join("action-logs").join(&row.job), deadline);
-                    add(chat, logs)
-                };
+                if row.worktree
+                    && let Some(p) = row.path.as_deref()
+                {
+                    row.size = dir_size(Path::new(p), deadline);
+                }
+                let chat = dir_size(&paths.chat_dir(&row.job), deadline);
+                let logs = dir_size(&paths.root.join("action-logs").join(&row.job), deadline);
+                row.logs = add(chat, logs);
             }
-            // Largest worktrees first (R2); ended jobs without one after them.
+            // Largest worktrees first (R2); ended jobs without one after them,
+            // largest job data first.
             rows.sort_by(|a, b| {
                 b.worktree
                     .cmp(&a.worktree)
                     .then(b.size.bytes.cmp(&a.size.bytes))
+                    .then(b.logs.bytes.cmp(&a.logs.bytes))
             });
             let (unknown, data, repos) = input.measure(deadline);
             StorageReport {
@@ -303,10 +309,10 @@ impl Daemon {
     /// on its own. One run at a time (`cleanup_running`).
     pub async fn start_cleanup(&self, req: CleanupRequest) -> Result<CleanupRun, ActionError> {
         let total = req.worktrees.len() + req.delete.len() + req.folders.len();
-        if total == 0 || total > CLEANUP_MAX {
+        if total == 0 {
             return Err(ActionError {
                 code: "bad_cleanup",
-                message: format!("a cleanup names 1 to {CLEANUP_MAX} items, not {total}"),
+                message: "a cleanup names at least one item".into(),
             });
         }
         let running = || ActionError {
@@ -379,6 +385,7 @@ impl Daemon {
             *slot = Some(run.clone());
         }
         let d = self.clone();
+        let keep_unsaved = req.keep_unsaved;
         let todo: Vec<(CleanupKind, String)> = run
             .items
             .iter()
@@ -387,13 +394,20 @@ impl Daemon {
         tokio::spawn(async move {
             for (n, (kind, target)) in todo.into_iter().enumerate() {
                 d.set_item(n, ItemState::Running, None);
-                let res = match kind {
-                    CleanupKind::Worktree => d
+                let kept = match kind {
+                    CleanupKind::Worktree | CleanupKind::Delete if keep_unsaved => {
+                        d.check_saved(&target).await
+                    }
+                    _ => Ok(()),
+                };
+                let res = match (kept, kind) {
+                    (Err(e), _) => Err(e),
+                    (Ok(()), CleanupKind::Worktree) => d
                         .action(&target, UserAction::RemoveWorktree)
                         .await
                         .map(drop),
-                    CleanupKind::Delete => d.delete_job(&target).await,
-                    CleanupKind::Folder => d.remove_unknown_folder(&target).await,
+                    (Ok(()), CleanupKind::Delete) => d.delete_job(&target).await,
+                    (Ok(()), CleanupKind::Folder) => d.remove_unknown_folder(&target).await,
                 };
                 match res {
                     Ok(()) => d.set_item(n, ItemState::Done, None),
@@ -408,6 +422,22 @@ impl Daemon {
             }
         });
         Ok(run)
+    }
+
+    /// Refuse (`unsaved`) when the job's worktree is on disk and git does not
+    /// say it is clean (R5).
+    async fn check_saved(&self, who: &str) -> Result<(), ActionError> {
+        let job = self.action(who, UserAction::Get).await?;
+        let Some(workdir) = worktree_on_disk(&job) else {
+            return Ok(());
+        };
+        if matches!(Git::new("git").is_clean(&workdir).await, Ok(true)) {
+            return Ok(());
+        }
+        Err(ActionError {
+            code: "unsaved",
+            message: format!("{} has unsaved work, or git could not tell", job.name),
+        })
     }
 
     fn set_item(&self, n: usize, state: ItemState, err: Option<ActionError>) {

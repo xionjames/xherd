@@ -443,8 +443,16 @@ impl Git {
     }
 
     /// No staged, unstaged or untracked changes (ignored files do not count).
+    /// The flags override git config that hides them: callers remove worktrees
+    /// on this answer.
     pub async fn is_clean(&self, dir: &Path) -> Result<bool> {
-        Ok(self.run(dir, &["status", "--porcelain"]).await?.is_empty())
+        let args = [
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ];
+        Ok(self.run(dir, &args).await?.is_empty())
     }
 
     /// Fast-forwards the local `branch` to `upstream` (R-002). A branch
