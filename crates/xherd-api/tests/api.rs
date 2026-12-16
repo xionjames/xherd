@@ -1731,7 +1731,7 @@ async fn open_targets_has_no_files_entry_in_the_container() {
     // In the container a loopback request has no local rights (only the
     // gateway counts), so ask the daemon as the API would for a local one.
     let ids: Vec<String> = c
-        .open_targets("SC-2", true)
+        .open_targets("SC-2", true, None)
         .await
         .unwrap()
         .into_iter()
@@ -1762,7 +1762,7 @@ fn fake_opener(dir: &std::path::Path, code: i32) -> Vec<String> {
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\nprintf %s \"$1\" > '{}'\necho boom >&2\nexit {code}\n",
+            "#!/bin/sh\nprintf %s \"$*\" > '{}'\necho boom >&2\nexit {code}\n",
             dir.join("got").display()
         ),
     )
@@ -1794,6 +1794,88 @@ async fn open_files_opens_the_worktree_for_a_local_request() {
     assert_eq!(s, StatusCode::OK, "{v}");
     let got = std::fs::read_to_string(bin.path().join("got")).unwrap();
     assert_eq!(got, format!("{}/app/sc-2", d.worktrees_root()));
+}
+
+#[tokio::test]
+async fn open_in_routes_take_one_file_of_the_worktree() {
+    let bin = tempfile::tempdir().unwrap();
+    let opener = fake_opener(bin.path(), 0);
+    let (_dir, d, _a) = setup_opts(|o| o.file_opener = Some(opener), |_| {}).await;
+    open_targets_job(&d).await;
+    let wd = std::path::PathBuf::from(format!("{}/app/sc-2", d.worktrees_root()));
+    std::fs::create_dir_all(&wd).unwrap();
+    std::fs::write(wd.join("a b.rs"), "x").unwrap();
+    let app = || {
+        xherd_api::router(d.clone())
+            .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))))
+    };
+    let post = |uri: &str| {
+        Request::post(uri)
+            .header("host", "127.0.0.1:4740")
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let req = get("/api/v1/jobs/SC-2/open-targets?path=a%20b.rs")
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = call(app(), req).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["targets"][0]["url"],
+        format!(
+            "vscode://file{}/a%20b.rs",
+            xherd_daemon::open_in::pct_path(&wd.to_string_lossy())
+        )
+    );
+
+    let (s, v) = call(app(), post("/api/v1/jobs/SC-2/open-files?path=..%2Fa")).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::NOT_FOUND, json!("no_such_doc"))
+    );
+    assert!(!bin.path().join("got").exists());
+
+    let (s, v) = call(app(), post("/api/v1/jobs/SC-2/open-files?path=a%20b.rs")).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let got = std::fs::read_to_string(bin.path().join("got")).unwrap();
+    let argv = xherd_daemon::open_in::reveal_argv(
+        std::env::consts::OS,
+        &wd.join("a b.rs").canonicalize().unwrap(),
+    );
+    assert_eq!(got, argv[1..].join(" "));
+
+    // A bearer, proxied or remote request reveals nothing and is offered no
+    // file manager.
+    std::fs::remove_file(bin.path().join("got")).unwrap();
+    let token = format!("Bearer {}", user_token(&d));
+    for (addr, host, proxy) in [
+        ([127, 0, 0, 1], "127.0.0.1:4740", None),
+        ([127, 0, 0, 1], "127.0.0.1:4740", Some("203.0.113.9")),
+        ([10, 0, 0, 9], "xherd.example.com", None),
+    ] {
+        let app =
+            || xherd_api::router(d.clone()).layer(MockConnectInfo(SocketAddr::from((addr, 5555))));
+        let req = |b: axum::http::request::Builder| {
+            let b = b.header("host", host).header("authorization", &token);
+            match proxy {
+                Some(ip) => b.header("x-forwarded-for", ip),
+                None => b,
+            }
+        };
+        let uri = "/api/v1/jobs/SC-2/open-files?path=a%20b.rs";
+        let r = req(Request::post(uri)).body(Body::empty()).unwrap();
+        let (s, v) = call(app(), r).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("local_only"))
+        );
+        let uri = "/api/v1/jobs/SC-2/open-targets?path=a%20b.rs";
+        let ids = open_target_ids(app(), req(Request::get(uri))).await;
+        assert!(ids.contains(&"vscode".to_string()), "{ids:?}");
+        assert!(!ids.contains(&"files".to_string()), "{ids:?}");
+    }
+    assert!(!bin.path().join("got").exists());
 }
 
 #[tokio::test]
@@ -1883,15 +1965,18 @@ async fn open_files_is_refused_to_a_bearer_and_a_remote_request() {
 async fn open_files_is_refused_to_a_paired_device() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let device = mint_device(&r, BOX).await;
-    let (s, v) = status_of(
-        &r.app,
-        device_req("POST", "/api/v1/jobs/SC-1/open-files", &device),
-    )
-    .await;
-    assert_eq!(
-        (s, v["code"].clone()),
-        (StatusCode::FORBIDDEN, json!("steer_only"))
-    );
+    for (method, uri) in [
+        ("POST", "/api/v1/jobs/SC-1/open-files"),
+        ("POST", "/api/v1/jobs/SC-1/open-files?path=a.rs"),
+        ("GET", "/api/v1/jobs/SC-1/open-targets?path=a.rs"),
+    ] {
+        let (s, v) = status_of(&r.app, device_req(method, uri, &device)).await;
+        assert_eq!(
+            (s, v["code"].clone()),
+            (StatusCode::FORBIDDEN, json!("steer_only")),
+            "{method} {uri}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1903,11 +1988,29 @@ async fn open_files_is_native_only() {
     // In the container only the gateway counts as local.
     c.local_peers = Arc::new(vec!["172.17.0.1".parse().unwrap()]);
     let (addr, req) = open_files_req([172, 17, 0, 1]);
-    let (s, v) = call(xherd_api::router(c).layer(MockConnectInfo(addr)), req).await;
+    let app = || xherd_api::router(c.clone()).layer(MockConnectInfo(addr));
+    let (s, v) = call(app(), req).await;
     assert_eq!(
         (s, v["code"].clone()),
         (StatusCode::FORBIDDEN, json!("native_only"))
     );
+    let req = Request::post("/api/v1/jobs/SC-2/open-files?path=a.rs")
+        .header("host", "127.0.0.1:4740")
+        .body(Body::empty())
+        .unwrap();
+    let (s, v) = call(app(), req).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("native_only"))
+    );
+    // The file is offered to the editors, not to a file manager.
+    let wd = std::path::PathBuf::from(format!("{}/app/sc-2", d.worktrees_root()));
+    std::fs::create_dir_all(&wd).unwrap();
+    std::fs::write(wd.join("a.rs"), "x").unwrap();
+    let req = get("/api/v1/jobs/SC-2/open-targets?path=a.rs").header("host", "127.0.0.1:4740");
+    let ids = open_target_ids(app(), req).await;
+    assert!(ids.contains(&"vscode".to_string()), "{ids:?}");
+    assert!(!ids.contains(&"files".to_string()), "{ids:?}");
 }
 
 /// R3: the old `/agents/…` routes answer `410 moved` for a job and `404`

@@ -2150,6 +2150,24 @@ fn worktree_entry(
         })
 }
 
+/// `worktree_entry` for a path the client names (R-709): only plain names, so
+/// no `..` and nothing absolute.
+pub(crate) fn worktree_file(
+    wd: &std::path::Path,
+    path: &str,
+) -> Result<std::path::PathBuf, ActionError> {
+    let plain = std::path::Path::new(path)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)));
+    if !plain {
+        return Err(ActionError {
+            code: "no_such_doc",
+            message: format!("{path} does not exist"),
+        });
+    }
+    worktree_entry(wd, path, path)
+}
+
 /// A file inside the worktree: canonical path and bytes. `shown` names it in
 /// errors. At most `max` bytes (`too_large`); outside the worktree or not a
 /// file is `no_such_doc`.

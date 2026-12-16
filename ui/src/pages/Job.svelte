@@ -26,6 +26,7 @@
   import ModelInput from '../components/ModelInput.svelte';
   import { canChooseModel, validModel } from '../lib/models';
   import NoOrigin from '../components/NoOrigin.svelte';
+  import OpenMenu from '../components/OpenMenu.svelte';
   import { loadChanges, yourChanges } from '../lib/changes.svelte';
   import { bandText, changedOutside } from '../lib/changes';
   import { agentLabel, agentOf, canContinue, canMarkDone, canPromote, canShipWithoutOrigin, changedSince, hasAgents, jobAgent, waitsForAgent } from '../lib/agents';
@@ -59,25 +60,6 @@
   let confirmCancel = $state(false);
   let saveOpen = $state(false);
   let menu = $state(false);
-  // Open in… (R-701, R-702, R-706, R-707): links that work because the
-  // workspace has the same path on this computer; the browser opens them. A
-  // `run` entry (the file manager) is a button: the daemon opens it, only for
-  // a request from this computer.
-  type Target = { id: string; label: string; kind: 'url' | 'run'; url?: string };
-  let openMenu = $state(false);
-  let targets = $state<Target[] | null>(null);
-  async function toggleOpen() {
-    openMenu = !openMenu;
-    if (!openMenu) return;
-    try { targets = (await get<{ targets: Target[] }>(`/jobs/${agent.id}/open-targets`)).targets; }
-    catch (e) { openMenu = false; showError('Could not list editors', e); }
-  }
-  async function openFiles() {
-    openMenu = false;
-    try { await post(`/jobs/${agent.id}/open-files`, {}); }
-    catch (e) { showError('Could not open the folder', e); }
-  }
-
   const flow = $derived(flowOf(agent, app.state?.flows ?? []));
   // The saved agent this job started from (R23): a link while it exists, plain
   // text after it was deleted; "changed since" opens the diff of its versions.
@@ -298,22 +280,7 @@
         <button class="btn" title="Start a new job from this one: same repository and settings, on this job's branch, with its memory.md. This job is left as it is." onclick={continueAsNew}>Continue as new job</button>
       {/if}
       {#if agent.workdir && !removed && !app.device}
-        <div class="anchor">
-          <button class="btn" aria-haspopup="menu" aria-expanded={openMenu} onclick={toggleOpen}>Open worktree in…</button>
-          {#if openMenu}
-            <div class="pop" role="menu">
-              {#if !targets}<span class="muted mpad">Loading…</span>{/if}
-              {#each targets ?? [] as t (t.id)}
-                {#if t.kind === 'run'}
-                  <button role="menuitem" class="btn ghost" onclick={openFiles}>{t.label}</button>
-                {:else}
-                  <a role="menuitem" class="btn ghost" href={t.url} onclick={() => (openMenu = false)}>{t.label}</a>
-                {/if}
-              {/each}
-              <a class="hint mpad" href={href('/settings', { tab: 'openin' })} onclick={() => (openMenu = false)}>Manage these…</a>
-            </div>
-          {/if}
-        </div>
+        <OpenMenu job={agent.id} label="Open worktree in…" />
       {/if}
       {#if canRemove && !app.device}
         <button class="btn danger" title="Delete the worktree folder; the branch is kept" onclick={() => (confirmRemove = true)}>Remove worktree…</button>
@@ -419,5 +386,4 @@
 
 <style>
   .anchor { position: relative; }
-  .mpad { padding: 6px 10px; }
 </style>

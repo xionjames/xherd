@@ -26,12 +26,43 @@ describe('parseUnified', () => {
     expect(f[0].lines[3]).toEqual({ kind: 'a', new: 4, text: 'new' });
   });
 
+  it('keeps a folder ending in " b" in the path', () => {
+    expect(parseUnified('diff --git a/d b/c.txt b/d b/c.txt\n@@ -1 +1 @@\n-x\n+y')[0].path).toBe('d b/c.txt');
+  });
+
   it('reads a file the daemon left out as too large', () => {
     const f = parseUnified('diff --git a/heap.hprof b/heap.hprof\nNot shown: heap.hprof is 6.0 GiB, over the 8.0 MiB limit\n');
     expect(f).toEqual([{
       path: 'heap.hprof', status: 'too large', adds: 0, dels: 0, lines: [],
       note: 'Not shown: heap.hprof is 6.0 GiB, over the 8.0 MiB limit',
     }]);
+  });
+});
+
+describe('parseUnified, quoted paths', () => {
+  const parse = (...l: string[]) => parseUnified(l.join('\n'))[0];
+
+  it('decodes the octal UTF-8 bytes of a non-ASCII path', () => {
+    expect(parse(
+      String.raw`diff --git "a/docs/caf\303\251 \346\227\245.md" "b/docs/caf\303\251 \346\227\245.md"`,
+      'index 1111111..2222222 100644', '@@ -1 +1 @@', '-x', '+y',
+    )).toMatchObject({ path: 'docs/café 日.md', status: 'modified', adds: 1, dels: 1 });
+  });
+
+  it('decodes escaped quotes, backslashes, tabs and newlines', () => {
+    expect(parse(String.raw`diff --git "a/q\"b\\c\td\ne" "b/q\"b\\c\td\ne"`).path).toBe('q"b\\c\td\ne');
+  });
+
+  it('decodes both paths of a rename, and either side may be quoted alone', () => {
+    expect(parse(
+      String.raw`diff --git "a/\303\251.txt" b/e.txt`, 'similarity index 100%',
+      String.raw`rename from "\303\251.txt"`, 'rename to e.txt',
+    )).toMatchObject({ path: 'e.txt', oldPath: 'é.txt', status: 'renamed' });
+    expect(parse(
+      String.raw`diff --git a/my e.txt "b/my \303\251.txt"`, 'similarity index 100%',
+      'rename from my e.txt', String.raw`rename to "my \303\251.txt"`,
+    )).toMatchObject({ path: 'my é.txt', oldPath: 'my e.txt', status: 'renamed' });
+    expect(parse(String.raw`diff --git a/my e.txt "b/my \303\251.txt"`).path).toBe('my é.txt');
   });
 });
 

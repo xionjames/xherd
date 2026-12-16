@@ -16,6 +16,7 @@
   import Seg from '../components/Seg.svelte';
   import FileNav from '../components/FileNav.svelte';
   import CommitChanges from '../components/CommitChanges.svelte';
+  import OpenMenu from '../components/OpenMenu.svelte';
   import { loadChanges, yourChanges } from '../lib/changes.svelte';
   import { app } from '../lib/store.svelte';
   import { needsYou } from '../lib/format';
@@ -141,6 +142,8 @@
   // The user's own files (#296); not offered to a device or without a worktree.
   const offersYours = $derived(!app.device && !agent.worktreeRemovedAt);
   const set = $derived(offersYours ? yourChanges(id) : undefined);
+  // Open one file in your own apps (R-709): the same jobs, when there is a worktree.
+  const offersOpen = $derived(offersYours && !!agent.workdir);
   const setKey = $derived(view === 'yours' ? JSON.stringify(set?.files ?? []) : '');
 
   async function load() {
@@ -225,6 +228,7 @@
                 {isPreview(f) ? 'Diff' : 'Preview'}
               </button>
             {/if}
+            {#if offersOpen && f.status !== 'deleted'}<OpenMenu job={id} path={f.path} label="Open" small />{/if}
             <label class="f chk"><input type="checkbox" checked={isViewed(f)} onchange={() => toggleViewed(f)} /> Viewed</label>
             <span class="num adds">+{f.adds}</span><span class="num dels">−{f.dels}</span>
           </div>

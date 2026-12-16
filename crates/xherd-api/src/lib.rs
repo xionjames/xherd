@@ -1985,10 +1985,18 @@ async fn fix_check(
 
 // ---- open in ---------------------------------------------------------------------
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenQuery {
+    /// One file of the worktree, relative to it (R-709).
+    path: Option<String>,
+}
+
 async fn open_targets(
     auth: Auth,
     State(d): State<Daemon>,
     Path(id): Path<String>,
+    Query(q): Query<OpenQuery>,
 ) -> ApiResult<Json<Value>> {
     if matches!(auth, Auth::Device { .. }) {
         return Err(ApiError::new(
@@ -1998,16 +2006,18 @@ async fn open_targets(
         ));
     }
     let local = matches!(auth, Auth::Local);
-    Ok(Json(json!({"targets": d.open_targets(&id, local).await?})))
+    let targets = d.open_targets(&id, local, q.path.as_deref()).await?;
+    Ok(Json(json!({"targets": targets})))
 }
 
-/// Shows the job's worktree in the OS file manager: only for a request made
-/// from this computer (a bearer token proves a credential, not the address),
+/// Shows the job's worktree, or one of its files, in the OS file manager: only
+/// for a request made from this computer (a bearer token proves a credential, not the address),
 /// never for a paired device.
 async fn open_files(
     auth: Auth,
     State(d): State<Daemon>,
     Path(id): Path<String>,
+    Query(q): Query<OpenQuery>,
 ) -> ApiResult<Json<Value>> {
     if matches!(auth, Auth::Device { .. }) {
         return Err(ApiError::new(
@@ -2023,7 +2033,7 @@ async fn open_files(
             "the file manager opens only from the computer that runs xherd",
         ));
     }
-    match d.open_files(&id).await {
+    match d.open_files(&id, q.path.as_deref()).await {
         Err(e) if e.code == "native_only" => {
             Err(ApiError::new(StatusCode::FORBIDDEN, e.code, e.message))
         }

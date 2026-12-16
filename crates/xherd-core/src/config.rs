@@ -276,7 +276,8 @@ pub struct OpenIn {
 }
 
 /// A user link (R-706): a URL the browser opens, with `{dir}` and `{agent}`
-/// replaced (percent-encoded).
+/// replaced (percent-encoded). A URL with `{file}` (the file's absolute path)
+/// is an entry for one file, not for the worktree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenLink {

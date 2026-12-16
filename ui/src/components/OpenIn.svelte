@@ -70,9 +70,9 @@
 
   const entries = $derived([
     ...(view?.links ?? []).map((l) => ({ id: l.id, label: l.label, where: 'editor link' })),
-    ...(view?.native ? [{ id: 'files', label: view.filesLabel, where: 'opens the worktree in the file manager, from this computer only' }] : []),
+    ...(view?.native ? [{ id: 'files', label: view.filesLabel, where: 'opens the worktree, or shows a changed file, in the file manager, from this computer only' }] : []),
     { id: 'terminal', label: 'Terminal', where: hstate === 'missing' || !hstate ? 'shown once the terminal is set up on this computer' : 'your terminal app' },
-    ...links.filter((l) => l.label).map((l) => ({ id: `link:${l.id}`, label: l.label, where: 'your link' })),
+    ...links.filter((l) => l.label).map((l) => ({ id: `link:${l.id}`, label: l.label, where: l.url.includes('{file}') ? 'your link, for a changed file' : 'your link' })),
   ]);
   function toggle(id: string) {
     hidden = hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id];
@@ -180,7 +180,7 @@
       <button class="btn sm" onclick={dismiss}>Dismiss</button></Callout>
   {/if}
 
-  <Panel title="Your links" hint="Apps on your computer that open by a link, like idea://open?file={'{dir}'}. {'{dir}'} is the worktree, {'{agent}'} the agent's name.">
+  <Panel title="Your links" hint="Apps on your computer that open by a link, like idea://open?file={'{dir}'}. {'{dir}'} is the worktree, {'{agent}'} the agent's name. A link with {'{file}'} is for one changed file (its full path) and shows in that file's Open menu only.">
     {#each rows as r, i (i)}
       {@const err = urlError(r.url)}
       <div class="lnk">
@@ -199,7 +199,7 @@
     {/snippet}
   </Panel>
 
-  <Panel title="In the menu" hint="What the agent page's Open worktree in… shows." flush>
+  <Panel title="In the menu" hint="What the agent page's Open worktree in… and a changed file's Open show." flush>
     <ul class="list">
       {#each entries as e (e.id)}
         <li>
