@@ -35,7 +35,13 @@ async fn setup() -> T {
 }
 
 async fn setup_with(f: impl FnOnce(&mut Options)) -> T {
+    setup_seeded(|_| {}, f).await
+}
+
+/// `seed` puts files in the data root before the daemon starts.
+async fn setup_seeded(seed: impl FnOnce(&Path), f: impl FnOnce(&mut Options)) -> T {
     let home = tempfile::tempdir().unwrap();
+    seed(home.path());
     let ws = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
     assert!(
@@ -2353,4 +2359,53 @@ async fn open_in_files_is_native_only_and_needs_a_worktree() {
         t.d.open_files("SC-7", None).await.unwrap_err().code,
         "worktree_removed"
     );
+}
+
+/// An `auto` job may move to a plugin's flow in the same worktree, so the
+/// plugin's commands are readable from the start.
+#[tokio::test]
+async fn an_auto_job_may_read_plugin_commands() {
+    let seed = |home: &Path| {
+        let dir = home.join("plugins/acme-sdd");
+        std::fs::create_dir_all(dir.join("pack/commands")).unwrap();
+        std::fs::write(
+            dir.join("xherd-plugin.json"),
+            r#"{"name": "acme-sdd", "kind": "flow", "version": "1.0.0", "data": {"flow": {"pack": "pack"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("pack/xherd-flow.yaml"),
+            r#"
+name: acme-sdd
+version: 1.0.0
+protocol: 1
+specDir: private
+install:
+  claude-code:
+    prefix: "/acme-sdd:"
+    commands: { from: commands/*.md, to: "${CLAUDE_CONFIG_DIR:-~/.claude}/commands/acme-sdd/{name}.md", format: command }
+    args: "$ARGUMENTS"
+commands: { resume: "{prefix}resume", ask: "{prefix}ask {prompt}" }
+flows:
+  post:
+    description: "One post."
+    start: "{prefix}brief {key} {prompt}"
+    stages:
+      - { id: brief, role: spec, class: critical, gate: { docs: [spec.md] }, next: [{ run: "{prefix}resume" }] }
+"#,
+        )
+        .unwrap();
+        for p in ["rules", "brief", "ask", "resume"] {
+            std::fs::write(dir.join(format!("pack/commands/{p}.md")), "# x\n").unwrap();
+        }
+    };
+    let t = setup_seeded(seed, |_| {}).await;
+    let mut r = req(&t, "SC-5");
+    r.flow = Some("auto".into());
+    let a = t.d.new_job(r).await.unwrap();
+    let wt = PathBuf::from(a.workdir.unwrap());
+    let settings = std::fs::read_to_string(wt.join(".claude/settings.local.json")).unwrap();
+    assert!(settings.contains("commands/acme-sdd"), "{settings}");
+    let md = std::fs::read_to_string(wt.join(".xherd/instructions.md")).unwrap();
+    assert!(md.contains("(`--pack acme-sdd`)"), "{md}");
 }

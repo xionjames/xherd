@@ -7,7 +7,7 @@
   import { upsertJob, app } from '../lib/store.svelte';
   import { go, href, route } from '../lib/router.svelte';
   import { showError } from '../lib/errors.svelte';
-  import type { Job, FlowView, TicketFound } from '../lib/types';
+  import type { FlowInfo, Job, FlowView, TicketFound } from '../lib/types';
   import { stageLabel } from '../lib/flow';
   import PageHead from '../components/PageHead.svelte';
   import Panel from '../components/Panel.svelte';
@@ -26,7 +26,9 @@
   import { isMac, keyLabel } from '../lib/shortcuts';
 
   // The (pack, flow) pairs a job can start on: `flow` for the built-in pack, `pack / flow` for a plugin's.
-  const flows = $derived((app.state?.flows ?? []).filter((x) => x.selectable !== false));
+  // Auto (triage), the default, comes first whatever the packs are called.
+  const isAuto = (x: FlowInfo) => x.pack === 'xherd' && x.flow === 'auto';
+  const flows = $derived((app.state?.flows ?? []).filter((x) => x.selectable !== false).sort((a, b) => Number(isAuto(b)) - Number(isAuto(a))));
   let f = $state({ name: '', ticket: '', repo: '', base: '', pack: 'xherd', flow: 'auto', prompt: '', autonomy: 'ask', mode: '' as PermissionMode | '', runtime: '', model: '' });
   let busy = $state(false);
   // New project (R2, R8): no repository; the daemon makes a git folder under

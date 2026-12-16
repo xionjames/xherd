@@ -87,6 +87,10 @@ async fn setup_tweaked(
 ) -> T {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join("config.json"), config.to_string()).unwrap();
+    // Triage may pick a plugin pack's flow.
+    if flow == "auto" {
+        write_flow_plugin(home.path());
+    }
     let wt = tempfile::tempdir().unwrap();
     git(wt.path(), &["init", "-q", "-b", "main"]);
     git(wt.path(), &["commit", "-q", "--allow-empty", "-m", "base"]);
@@ -2528,6 +2532,95 @@ async fn promote_is_refused_outside_its_cases() {
     let e = t.d.promote("SC-1").await.unwrap_err();
     assert_eq!(e.code, "has_pr", "{e}");
     assert_eq!(get(&t).await.flow.as_deref(), Some("quick"));
+}
+
+const PLUGIN_PACK: &str = r#"
+name: acme-sdd
+version: 1.2.0
+protocol: 1
+specDir: private
+memoryNote: required
+install:
+  claude-code:
+    prefix: "/acme-sdd:"
+    commands: { from: commands/*.md, to: "${CLAUDE_CONFIG_DIR:-~/.claude}/commands/acme-sdd/{name}.md", format: command }
+    args: "$ARGUMENTS"
+commands: { resume: "{prefix}resume", ask: "{prefix}ask {prompt}" }
+flows:
+  post:
+    description: "One social media post."
+    start: "{prefix}brief {key} {prompt}"
+    stages:
+      - { id: brief, role: spec, class: critical, gate: { docs: [spec.md] }, next: [{ run: "{prefix}design" }] }
+"#;
+
+/// `<home>/plugins/acme-sdd`, a flow plugin.
+fn write_flow_plugin(home: &Path) {
+    let dir = home.join("plugins/acme-sdd");
+    std::fs::create_dir_all(dir.join("pack/commands")).unwrap();
+    std::fs::write(
+        dir.join("xherd-plugin.json"),
+        r#"{"name": "acme-sdd", "kind": "flow", "version": "1.2.0", "data": {"flow": {"pack": "pack"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("pack/xherd-flow.yaml"), PLUGIN_PACK).unwrap();
+    for p in ["rules", "brief", "design", "ask", "resume"] {
+        std::fs::write(
+            dir.join(format!("pack/commands/{p}.md")),
+            format!("# {p}\n"),
+        )
+        .unwrap();
+    }
+}
+
+/// Triage is offered the flows of plugin packs, and picking one moves the job
+/// to that pack.
+#[tokio::test]
+async fn triage_pick_moves_the_job_to_a_plugin_pack() {
+    let t = setup_flow("auto").await;
+    act(&t, level("important")).await.unwrap();
+    let md = std::fs::read_to_string(t.wt.path().join(".xherd/instructions.md")).unwrap();
+    assert!(md.contains("- `bugfix`: "), "{md}");
+    assert!(
+        md.contains("- `post` (`--pack acme-sdd`): One social media post."),
+        "{md}"
+    );
+
+    let args = json!({"flow": "post", "pack": "acme-sdd", "reason": "a post"});
+    xap(&t, "t1", "triage.pick", args).await.unwrap();
+    stop(&t, 1).await;
+    let a = get(&t).await;
+    assert_eq!(a.pack.as_deref(), Some("acme-sdd"));
+    assert_eq!(a.flow.as_deref(), Some("post"));
+    assert_eq!(a.stage.as_deref(), Some("brief"));
+    let prompt = a.next_prompt.unwrap();
+    assert!(prompt.starts_with("/acme-sdd:brief"), "{prompt}");
+
+    // The user's pick moves it the same way.
+    let t = setup_flow("auto").await;
+    xap(&t, "q1", "ask", json!({"text": "which?"}))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    let a =
+        t.d.pick_flow("SC-1", "post", Some("acme-sdd"))
+            .await
+            .unwrap();
+    assert_eq!(a.pack.as_deref(), Some("acme-sdd"));
+    assert_eq!(a.flow.as_deref(), Some("post"));
+}
+
+/// A switched-off plugin's flows are not offered and cannot be picked.
+#[tokio::test]
+async fn triage_skips_a_switched_off_plugin() {
+    let config = json!({"freshSessions": true, "disabledPlugins": ["acme-sdd"]});
+    let t = setup_inner(config, None, None, "auto").await;
+    act(&t, level("important")).await.unwrap();
+    let md = std::fs::read_to_string(t.wt.path().join(".xherd/instructions.md")).unwrap();
+    assert!(!md.contains("acme-sdd"), "{md}");
+    let args = json!({"flow": "post", "pack": "acme-sdd", "reason": "a post"});
+    let e = xap(&t, "t1", "triage.pick", args).await.unwrap_err();
+    assert_eq!(e.code, "unknown_flow", "{e:?}");
 }
 
 fn pick(reason: &str, flow: &str) -> Value {

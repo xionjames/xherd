@@ -422,14 +422,21 @@ pub fn instructions_md(a: &Job, repo_instructions: Option<&str>) -> String {
 pub fn instructions_md_triage(
     a: &Job,
     repo_instructions: Option<&str>,
-    candidates: &[(&str, &str)],
+    candidates: &[(&str, &str, &str)],
 ) -> String {
     let triage = if candidates.is_empty() {
         String::new()
     } else {
         let list = candidates
             .iter()
-            .map(|(n, d)| format!("- `{n}`: {d}\n"))
+            .map(|(pack, n, d)| {
+                // The built-in pack is `triage pick`'s default.
+                if Some(*pack) == a.pack.as_deref() {
+                    format!("- `{n}`: {d}\n")
+                } else {
+                    format!("- `{n}` (`--pack {pack}`): {d}\n")
+                }
+            })
             .collect::<String>();
         format!(
             "## Triage\n\nThese flows can be picked for this job (name: when it fits):\n\n{list}\n"
@@ -678,16 +685,20 @@ mod tests {
 
     #[test]
     fn instructions_list_triage_candidates() {
-        let a = Job::new("login", 0);
+        let mut a = Job::new("login", 0);
+        a.pack = Some("xherd".into());
         assert!(!instructions_md(&a, None).contains("## Triage"));
         let md = instructions_md_triage(
             &a,
             None,
-            &[("bugfix", "a defect to fix"), ("feature", "new behaviour")],
+            &[
+                ("xherd", "bugfix", "a defect to fix"),
+                ("social-studio", "post", "one post"),
+            ],
         );
         assert!(md.contains("## Triage"));
         assert!(md.contains("- `bugfix`: a defect to fix"));
-        assert!(md.contains("- `feature`: new behaviour"));
+        assert!(md.contains("- `post` (`--pack social-studio`): one post"));
         assert!(md.find("## Triage") < md.find("## Ports"));
     }
 

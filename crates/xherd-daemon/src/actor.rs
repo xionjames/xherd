@@ -825,6 +825,8 @@ pub struct Env {
     pub sup: mpsc::UnboundedSender<SupEvent>,
     /// Flow packs by name.
     pub packs: Arc<BTreeMap<String, Pack>>,
+    /// Which of them a job may use now.
+    pub pack_gate: crate::packs::PackGate,
     pub git: xherd_git::Git,
     /// Host plugins for pull requests (R-302, D24); `pick_host` chooses one
     /// by the host of the agent's remote.
@@ -2822,11 +2824,11 @@ impl Actor {
             ));
         }
         let pack_name = pack.as_deref().unwrap_or(xherd_flow::BUILTIN).to_string();
-        let known = self
-            .env
-            .packs
-            .get(&pack_name)
-            .is_some_and(|p| p.flow(flow).is_some());
+        let off = self.env.settings.get().disabled_plugins.clone();
+        let known = self.env.pack_gate.selectable(&pack_name, &off)
+            && self.env.packs.get(&pack_name).is_some_and(|p| {
+                p.flow(flow).is_some() && p.install.contains_key(self.runtime_name())
+            });
         if !known || flow == FLOW_AUTO || flow == FLOW_NONE {
             return Err(refusal(
                 "unknown_flow",
@@ -2941,6 +2943,7 @@ impl Actor {
                 return false;
             }
         };
+        self.job.pack = Some(p.pack.clone());
         self.switch_flow(
             &p.flow,
             &stage,
@@ -4811,6 +4814,7 @@ impl Actor {
             Some(json!({"pack": pack_name, "flow": flow_name, "by": "user", "reason": reason})),
         )
         .await;
+        self.job.pack = Some(pack_name.to_string());
         self.switch_flow(
             flow_name,
             &stage,
@@ -5714,14 +5718,14 @@ impl Actor {
         let Ok(wd) = self.workdir() else { return };
         let file = wd.join(".xherd").join("instructions.md");
         let extra = self.profile().await.and_then(|p| p.instructions);
-        let candidates = self
-            .job
-            .pack
-            .as_deref()
-            .and_then(|p| self.env.packs.get(p))
-            .filter(|_| self.job.flow.as_deref() == Some(xherd_core::new::FLOW_AUTO))
-            .map(|p| p.triage_candidates())
-            .unwrap_or_default();
+        let off = self.env.settings.get().disabled_plugins.clone();
+        let candidates = if self.job.flow.as_deref() == Some(xherd_core::new::FLOW_AUTO) {
+            self.env
+                .pack_gate
+                .triage_candidates(&self.env.packs, self.runtime_name(), &off)
+        } else {
+            Vec::new()
+        };
         if let Err(e) = xherd_core::paths::write_atomic(
             &file,
             xherd_core::new::instructions_md_triage(&self.job, extra.as_deref(), &candidates)

@@ -133,7 +133,7 @@ When the change turns out bigger than expected, the job may ask whether to promo
 
 ### Auto (triage)
 
-**Auto (triage)** is the New job form's default flow (`xherd new --flow auto`; without `--flow`, the CLI and API still create a `feature` job). The job starts with a short triage step instead of a flow's first stage: the agent reads the ticket and your instructions, compares them with the descriptions of the flows it can choose from (shown on the Flows page and under the flow picker), and picks one.
+**Auto (triage)** is the New job form's default flow (`xherd new --flow auto`; without `--flow`, the CLI and API still create a `feature` job). The job starts with a short triage step instead of a flow's first stage: the agent reads the ticket and your instructions, compares them with the descriptions of the flows it can choose from (shown on the Flows page and under the flow picker), and picks one. The choices are every flow with a description: the built-in ones and those of your switched-on flow plugins that have commands for the job's runtime.
 
 - When your autonomy is `important` or higher, the job switches to the flow it picked at once and starts that flow's first stage in a new session (worktree, branch and ticket stay). The flow's own gates still wait for you.
 - When your autonomy is `ask`, the pick opens a **flow choice** in the needs-you band with the flow and its reason: **Use \<flow\>** confirms it, and each other flow has its own button that switches to it at once (hover to read what the flow is for). Approve is not used for it.
