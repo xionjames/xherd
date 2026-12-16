@@ -604,6 +604,7 @@ async fn restore_from(
             a.status_since = now;
         }
         a.pause_requested_at = None;
+        a.background_tasks = 0;
         store.put_job(&a).await.map_err(|e| e.to_string())?;
         if let Err(w) = restore_job(git, e, &a, &job_dir(work, &e.name), &mut out.warnings).await {
             out.warnings.push(format!("{}: {w}", e.name));
