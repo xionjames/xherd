@@ -79,6 +79,7 @@ async fn backup_and_restore_on_another_machine() {
     let store = Store::open(&p1.db(), &p1.backups()).unwrap();
     let mut a = Job::new("ag1", 1);
     a.status = Status::Running;
+    a.background_tasks = 2;
     a.workdir = Some(wt1.to_string_lossy().into_owned());
     a.repo = Some(repo1.to_string_lossy().into_owned());
     a.base = Some("origin/main".into());
@@ -192,6 +193,7 @@ async fn backup_and_restore_on_another_machine() {
     let s2 = Store::open(&p2.db(), &p2.backups()).unwrap();
     let back = s2.get_job(&a.id).await.unwrap().unwrap();
     assert_eq!(back.status, Status::Paused);
+    assert_eq!(back.background_tasks, 0);
     assert_eq!(back.workdir.as_deref(), Some(wt2.to_str().unwrap()));
     assert_eq!(
         back.repo.as_deref(),

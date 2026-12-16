@@ -1286,6 +1286,30 @@ async fn a_stop_with_a_background_task_running_keeps_the_session() {
     assert_eq!(get(&t).await.status, Status::Watching);
 }
 
+/// The job says how many background tasks its last stop left running, so
+/// the page can tell that the agent is still working.
+#[tokio::test]
+async fn still_working_background_tasks_are_recorded_on_the_job() {
+    let t = setup().await;
+    let report = |seq: u64, status: &str| Report {
+        id: format!("bg-{seq}"),
+        job_id: t.a.id.clone(),
+        event: ReportEvent::Stop,
+        payload: json!({"background_tasks": [
+            {"agent_type": "reviewer", "id": "a39", "status": status, "type": "subagent"}
+        ]}),
+        seq,
+        at: 0,
+    };
+    t.d.report(report(1, "running")).await;
+    let job = serde_json::to_value(get(&t).await).unwrap();
+    assert_eq!(job["backgroundTasks"], json!(1));
+
+    t.d.report(report(2, "completed")).await;
+    let job = serde_json::to_value(get(&t).await).unwrap();
+    assert_eq!(job.get("backgroundTasks"), None);
+}
+
 /// A fake `gh` that records its argv and working directory and answers with
 /// `answer` (exit 1 when it is `fail`).
 fn fake_gh(dir: &Path, answer: &str) -> std::path::PathBuf {
