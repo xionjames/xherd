@@ -400,11 +400,17 @@ Settings → Backups (or `xherd backup create`) writes one archive with the data
 
 ## Storage
 
-Settings → Storage shows what takes disk space. It lists every job whose worktree is still on disk, largest first, with its status, repository, size and age, then the ended jobs whose worktree is gone. A size marked "at least" could not be read completely (unreadable files, or the 30-second measuring limit). Below come the folders under `<workspace>/worktrees` that no job points to, xherd's own data (database, backups, chat and action logs) and the repository clones.
+Settings → Storage shows what takes disk space. For all *done* and *cancelled* jobs together, two bars give the size of their worktrees and of their job data (chat and action logs). One line gives the size of the worktrees of jobs that have not ended, which cannot be removed here. A size marked "at least" could not be read completely (unreadable files, or the 30-second measuring limit). Below come the folders under `<workspace>/worktrees` that no job points to, xherd's own data (database, backups, chat and action logs) and the repository clones.
 
-For each *done* or *cancelled* job you choose **Keep**, **Worktree** (remove the worktree folder, as *Remove worktree…* does) or **Delete job** (remove the worktree and the job itself: its record, approvals, chat and action logs; the branch, the work log and budgets stay). A job that still runs is only measured. Warnings say what a removal loses: uncommitted changes, commits not on `origin`, a repository without `origin`, or that git could not tell. A shortcut selects the worktrees of jobs ended more than N days ago, and each unknown folder has a checkbox.
+There are three actions:
 
-**Clean up…** opens a summary naming every item, what happens to it, its warnings and the space freed. Once confirmed, the cleanup runs in the background, one item at a time; the page follows it, measures again at the end and lists what failed and why. Nothing is cleaned up automatically.
+- **Delete worktrees…** removes the worktrees of all ended jobs. Branches, job records and job data stay.
+- **Delete old jobs…** deletes every job that ended more than N days ago (90 unless you change it): its worktree, record, approvals, chat and action logs. The branch, the work log and budgets stay, but the job leaves the Time page's per-ticket delivery figures.
+- **Delete folders…** deletes the folders no job points to.
+
+Each opens a dialog with the number of jobs or folders, the space freed and what is lost. A removed worktree takes the files git ignores and the spec documents with it. Jobs with unsaved work (uncommitted or untracked files, or git could not tell) are named and skipped unless you tick **Include them**. None of this can be undone.
+
+The cleanup runs in the background, one item at a time; the page shows how many are done, measures again at the end and lists what failed and why. Nothing is cleaned up automatically. To remove the worktree of one job only, use *Remove worktree…* on its page.
 
 ## Everyday CLI
 
