@@ -325,6 +325,41 @@ async fn cleanup_has_no_item_limit() {
 }
 
 #[tokio::test]
+async fn cleanup_with_keep_unsaved_leaves_unsaved_work() {
+    let t = setup().await;
+    let wts = t._ws.path().join("worktrees/acme");
+    // Git cannot tell about `live` any more.
+    std::fs::write(wts.join("live/.git"), "gitdir: /nope\n").unwrap();
+    let req: CleanupRequest = serde_json::from_value(serde_json::json!({
+        "worktrees": [t.id("clean"), t.id("live")],
+        "delete": [t.id("done"), t.id("gone")],
+        "keepUnsaved": true,
+    }))
+    .unwrap();
+    t.d.start_cleanup(req).await.unwrap();
+    let run = loop {
+        let r = t.d.cleanup_status().unwrap();
+        if r.finished_at.is_some() {
+            break r;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    let state = |name: &str| {
+        let i = run.items.iter().find(|i| i.target == t.id(name)).unwrap();
+        (i.state, i.code)
+    };
+    assert_eq!(state("done"), (ItemState::Failed, Some("unsaved")));
+    assert_eq!(state("live"), (ItemState::Failed, Some("unsaved")));
+    assert_eq!(state("clean"), (ItemState::Done, None));
+    // No worktree on disk: nothing to lose.
+    assert_eq!(state("gone"), (ItemState::Done, None));
+    assert!(wts.join("done/blob").exists() && wts.join("live/blob").exists());
+    assert!(!wts.join("clean").exists());
+    let done = t.d.action(t.id("done"), UserAction::Get).await.unwrap();
+    assert!(done.worktree_removed_at.is_none());
+}
+
+#[tokio::test]
 async fn cleanup_runs_in_the_background_item_by_item() {
     let t = setup().await;
     let paths = Paths::at(t.home.path());
@@ -371,6 +406,7 @@ async fn cleanup_runs_in_the_background_item_by_item() {
                 s(&clean_wt),
                 s(outside.path()),
             ],
+            ..Default::default()
         })
         .await
         .unwrap();

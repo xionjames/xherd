@@ -47,6 +47,10 @@ pub struct CleanupRequest {
     /// Unknown folders under `<workspace>/worktrees/<repo>/`.
     #[serde(default)]
     pub folders: Vec<String>,
+    /// Leave a job whose worktree has unsaved work, or where git cannot
+    /// tell, untouched (`unsaved`); checked when its turn comes (R5).
+    #[serde(default)]
+    pub keep_unsaved: bool,
 }
 
 /// One cleanup, run in the background item by item.
@@ -381,6 +385,7 @@ impl Daemon {
             *slot = Some(run.clone());
         }
         let d = self.clone();
+        let keep_unsaved = req.keep_unsaved;
         let todo: Vec<(CleanupKind, String)> = run
             .items
             .iter()
@@ -389,13 +394,20 @@ impl Daemon {
         tokio::spawn(async move {
             for (n, (kind, target)) in todo.into_iter().enumerate() {
                 d.set_item(n, ItemState::Running, None);
-                let res = match kind {
-                    CleanupKind::Worktree => d
+                let kept = match kind {
+                    CleanupKind::Worktree | CleanupKind::Delete if keep_unsaved => {
+                        d.check_saved(&target).await
+                    }
+                    _ => Ok(()),
+                };
+                let res = match (kept, kind) {
+                    (Err(e), _) => Err(e),
+                    (Ok(()), CleanupKind::Worktree) => d
                         .action(&target, UserAction::RemoveWorktree)
                         .await
                         .map(drop),
-                    CleanupKind::Delete => d.delete_job(&target).await,
-                    CleanupKind::Folder => d.remove_unknown_folder(&target).await,
+                    (Ok(()), CleanupKind::Delete) => d.delete_job(&target).await,
+                    (Ok(()), CleanupKind::Folder) => d.remove_unknown_folder(&target).await,
                 };
                 match res {
                     Ok(()) => d.set_item(n, ItemState::Done, None),
@@ -410,6 +422,22 @@ impl Daemon {
             }
         });
         Ok(run)
+    }
+
+    /// Refuse (`unsaved`) when the job's worktree is on disk and git does not
+    /// say it is clean (R5).
+    async fn check_saved(&self, who: &str) -> Result<(), ActionError> {
+        let job = self.action(who, UserAction::Get).await?;
+        let Some(workdir) = worktree_on_disk(&job) else {
+            return Ok(());
+        };
+        if matches!(Git::new("git").is_clean(&workdir).await, Ok(true)) {
+            return Ok(());
+        }
+        Err(ActionError {
+            code: "unsaved",
+            message: format!("{} has unsaved work, or git could not tell", job.name),
+        })
     }
 
     fn set_item(&self, n: usize, state: ItemState, err: Option<ActionError>) {
