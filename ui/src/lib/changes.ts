@@ -29,6 +29,12 @@ export function offersCommitFirst(g: Job['gate']): boolean {
   return g?.kind === 'docs' && (g.role === 'ship' || g.role === 'pr');
 }
 
+/** How many of the `n` uncommitted files to report as changed outside xherd: none while the agent may still be working. */
+export function changedOutside(job: Job, n: number): number {
+  const working = job.status === 'running' || job.status === 'queued' || job.status === 'blocked' || !!job.backgroundTasks;
+  return job.worktreeRemovedAt || working ? 0 : n;
+}
+
 export function bandText(n: number): string {
   return `${n} file${n === 1 ? '' : 's'} changed outside xherd`;
 }

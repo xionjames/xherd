@@ -27,7 +27,7 @@
   import { canChooseModel, validModel } from '../lib/models';
   import NoOrigin from '../components/NoOrigin.svelte';
   import { loadChanges, yourChanges } from '../lib/changes.svelte';
-  import { bandText } from '../lib/changes';
+  import { bandText, changedOutside } from '../lib/changes';
   import { agentLabel, agentOf, canContinue, canMarkDone, canPromote, canShipWithoutOrigin, changedSince, hasAgents, jobAgent, waitsForAgent } from '../lib/agents';
   import ActionPanel from '../panels/Action.svelte';
   import SaveActions from '../components/SaveActions.svelte';
@@ -53,8 +53,7 @@
   );
   $effect(() => { void changesKey; loadChanges(timeId); });
   const yoursCount = $derived(
-    app.device || agent.worktreeRemovedAt || agent.status === 'running' || agent.status === 'queued'
-      ? 0 : (yourChanges(agent.id)?.files.length ?? 0),
+    app.device ? 0 : changedOutside(agent, yourChanges(agent.id)?.files.length ?? 0),
   );
   let commitFirst = $state<CommitFirst>();
   let confirmCancel = $state(false);

@@ -196,6 +196,8 @@ export interface Job {
   /** `<KEY>-<name>` with a ticket key, else the name. */
   branch: string;
   status: Status;
+  /** Background tasks the agent's last stop left running; absent when none. */
+  backgroundTasks?: number;
   /** Why the job's MCP tools were not pre-approved; shown on the job page (issue #292). */
   mcpWarning?: string;
   createdAt: number;
