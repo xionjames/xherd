@@ -27,7 +27,7 @@
 <div class="wcard" class:waiting={card.res.state === 'waiting'}>
   <div class="what">
     <b>{card.kind === 'permission' ? `Permission: ${card.title}` : card.title}</b>
-    <span class="txt">{card.text}</span>
+    <span class="txt" class:cmd={card.kind === 'permission'}>{card.text}</span>
     {#if card.kind === 'question'}
       {#each card.questions[0]?.options ?? [] as o, i (i)}
         {#if o.description}<span class="hint">{o.label}: {o.description}</span>{/if}
@@ -36,8 +36,8 @@
   </div>
   {#if buttons.length}
     <div class="row">
-      {#each buttons as b (b.label)}
-        <button class="btn sm" disabled={busy} onclick={() => answer(b.value)}>{b.label}</button>
+      {#each buttons as b, i (b.label)}
+        <button class="btn sm" class:gate={card.kind === 'permission' && i === 0} disabled={busy} onclick={() => answer(b.value)}>{b.label}</button>
       {/each}
     </div>
   {/if}
@@ -46,7 +46,8 @@
 
 <style>
   .wcard { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--fence); border-radius: var(--r-ctl); background: var(--well); }
-  .wcard.waiting { border-color: var(--gate); }
-  .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .wcard.waiting { border-color: var(--gate-line); background: var(--gate-wash); box-shadow: inset 4px 0 0 var(--gate); padding: 12px 14px 12px 16px; }
+  .what { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .txt { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .txt.cmd { padding: 8px 12px; border-radius: var(--r-ctl); background: var(--pen); }
 </style>

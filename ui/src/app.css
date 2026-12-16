@@ -283,28 +283,55 @@ label.f.chk.top { align-items: flex-start; }
 .gtitle h2 { font-size: 15px; }
 .gtitle h2, .gtitle p { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
 .gtitle.more p { -webkit-line-clamp: 2; }
-.gtitle.open h2, .gtitle.open p { -webkit-line-clamp: unset; display: block; }
 .gtoggle { align-self: flex-start; background: none; border: 0; padding: 0; color: var(--ink-2); font-size: 12px; cursor: pointer; text-decoration: underline; }
 .gtoggle:hover { color: var(--ink); }
 .clamp { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .clamp.open { -webkit-line-clamp: unset; display: block; white-space: pre-wrap; }
 .pill.nowrap { white-space: nowrap; }
-.gwhy { font-size: 12.5px; color: var(--ink); font-weight: 500; }
-.gwhy::before { content: "▸ "; color: var(--gate); }
 .gact { flex: 0 1 640px; display: flex; gap: 8px; align-items: center; justify-content: flex-end; min-width: 0; }
-.gact textarea { flex: 1 1 260px; min-width: 140px; width: auto; min-height: 40px; height: 40px; resize: none; background: var(--pen); font-size: 14px; line-height: 20px; padding: 9px 12px; }
-.ganswer { display: flex; gap: 8px; align-items: flex-end; padding-left: 52px; }
-.ganswer textarea { flex: 1 1 auto; min-width: 0; width: auto; min-height: 40px; max-height: 98px; resize: none; background: var(--pen); font-size: 14px; line-height: 20px; padding: 9px 12px; }
-.gmore { display: flex; gap: 10px; flex-wrap: wrap; padding-left: 52px; }
 .gbox { flex: 1 1 300px; background: var(--pen); border: 1px solid var(--gate-line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .gbox textarea { background: var(--pen); }
 .gbox ul { padding-left: 16px; font-size: 12.5px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
+/* The job page's band: hand, headline with who and how long, the text, then the controls. */
+.gband.call { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 14px; row-gap: 8px; align-content: start; padding-top: 16px; padding-bottom: 16px; }
+.call .ghand { width: 24px; height: 22px; grid-column: 1; grid-row: 1; }
+.call > :not(.ghand) { grid-column: 2; min-width: 0; }
+.call .ghead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
+.call .gmeta { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.call .gbody { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.call .gbody p { max-width: 100ch; }
+.call .gbody b, .call .gask { color: var(--ink); }
+.call .gbody code { padding: 1px 6px; border-radius: 5px; background: var(--gate-wash); }
+.call .glong { max-height: 9em; overflow-y: auto; white-space: pre-wrap; }
+.call .gmsg { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.call .gmsg textarea { background: var(--pen); border-color: var(--gate-line); }
+/* The text box and its buttons share a row; many buttons wrap under it. */
+.call .gform { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 4px; }
+.call .gform textarea { flex: 1 1 320px; width: auto; min-width: 0; height: 36px; min-height: 36px; max-height: 160px; resize: none; background: var(--pen); border-color: var(--gate-line); font-size: 14px; line-height: 20px; padding: 7px 12px; }
+.call .gbtns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.call .gbtns .btn { height: 36px; padding: 0 16px; font-weight: 600; }
+.call .gbtns .btn:not(.gate) { border-color: var(--gate-line); background: transparent; font-weight: 500; }
+.call .gbtns .btn:not(.gate):not(:disabled):hover { background: var(--pen); }
+@media (pointer: coarse) {
+  .call .gbtns .btn { height: 40px; }
+  .call .gform textarea { height: 40px; min-height: 40px; padding-top: 9px; padding-bottom: 9px; }
+}
+/* Narrow: the box on top, the buttons under it. */
+@media (max-width: 900px) {
+  .call .gform { flex-direction: column; align-items: stretch; gap: 10px; }
+  .call .gform textarea { flex: none; width: 100%; height: 64px; min-height: 64px; }
+}
+@media (max-width: 760px) {
+  .gband.call { column-gap: 10px; padding-top: 14px; padding-bottom: 14px; }
+  .call > .gbody, .call > .gform { grid-column: 1 / -1; }
+  .call .ghead { flex-direction: column; }
+  .call .gbtns .btn { flex: 1 1 auto; }
+  .call .gbtns .btn.gate { flex-basis: 100%; }
+}
 @media (max-width: 900px) {
   .gtop { flex-wrap: wrap; }
   .gact { flex: 1 1 100%; flex-wrap: wrap; justify-content: stretch; }
-  .gact textarea { flex-basis: 100%; }
   .gact .btn { flex: 1 1 auto; }
-  .gmore, .ganswer { padding-left: 0; }
 }
 
 /* ---- agent hero ---- */
