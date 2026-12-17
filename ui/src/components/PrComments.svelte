@@ -3,12 +3,10 @@
   // the agent proposes in its plan, the user decides here and sends the
   // decisions (approves the PR gate). Comment text is untrusted: plain text.
   import type { Job, Decision, PrComment, Verdict } from '../lib/types';
-  import { get, post, put } from '../lib/api';
-  import { upsertJob } from '../lib/store.svelte';
-  import { showError } from '../lib/errors.svelte';
+  import { get, put } from '../lib/api';
+  import { setPrMissing } from '../lib/pending.svelte';
   import { prGate } from '../lib/flow';
   import Seg from './Seg.svelte';
-  import CommitFirst from './CommitFirst.svelte';
 
   let { agent }: { agent: Job } = $props();
   // Effects key on the id: the agent object is replaced on every update.
@@ -66,7 +64,7 @@
   const pending = $derived((round?.comments ?? []).filter((c) => !posted(c)));
   const finished = $derived((round?.comments ?? []).filter((c) => posted(c)));
 
-  // Sending = approving the PR gate: replies are posted, fixes go to the agent.
+  // The band sends the decisions (approves the PR gate): replies are posted, fixes go to the agent.
   const deciding = $derived(prGate(agent.gate));
   const missing = $derived(
     (round?.comments ?? []).filter((c) => {
@@ -75,19 +73,11 @@
     }).length,
   );
   const count = (d: Decision) => (round?.comments ?? []).filter((c) => effective(c)?.decision === d).length;
-  let sending = $state(false);
-  async function send() {
-    sending = true;
-    try {
-      const r = await post<{ job: Job }>(`/jobs/${id}/approve`, { expect: {} });
-      upsertJob(r.job);
-    } catch (e) {
-      showError('Could not send the decisions', e);
-    } finally {
-      sending = false;
-    }
-  }
-  let commitFirst = $state<CommitFirst>();
+  // The band waits for every comment to have a decision.
+  $effect(() => {
+    setPrMissing(id, missing);
+    return () => setPrMissing(id, 0);
+  });
 </script>
 
 {#if error}
@@ -127,7 +117,7 @@
   <section class="card" aria-label="Pull request comments">
     <div class="ch">
       <h2>Comments to decide</h2>
-      <span class="muted">{open} in this round{#if deciding}: check what to do with each, then send the decisions{/if}</span>
+      <span class="muted">{open} in this round{#if deciding}: check what to do with each, then send them from the bar above{/if}</span>
     </div>
     {#if round.error}<div class="cb"><p class="err">pr-review.md: {round.error}</p></div>{/if}
     <ul class="list">
@@ -150,14 +140,10 @@
     {#if deciding}
       <div class="cf">
         <span class="muted">{count('fix')} to fix · {count('reply')} to reply · {count('skip')} to skip{#if missing} · <span class="gtext">{missing} still need{missing === 1 ? 's' : ''} a decision or reply text</span>{/if}</span>
-        <span class="grow"></span>
-        <button class="btn gate" disabled={sending || missing > 0 || agent.status === 'blocked'} onclick={() => commitFirst?.before(send)}>Send decisions to the agent</button>
       </div>
     {/if}
   </section>
 {/if}
-<CommitFirst bind:this={commitFirst} {agent} />
-
 
 <style>
   /* The decision shows on the comment's edge too: fix cobalt, reply green. */

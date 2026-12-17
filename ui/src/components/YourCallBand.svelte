@@ -16,7 +16,7 @@
   import { agentFor } from '../lib/agents';
   import { offersCommitFirst } from '../lib/changes';
   import CommitFirst from './CommitFirst.svelte';
-  import { pendingOf, clearPending } from '../lib/pending.svelte';
+  import { pendingOf, clearPending, pending } from '../lib/pending.svelte';
   import { pendingCount, bandButton, changeRequest } from '../lib/pending';
 
   let { agent, flow, tabId }: { agent: Job; flow?: FlowInfo; tabId?: string } = $props();
@@ -160,6 +160,8 @@
     g?.kind === 'commit' ? `Approve ${g.id}` : g?.kind === 'docs' ? (g.role === 'ship' ? 'Approve and ship' : prRound ? 'Send decisions to the agent' : `Approve ${g.stage}`) : 'Approve',
   );
 
+  // A PR round cannot be sent while a comment still has no decision or reply text.
+  const prMissing = $derived(prRound ? (pending[agentId]?.prMissing ?? 0) : 0);
   const button = $derived(bandButton({ count, note: text, approveLabel, review: decision }));
 
   async function run(action: string, body: Record<string, unknown>, label: string): Promise<boolean> {
@@ -281,7 +283,7 @@
       {#if approvable && !reviewing}
         <a class="btn gate" href={reviewHref}><Icon name={reviewTab === 'spec' ? 'doc' : reviewTab === 'pr' ? 'pr' : 'diff'} />{openLabel}</a>
       {:else if approvable}
-        <button class="btn gate" disabled={busy || (button.kind !== 'comments' && button.kind !== 'changes' && decision?.disabled) || (button.kind === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name="check" />{button.label}</button>
+        <button class="btn gate" disabled={busy || prMissing > 0 || (prRound && agent.status === 'blocked') || (button.kind !== 'comments' && button.kind !== 'changes' && decision?.disabled) || (button.kind === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name="check" />{button.label}</button>
         {#if count}<button class="btn ghost" disabled={busy} onclick={() => (discarding = true)}>Discard comments</button>{/if}
       {:else if answering}
         <button class="btn gate" disabled={busy || !text.trim()}
