@@ -4201,11 +4201,6 @@ impl Actor {
                 )],
             );
         }
-        // Never the command or paths: only which tool asks.
-        self.notify(
-            "blocked",
-            format!("{} waits for permission to use {}", self.job.name, req.tool),
-        );
         self.commit(before).await;
     }
 
