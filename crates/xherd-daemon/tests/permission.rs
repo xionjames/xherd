@@ -388,6 +388,35 @@ async fn a_permission_request_sends_one_waiting_notice() {
     hook.abort();
 }
 
+/// Every notice on the hub so far, as `(kind, text)`.
+fn all_notices(
+    rx: &mut tokio::sync::broadcast::Receiver<xherd_daemon::support::Change>,
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    while let Ok(c) = rx.try_recv() {
+        if let xherd_daemon::support::Change::Notify { kind, text, .. } = c {
+            out.push((kind, text));
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn a_permission_request_sends_one_notice() {
+    let t = running().await;
+    let mut rx = t.d.hub.subscribe();
+    let hook = request(&t, "Bash", true);
+    cards(&t, 1).await;
+    wait_status(&t.d, "SC-1", Status::Blocked).await;
+    let notices = all_notices(&mut rx);
+    assert_eq!(
+        notices.iter().map(|n| n.0.as_str()).collect::<Vec<_>>(),
+        ["waiting"],
+        "one request, one notice: {notices:?}"
+    );
+    hook.abort();
+}
+
 #[tokio::test]
 async fn a_muted_waiting_kind_sends_no_permission_notice() {
     let t = running_config(muted()).await;
