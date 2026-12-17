@@ -56,6 +56,15 @@ export function needsYou(a: Job): boolean {
   return a.status === 'waiting-input' || a.status === 'blocked' || waitsAtGate(a);
 }
 
+/**
+ * Comments written on the tabs and not sent yet (R8): they keep the band, and its
+ * one send button, on screen at a stopped docs or commit gate even when xherd is
+ * about to approve the gate itself.
+ */
+export function holdsComments(a: Job, count: number): boolean {
+  return count > 0 && (a.gate?.kind === 'docs' || a.gate?.kind === 'commit') && !['running', 'cancelled', 'done'].includes(a.status);
+}
+
 /** One-line description of what waits on the human. */
 export function waitText(a: Job): string {
   const g = a.gate;

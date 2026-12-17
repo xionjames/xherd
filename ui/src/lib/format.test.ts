@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentRunning, needsExpand, needsYou, waitsAtGate } from './format';
+import { agentRunning, holdsComments, needsExpand, needsYou, waitsAtGate } from './format';
 import type { Job, Status } from './types';
 
 const a = (over: Partial<Job>): Job => ({ id: 'x', name: 'x', branch: 'x', status: 'running', createdAt: 0, statusSince: 0, lastActivity: 0, ...over });
@@ -57,5 +57,22 @@ describe('needsExpand', () => {
   it('empty and undefined fit', () => {
     expect(needsExpand('')).toBe(false);
     expect(needsExpand(undefined)).toBe(false);
+  });
+});
+
+describe('holdsComments (R8)', () => {
+  const commit = { kind: 'commit', id: 'C01', subject: 's', files: [] } as unknown as Job['gate'];
+  it('pending comments keep the band at a stopped docs or commit gate, also when autonomy will approve', () => {
+    expect(holdsComments(a({ status: 'waiting-input', gate: docs, autoApprovePending: true }), 2)).toBe(true);
+    expect(holdsComments(a({ status: 'idle', gate: commit }), 1)).toBe(true);
+  });
+  it('nothing pending, no gate, a running, cancelled or done job holds nothing', () => {
+    expect(holdsComments(a({ status: 'waiting-input', gate: docs }), 0)).toBe(false);
+    expect(holdsComments(a({ status: 'waiting-input' }), 3)).toBe(false);
+    for (const status of ['running', 'cancelled', 'done'] as const) expect(holdsComments(a({ status, gate: docs }), 3)).toBe(false);
+  });
+  it('other gates hold nothing', () => {
+    const q = { kind: 'question', text: 'q' } as unknown as Job['gate'];
+    expect(holdsComments(a({ status: 'waiting-input', gate: q }), 3)).toBe(false);
   });
 });

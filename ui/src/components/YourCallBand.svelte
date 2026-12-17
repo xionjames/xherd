@@ -113,6 +113,8 @@
   const prRound = $derived(prGate(g));
   const reviewTab = $derived(prRound ? 'pr' : g?.kind === 'docs' ? 'spec' : g?.kind === 'commit' ? 'changes' : undefined);
   const reviewing = $derived(!approvable || tabId === reviewTab);
+  // Pending comments are sent from any tab (R8); the commit message stays on the review tab.
+  const sending = $derived(approvable && (reviewing || count > 0));
   const openLabel = $derived(
     prRound ? 'Decide the PR comments' : g?.kind === 'docs' ? `Open ${g.files[0]?.path.split('/').pop() ?? 'the document'}` : 'Review the changes',
   );
@@ -257,7 +259,7 @@
         {:else}<a href={href(`/jobs/${agent.name}`, { s: 'spec', ...(g?.kind === 'docs' && g.files[0] ? { doc: g.files[0].path } : {}), q: '1' })}>answer {openQuestions === 1 ? 'it' : 'them'} in the document</a>.{/if}
       </p>
     {/if}
-    {#if approvable && reviewing && button.kind !== 'approve' && button.kind !== 'continue'}<p>{button.line}</p>{/if}
+    {#if sending && button.kind !== 'approve' && button.kind !== 'continue'}<p>{button.line}</p>{/if}
     {#if g?.kind === 'commit' && reviewing}
       <label class="gmsg">
         <span class="lbl">Commit message</span>
@@ -267,7 +269,7 @@
     {/if}
   </div>
   <div class="gform">
-    {#if approvable && reviewing}
+    {#if sending}
       <textarea bind:this={answerBox} bind:value={text} placeholder={notePlaceholder} aria-label="What to change"></textarea>
     {:else if answering && !approvable}
       <textarea bind:this={answerBox} bind:value={text} placeholder="Your answer…" aria-label="Your answer"></textarea>
@@ -281,14 +283,15 @@
           <Icon name="term" />{agent.driver === 'acp' ? 'Open the chat' : 'Open the terminal'}</a>
       {/if}
       {#if approvable && !reviewing}
-        <a class="btn gate" href={reviewHref}><Icon name={reviewTab === 'spec' ? 'doc' : reviewTab === 'pr' ? 'pr' : 'diff'} />{openLabel}</a>
-      {:else if approvable}
+        <a class="btn" class:gate={!sending} href={reviewHref}><Icon name={reviewTab === 'spec' ? 'doc' : reviewTab === 'pr' ? 'pr' : 'diff'} />{openLabel}</a>
+      {/if}
+      {#if sending}
         <button class="btn gate" disabled={busy || prMissing > 0 || (prRound && agent.status === 'blocked') || (button.kind !== 'comments' && button.kind !== 'changes' && decision?.disabled) || (button.kind === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name="check" />{button.label}</button>
         {#if count}<button class="btn ghost" disabled={busy} onclick={() => (discarding = true)}>Discard comments</button>{/if}
-      {:else if answering}
+      {:else if answering && !approvable}
         <button class="btn gate" disabled={busy || !text.trim()}
           onclick={() => run('send', { text: text.trim() }, 'Could not send')}>Send answer</button>
-      {:else if !picking}
+      {:else if !approvable && !picking}
         <span class="muted">PR follow-up is not in the UI yet.</span>
       {/if}
       {#if canPick}
