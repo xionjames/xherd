@@ -16,6 +16,8 @@
   import { agentFor } from '../lib/agents';
   import { offersCommitFirst } from '../lib/changes';
   import CommitFirst from './CommitFirst.svelte';
+  import { pendingOf, clearPending } from '../lib/pending.svelte';
+  import { pendingCount, bandButton, changeRequest } from '../lib/pending';
 
   let { agent, flow, tabId }: { agent: Job; flow?: FlowInfo; tabId?: string } = $props();
   let text = $state('');
@@ -100,6 +102,10 @@
   function pickFlow(f: FlowInfo) {
     run('pick-flow', { flow: f.flow, pack: f.pack }, 'Could not pick the flow');
   }
+  // Comments and answers written on the tabs and not sent yet: the one button sends them.
+  const askedNow = $derived(g?.kind === 'docs' ? (g.asked ?? []) : []);
+  const count = $derived(pendingCount(pendingOf(agentId), askedNow));
+  let discarding = $state(false);
   const approvable = $derived(g?.kind === 'docs' || g?.kind === 'commit');
   // The user approves what they read: the controls show on the tab that
   // holds it; elsewhere the band offers a button that goes there.
@@ -154,6 +160,8 @@
     g?.kind === 'commit' ? `Approve ${g.id}` : g?.kind === 'docs' ? (g.role === 'ship' ? 'Approve and ship' : prRound ? 'Send decisions to the agent' : `Approve ${g.stage}`) : 'Approve',
   );
 
+  const button = $derived(bandButton({ count, note: text, approveLabel, review: decision }));
+
   async function run(action: string, body: Record<string, unknown>, label: string): Promise<boolean> {
     busy = true;
     try {
@@ -169,17 +177,23 @@
     }
   }
 
-  /** The typed text, with the fix and skip lists when findings are on fix. */
-  const changes = () =>
-    decision?.action === 'fix' && current ? fixMessage(current.findings, current.choices, text) : text.trim();
+  /** The note and the pending comments, with the fix and skip lists when findings are on fix. */
+  const changes = () => {
+    const body = changeRequest(pendingOf(agentId), askedNow, text);
+    return button.kind === 'fix' && current ? fixMessage(current.findings, current.choices, body) : body;
+  };
   async function requestChanges(label: string) {
     const id = agent.id;
-    // The choices are spent only when the lists went out; with text alone they stay (R1).
-    const sent = decision?.action === 'fix';
-    if (await run('request-changes', { comment: changes() }, label) && sent) clearChoices(id);
+    const fix = button.kind === 'fix';
+    // Comments and choices are spent only when they went out.
+    if (await run('request-changes', { comment: changes() }, label)) {
+      clearPending(id);
+      if (fix) clearChoices(id);
+    }
   }
   function decide() {
-    if (decision?.action === 'fix') requestChanges('Could not send the findings');
+    if (button.kind === 'fix') requestChanges('Could not send the findings');
+    else if (button.kind === 'comments' || button.kind === 'changes') requestChanges('Could not send the comments');
     else if (decision?.confirm.length) asked = `${agentId}|${key}`;
     else approve();
   }
@@ -241,6 +255,7 @@
         {:else}<a href={href(`/jobs/${agent.name}`, { s: 'spec', ...(g?.kind === 'docs' && g.files[0] ? { doc: g.files[0].path } : {}), q: '1' })}>answer {openQuestions === 1 ? 'it' : 'them'} in the document</a>.{/if}
       </p>
     {/if}
+    {#if approvable && reviewing && button.kind !== 'approve' && button.kind !== 'continue'}<p>{button.line}</p>{/if}
     {#if g?.kind === 'commit' && reviewing}
       <label class="gmsg">
         <span class="lbl">Commit message</span>
@@ -266,9 +281,8 @@
       {#if approvable && !reviewing}
         <a class="btn gate" href={reviewHref}><Icon name={reviewTab === 'spec' ? 'doc' : reviewTab === 'pr' ? 'pr' : 'diff'} />{openLabel}</a>
       {:else if approvable}
-        <button class="btn gate" disabled={busy || decision?.disabled || (decision?.action === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name="check" />{decision?.label ?? approveLabel}</button>
-        <button class="btn" disabled={busy || !text.trim()}
-          onclick={() => requestChanges('Could not request changes')}>Request changes</button>
+        <button class="btn gate" disabled={busy || (button.kind !== 'comments' && button.kind !== 'changes' && decision?.disabled) || (button.kind === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name="check" />{button.label}</button>
+        {#if count}<button class="btn ghost" disabled={busy} onclick={() => (discarding = true)}>Discard comments</button>{/if}
       {:else if answering}
         <button class="btn gate" disabled={busy || !text.trim()}
           onclick={() => run('send', { text: text.trim() }, 'Could not send')}>Send answer</button>
@@ -286,6 +300,16 @@
     </div>
   </div>
 </section>
+
+{#if discarding}
+  <Dialog title="Discard {count} comment{count === 1 ? '' : 's'}?" onclose={() => (discarding = false)}>
+    <p>The comments and answers you wrote on the documents and the diff are removed. They are not sent.</p>
+    {#snippet actions()}
+      <button class="btn ghost" onclick={() => (discarding = false)}>Keep them</button>
+      <button class="btn gate" onclick={() => { clearPending(agentId); discarding = false; }}>Discard comments</button>
+    {/snippet}
+  </Dialog>
+{/if}
 
 {#if asking && decision}
   <Dialog title="{decision.label} with findings unfixed?" onclose={() => (asked = '')}>
