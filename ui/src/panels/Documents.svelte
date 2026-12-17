@@ -2,10 +2,10 @@
   // `documents` panel: the agent's spec documents, rendered as paper, with
   // "changed since you approved" against the last approved text (R-107).
   import type { Job } from '../lib/types';
-  import { get, getImage, post } from '../lib/api';
+  import { get, getImage } from '../lib/api';
   import { docBase } from '../lib/images';
-  import { showError } from '../lib/errors.svelte';
-  import { mdNoteText, questionBlocks, type MdNote } from '../lib/notes';
+    import { questionBlocks, type MdNote } from '../lib/notes';
+  import { pendingOf, setAnswer, setPending } from '../lib/pending.svelte';
   import { tick } from 'svelte';
   import MdBlocks from '../components/MdBlocks.svelte';
   import { frontmatter, render } from '../lib/markdown';
@@ -55,33 +55,19 @@
     );
   });
 
-  // Inline review comments (#25), per document, sent as one change request.
-  let notes = $state<Record<string, Record<string, MdNote>>>({});
-  let sending = $state(false);
+  // Inline review comments (#25) and answers live in the job's pending store;
+  // the "Your call" band sends them.
+  const notes = $derived.by(() => {
+    const out: Record<string, MdNote> = {};
+    for (const i of Object.values(pendingOf(id).items))
+      if (i.scope === 'doc' && i.path === selected) out[i.key] = { text: i.text, quote: i.quote };
+    return out;
+  });
   const setNote = (key: string, text: string | null, quote: string) => {
-    if (!selected) return;
-    const n = { ...(notes[selected] ?? {}) };
-    if (text) n[key] = { text, quote }; else delete n[key];
-    notes[selected] = n;
+    if (selected) setPending(id, { scope: 'doc', path: selected, key, text: text ?? '', quote });
   };
   // Questions the agent asked outside the documents (R-105a), answered here.
   const asked = $derived(agent.gate?.kind === 'docs' ? (agent.gate.asked ?? []) : []);
-  let answers = $state<Record<string, string>>({});
-  const answered = $derived(asked.filter((q) => answers[q]?.trim()));
-  const count = $derived(Object.values(notes).reduce((a, n) => a + Object.keys(n).length, 0) + answered.length);
-  async function sendNotes() {
-    const out = [
-      ...answered.map((q) => `Q: ${q}\nA: ${answers[q].trim()}`),
-      ...Object.entries(notes).flatMap(([p, n]) => mdNoteText(p, n)),
-    ];
-    sending = true;
-    try {
-      await post(`/jobs/${id}/request-changes`, { comment: `Review comments on the documents:\n\n${out.join('\n\n')}` });
-      notes = {};
-      answers = {};
-    } catch (e) { showError('Could not send the comments', e); }
-    finally { sending = false; }
-  }
   const parsed = $derived(doc ? frontmatter(doc.text) : null);
   const changed = $derived(!!doc?.reviewed && doc.reviewed !== doc.text);
   const added = $derived(
@@ -109,10 +95,6 @@
         <Seg label="Document" value={selected ?? ''} onchange={(d) => go(`/jobs/${agent.name}`, { s: 'spec', doc: d })}
           options={docs.map((d) => ({ value: d, label: waitsAtGate(agent) && gateFiles.includes(d) ? `${d} ✋` : d }))} />
         <span class="grow"></span>
-        {#if count}
-          <button class="btn gate sm" onclick={sendNotes} disabled={sending || !agent.gate}
-            title={agent.gate ? '' : 'The agent is not waiting at a gate'}>Send {count} comment{count === 1 ? '' : 's'}</button>
-        {/if}
         {#if changed}
           <span class="pill acc">Changed since you last reviewed it</span>
           <button class="btn sm" onclick={() => (showDiff = !showDiff)}>{showDiff ? 'Show document' : 'Show changes'}</button>
@@ -135,7 +117,7 @@
           {#each asked as q (q)}
             <label class="gbox">
               <span>{q}</span>
-              <textarea rows="2" bind:value={answers[q]} aria-label={`Answer: ${q}`} placeholder="Your answer"></textarea>
+              <textarea rows="2" value={pendingOf(id).answers[q] ?? ''} oninput={(e) => setAnswer(id, q, e.currentTarget.value)} aria-label={`Answer: ${q}`} placeholder="Your answer"></textarea>
             </label>
           {/each}
         </div>
@@ -146,7 +128,7 @@
             {#each parsed.meta as [k, v] (k)}<span class="pill">{k}: {v}</span>{/each}
           </div>
         {/if}
-        <div class="md"><MdBlocks blocks={rendered.blocks} notes={selected ? notes[selected] : undefined} onnote={setNote} {questions} load={loadImage} reload={`${doc?.sha256}:${loads}`} /></div>
+        <div class="md"><MdBlocks blocks={rendered.blocks} {notes} onnote={setNote} {questions} load={loadImage} reload={`${doc?.sha256}:${loads}`} /></div>
       </article>
     {/if}
   </div>

@@ -19,7 +19,9 @@
   import { viewOf } from '../lib/jobView.svelte';
   import { canPush, flowOf, prGate } from '../lib/flow';
   import { defaultTab } from '../lib/jobs';
-  import { agentRunning, agoText, needsYou, repoName, shortBase, waitsAtGate } from '../lib/format';
+  import { agentRunning, agoText, holdsComments, needsYou, repoName, shortBase, waitsAtGate } from '../lib/format';
+  import { pendingOf } from '../lib/pending.svelte';
+  import { pendingCount } from '../lib/pending';
   import { continueJob, get, post } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
   import { MODE_HINT, modes } from '../lib/modes';
@@ -172,6 +174,9 @@
     } catch (e) { showError('Could not continue the job', e); }
   }
 
+  // Comments and answers not sent yet keep the band on every tab (R8).
+  const unsent = $derived(pendingCount(pendingOf(agent.id), agent.gate?.kind === 'docs' ? (agent.gate.asked ?? []) : []));
+
   // Worktree removal (R12–R14): by hand only, the branch and record stay.
   let removeWithCancel = $state(false);
   let confirmRemove = $state(false);
@@ -182,7 +187,7 @@
 
 <svelte:window onfocus={() => loadChanges(agent.id)} />
 
-{#if needsYou(agent)}<YourCallBand {agent} {flow} tabId={tab?.id} />{/if}
+{#if needsYou(agent) || holdsComments(agent, unsent)}<YourCallBand {agent} {flow} tabId={tab?.id} />{/if}
 {#if !app.device}
   <TicketPrompt {agent} />
   <ProfilePrompt {agent} />

@@ -3,12 +3,13 @@
   // the proposed commit, the branch at a ship gate, else every uncommitted change.
   import type { Job, DiffAnswer, DiffSource } from '../lib/types';
   import { get, post, ApiError } from '../lib/api';
-  import { mdNoteText, type MdNote } from '../lib/notes';
+  import type { MdNote } from '../lib/notes';
+  import { pendingOf, setPending } from '../lib/pending.svelte';
   import { showError } from '../lib/errors.svelte';
   import { route, go } from '../lib/router.svelte';
-  import { parseUnified, expand, fingerprint, matches, sourceLines, STEP, type FileDiff, type Reveal } from '../lib/diff';
+  import { parseUnified, expand, fingerprint, matches, sourceLines, STEP, type FileDiff, type Line, type Reveal } from '../lib/diff';
   import { previewKind, hasPreview, imageSides, opensOnPreview } from '../lib/images';
-  import DiffLines,{ lineKey } from '../components/DiffLines.svelte';
+  import DiffLines from '../components/DiffLines.svelte';
   import FilePreview from '../components/FilePreview.svelte';
   import ImageSide from '../components/ImageSide.svelte';
   import FilePath from '../components/FilePath.svelte';
@@ -28,40 +29,25 @@
   let d = $state<DiffAnswer | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(false);
-  // Inline review comments (#25): kept here until sent as one change request.
-  let notes = $state<Record<string, Record<string, string>>>({});
-  let sending = $state(false);
-  const setNote = (path: string) => (key: string, text: string | null) => {
-    const n = { ...(notes[path] ?? {}) };
-    if (text) n[key] = text; else delete n[key];
-    notes[path] = n;
-  };
-  let mdNotes = $state<Record<string, Record<string, MdNote>>>({});
-  const setMd = (path: string) => (key: string, text: string | null, quote: string) => {
-    const n = { ...(mdNotes[path] ?? {}) };
-    if (text) n[key] = { text, quote }; else delete n[key];
-    mdNotes[path] = n;
-  };
-  const count = $derived(
-    Object.values(notes).reduce((a, n) => a + Object.keys(n).length, 0) +
-    Object.values(mdNotes).reduce((a, n) => a + Object.keys(n).length, 0),
-  );
-  async function sendNotes() {
-    const out: string[] = [];
-    for (const f of files) {
-      for (const l of shown(f)) {
-        const t = notes[f.path]?.[lineKey(l)];
-        if (t) out.push(`${f.path}:${l.new ?? l.old}${l.kind === 'd' ? ' (removed line)' : ''}\n> ${l.text}\n${t}`);
-      }
+  // Inline review comments (#25) live in the job's pending store; the band sends them.
+  // A diff line's comment keeps its `path:line` and the line's text from when it was saved.
+  const noted = $derived.by(() => {
+    const lines: Record<string, Record<string, string>> = {};
+    const md: Record<string, Record<string, MdNote>> = {};
+    for (const i of Object.values(pendingOf(id).items)) {
+      if (i.scope !== 'diff') continue;
+      if (i.ref) (lines[i.path] ??= {})[i.key] = i.text;
+      else (md[i.path] ??= {})[i.key] = { text: i.text, quote: i.quote };
     }
-    for (const [path, n] of Object.entries(mdNotes)) out.push(...mdNoteText(path, n));
-    sending = true;
-    try {
-      await post(`/jobs/${id}/request-changes`, { comment: `Review comments on the diff:\n\n${out.join('\n\n')}` });
-      notes = {}; mdNotes = {};
-    } catch (e) { showError('Could not send the comments', e); }
-    finally { sending = false; }
-  }
+    return { lines, md };
+  });
+  const setNote = (path: string) => (key: string, text: string | null, l: Line) =>
+    setPending(id, {
+      scope: 'diff', path, key, text: text ?? '', quote: l.text,
+      ref: `${path}:${l.new ?? l.old}${l.kind === 'd' ? ' (removed line)' : ''}`,
+    });
+  const setMd = (path: string) => (key: string, text: string | null, quote: string) =>
+    setPending(id, { scope: 'diff', path, key, text: text ?? '', quote });
   // "Viewed" marks (spec §16): a file's mark holds while its diff is unchanged.
   let viewed = $state<Record<string, string>>({});
   const isViewed = (f: FileDiff) => viewed[f.path] === fingerprint(f);
@@ -206,10 +192,6 @@
         <h2 class="wrap-any">{what}</h2>
         <span class="grow"></span>
         <span class="mono muted">HEAD {d.head.slice(0, 8)}</span>
-        {#if count}
-          <button class="btn gate sm" onclick={sendNotes} disabled={sending || !agent.gate}
-            title={agent.gate ? '' : 'The agent is not waiting at a gate'}>Send {count} comment{count === 1 ? '' : 's'}</button>
-        {/if}
         <button class="btn sm" onclick={() => { if (offersYours) loadChanges(id); load(); }} disabled={loading}>Refresh</button>
       </div>
       {#if !files.length}<div class="card cb"><p class="empty">No changes.</p></div>{/if}
@@ -242,9 +224,9 @@
                 {:else if s.after}<ImageSide {id} path={s.after.path} side="new" {query} label="After" expect={f.newBlob} />{/if}
               </div>
             {:else if f.note}<p class="empty cb">{f.note}</p>
-            {:else if isPreview(f) && k && k !== 'image'}<FilePreview {id} path={f.path} kind={k} {query} notes={mdNotes[f.path]} onnote={setMd(f.path)} />
+            {:else if isPreview(f) && k && k !== 'image'}<FilePreview {id} path={f.path} kind={k} {query} notes={noted.md[f.path]} onnote={setMd(f.path)} />
             {:else if f.binary && !f.lines.length}<p class="empty cb">Binary file: no text diff.</p>
-            {:else}<DiffLines lines={shown(f)} notes={notes[f.path]} onnote={setNote(f.path)}
+            {:else}<DiffLines lines={shown(f)} notes={noted.lines[f.path]} onnote={setNote(f.path)}
                 onexpand={expandable(f) ? expandAt(f) : undefined} expandNote={cur(f)?.note} />{/if}
           {/if}
         </section>

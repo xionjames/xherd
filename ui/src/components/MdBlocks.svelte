@@ -64,9 +64,19 @@
   }
   let draft = $state('');
   const quoteOf = (raw: string) => { const l = raw.split('\n').find((x) => x.trim()) ?? ''; return l.length > 100 ? l.slice(0, 100) + '…' : l; };
-  function start(k: string) { editing = k; draft = notes?.[k]?.text ?? ''; }
+  let before = '';
+  function start(k: string) { editing = k; before = notes?.[k]?.text ?? ''; draft = before; }
+  // What is typed is written at once; Cancel puts back what the box opened with.
+  function type(raw: string, text: string) {
+    draft = text;
+    if (editing) onnote?.(editing, text.trim() ? text : null, quoteOf(raw));
+  }
   function save(raw: string) {
     if (editing) onnote?.(editing, draft.trim() || null, quoteOf(raw));
+    editing = null;
+  }
+  function cancel(raw: string) {
+    if (editing) onnote?.(editing, before || null, quoteOf(raw));
     editing = null;
   }
 </script>
@@ -87,10 +97,10 @@
     </div>
   {:else if editing === k}
     <div class="lnote flush">
-      <textarea bind:value={draft} aria-label="Your comment" placeholder="Comment for the agent…"></textarea>
+      <textarea value={draft} oninput={(e) => type(b.raw, e.currentTarget.value)} aria-label="Your comment" placeholder="Comment for the agent…"></textarea>
       <div class="row">
         <button class="btn sm" onclick={() => save(b.raw)}>{draft.trim() ? 'Save' : 'Remove'}</button>
-        <button class="btn ghost sm" onclick={() => (editing = null)}>Cancel</button>
+        <button class="btn ghost sm" onclick={() => cancel(b.raw)}>Cancel</button>
       </div>
     </div>
   {:else if notes?.[k]}
