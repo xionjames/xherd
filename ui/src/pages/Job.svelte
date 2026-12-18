@@ -326,10 +326,13 @@
         {@const open = isOpen(k)}
         {@const list = visible(grouped[k], !!showAll[k])}
         <div class="agrp">
-          <button class="agh" aria-expanded={open || sheet === k} onclick={() => toggleGroup(k)}>
-            <span aria-hidden="true">{open || sheet === k ? '▾' : '▸'}</span>{headerText(k, grouped[k])}
-            {#if !open && marks.running && k === 'service'}<span class="am" title="A service is running">▶</span>{/if}
-            {#if !open && marks.approval}<span class="am gt" title="Waiting for your approval">?</span>{/if}
+          <button class="agh" aria-expanded={open || sheet === k} aria-label={headerText(k, grouped[k])} title={headerText(k, grouped[k])} onclick={() => toggleGroup(k)}>
+            <span class="agc" class:shut={!(open || sheet === k)} aria-hidden="true"><Icon name="chevron" size={14} /></span>
+            <span class="agt">{k === 'service' ? 'Services' : 'Actions'}</span>
+            <span class="agn">
+              {#if marks.running && k === 'service'}<span class="tdot" aria-hidden="true"></span>{marks.running} of {grouped[k].length}{:else}{grouped[k].length}{/if}
+              {#if !open && marks.approval}<span class="am gt" title="Waiting for your approval">?</span>{/if}
+            </span>
           </button>
           <div class="agl" class:open class:sheet={sheet === k}>
             {#each list.shown as a (a.def.id)}
