@@ -1,6 +1,7 @@
 <script lang="ts">
   // Agents (#141, R23): the saved setups jobs start from, with their derived
   // status, live jobs, last job and tokens today. New agent and Start job.
+  import Icon from '../components/Icon.svelte';
   import PageHead from '../components/PageHead.svelte';
   import TeamTabs from '../components/TeamTabs.svelte';
   import { app, reloadAgents } from '../lib/store.svelte';
@@ -65,7 +66,7 @@
         <span class="hint">v{a.version} · {a.description || a.runtime}</span>
       </div>
       <span class="grow"></span>
-      {#if a.status === 'needs-you'}<span class="pill gate">✋ {STATUS_LABEL[a.status]}</span>
+      {#if a.status === 'needs-you'}<span class="pill gate"><Icon name="handSolid" size={12} solid /> {STATUS_LABEL[a.status]}</span>
       {:else if a.status === 'working'}<span class="pill live">● {STATUS_LABEL[a.status]}</span>
       {:else}<span class="pill">{STATUS_LABEL[a.status]}</span>{/if}
     </div>

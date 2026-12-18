@@ -1,6 +1,7 @@
 <script lang="ts">
   // New agent (POST /jobs): a name, the workflow, an optional ticket, the
   // repository and instructions; the rest under "More options" (#114, #115).
+  import Icon from '../components/Icon.svelte';
   import { onMount, untrack } from 'svelte';
   import { get, post, postForm } from '../lib/api';
   import { attachedProblem, sizeLabel, transferFiles, uploadLimits } from '../lib/upload';
@@ -384,7 +385,7 @@
                 <option value="">{pk.agent && pk.from !== 'override' ? `${pk.agent} (${pk.from === 'assignment' ? 'assigned' : pk.from === 'job' ? 'job agent' : 'as before'})` : 'No agent'}</option>
                 {#each agents as a (a.id)}<option value={a.name}>{a.name}</option>{/each}
               </select>
-              {#if pk.human}<span class="hint" title="Its gate always waits for you">✋</span>{/if}
+              {#if pk.human}<span class="hint" title="Its gate always waits for you"><Icon name="handSolid" size={12} solid /></span>{/if}
               {#if pk.broken}<span class="hint err">✕ {pk.broken}</span>{/if}
             </li>
           {/each}

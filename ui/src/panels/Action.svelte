@@ -3,6 +3,7 @@
   // Restart, its terminal while it runs, the saved output once it ended, and
   // Save to repo profile. Every text is plain: the command is always shown in
   // full, never only the label.
+  import Icon from '../components/Icon.svelte';
   import TermView from '../components/TermView.svelte';
   import Dialog from '../components/Dialog.svelte';
   import Callout from '../components/Callout.svelte';
@@ -10,7 +11,7 @@
   import { get, post } from '../lib/api';
   import { upsertJob } from '../lib/store.svelte';
   import { showError } from '../lib/errors.svelte';
-  import { lastResult, needsApproval, running } from '../lib/actions';
+  import { lastResult, MARK_ICON, needsApproval, running } from '../lib/actions';
 
   let { agent, actionId }: { agent: Job; actionId: string } = $props();
   // Keyed on ids: the agent object is replaced on every update.
@@ -81,7 +82,7 @@
     <section class="card act-head">
       <div class="row" style="justify-content:space-between">
         <h2 class="atitle">{act.def.label || act.def.id}</h2>
-        <span class="tc" title={result?.text}><span aria-hidden="true">{result?.icon}</span> {result?.text}</span>
+        <span class="tc" title={result?.text}><span aria-hidden="true">{#if result}<Icon name={MARK_ICON[result.icon] ?? 'circle'} size={12} />{/if}</span> {result?.text}</span>
       </div>
       {#if act.def.description}<p class="adesc">{act.def.description}</p>{/if}
       <dl class="afacts">

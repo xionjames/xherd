@@ -49,16 +49,16 @@
 </script>
 
 <div class="stack">
-  <div class="row">
-    {#if filter !== 'all'}<a class="btn ghost sm" href={href('/')}>Show all</a>{/if}
-    <span class="grow"></span>
-    <span class="muted">Group</span>
-    <Seg label="Group by" value={group} onchange={(g) => nav({ group: g })}
-      options={[{ value: 'status', label: 'Status' }, { value: 'agent', label: 'Agent' }, { value: 'flow', label: 'Flow' }]} />
-  </div>
-
   <div class="jcols">
     <section class="card" style="overflow:hidden">
+      <div class="jtool">
+        <span class="muted">{shown.length} {shown.length === 1 ? 'job' : 'jobs'}{filter !== 'all' ? ` · ${GROUP_LABEL[filter as JobGroup] ?? filter}` : ''}</span>
+        {#if filter !== 'all'}<a class="btn ghost sm" href={href('/')}>Show all</a>{/if}
+        <span class="grow"></span>
+        <span class="muted">Group by</span>
+        <Seg label="Group by" value={group} onchange={(g) => nav({ group: g })}
+          options={[{ value: 'status', label: 'Status' }, { value: 'agent', label: 'Agent' }, { value: 'flow', label: 'Flow' }]} />
+      </div>
       {#if blocks.length}
         <div class="jrow head"><span>Job</span><span>Stages</span><span>Now</span><span style="text-align:right">Active</span></div>
         {#each blocks as b (b.key)}

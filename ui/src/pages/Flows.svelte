@@ -3,6 +3,7 @@
   // whether that stage's gate always waits for you. `#/flows` lists the
   // workflows, `#/flows/<pack>/<flow>` edits one. A stage with no agent of its
   // own runs the previous stage's (or the job's, when it starts from one).
+  import Icon from '../components/Icon.svelte';
   import PageHead from '../components/PageHead.svelte';
   import TeamTabs from '../components/TeamTabs.svelte';
   import Panel from '../components/Panel.svelte';
@@ -117,12 +118,12 @@
               <button class="flw-st" class:on={k === i} class:inh={!rows[k].agent} onclick={() => (sel = k)} aria-pressed={k === i}>
                 <b>{label(s)}</b>
                 <span class="flw-ag"><span class="av s" style:background={avatarBg(who)}>{initials(who)}</span>{who || 'no agent'}</span>
-                <span class="hint" class:flw-hand={always}>{always ? '✋ always' : 'by autonomy'}</span>
+                <span class="hint" class:flw-hand={always}>{#if always}<Icon name="handSolid" size={12} solid /> always{:else}by autonomy{/if}</span>
               </button>
               {#if k < view.stages.length - 1}<span class="flw-arr" aria-hidden="true">›</span>{/if}
             {/each}
           </div>
-          <p class="hint">Solid = agent set here · Dashed = same as the stage before · ✋ = the gate always waits for you</p>
+          <p class="hint">Solid = agent set here · Dashed = same as the stage before · <Icon name="handSolid" size={12} solid /> = the gate always waits for you</p>
           <Panel title="Stage · {label(st)}" hint="{i + 1} of {view.stages.length} · {st.id}">
             <div class="grp">
               <label class="f">Agent

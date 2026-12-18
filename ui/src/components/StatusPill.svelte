@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import type { Job } from '../lib/types';
   import { needsYou, STATUS_LABEL, waitsAtGate } from '../lib/format';
   let { agent }: { agent: Job } = $props();
@@ -17,7 +18,7 @@
 </script>
 
 <span class="pill {tone}">
-  {#if tone === 'gate'}✋ {wait}
+  {#if tone === 'gate'}<Icon name="handSolid" size={12} solid /> {wait}
   {:else if tone === 'live'}<span class="dot" style="background:var(--live);width:6px;height:6px"></span>{STATUS_LABEL[agent.status]}
   {:else if tone === 'halt'}✕ {STATUS_LABEL[agent.status]}
   {:else}{STATUS_LABEL[agent.status]}{/if}

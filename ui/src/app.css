@@ -22,7 +22,7 @@
   --pasture: #f3f5f9; --pen: #ffffff; --pen-2: #eaeef5; --well: #f8fafc;
   --fence: rgba(18, 34, 68, .13); --fence-soft: rgba(18, 34, 68, .07); --fence-strong: rgba(18, 34, 68, .22);
   /* text */
-  --ink: #111a2c; --ink-2: #364260; --ink-3: #56627c; --ink-4: #8e98ad;
+  --ink: #111a2c; --ink-2: #364260; --ink-3: #56627c; --ink-4: #646f87;
   /* meanings */
   --accent: #1f4fd1; --accent-hover: #1a43b3; --accent-wash: #e7edfc; --on-accent: #ffffff; --link: #1d4ac4; /* actions & selection */
   --gate: #c2410c; --gate-hover: #a6370a; --gate-wash: #fff0e6; --gate-line: rgba(194, 65, 12, .5); --on-gate: #ffffff; /* NEEDS A HUMAN only */
@@ -63,7 +63,7 @@
   :root:not([data-theme="light"]) {
     --pasture: #0a0f1d; --pen: #121a2c; --pen-2: #1c2641; --well: #0d1424;
     --fence: rgba(160, 182, 235, .14); --fence-soft: rgba(160, 182, 235, .07); --fence-strong: rgba(160, 182, 235, .24);
-    --ink: #e6ebf5; --ink-2: #b6c0d6; --ink-3: #909cb6; --ink-4: #5a6580;
+    --ink: #e6ebf5; --ink-2: #b6c0d6; --ink-3: #909cb6; --ink-4: #7a88a6;
     --accent: #7a9cff; --accent-hover: #95b1ff; --accent-wash: rgba(122, 156, 255, .16); --on-accent: #0a0f1d; --link: #93b0ff;
     --gate: #ff8a4c; --gate-hover: #ffa070; --gate-wash: rgba(255, 138, 76, .14); --gate-line: rgba(255, 138, 76, .55); --on-gate: #1f0b02;
     --live: #3ddba8; --live-wash: rgba(61, 219, 168, .11);
@@ -79,7 +79,7 @@
 :root[data-theme="dark"] {
   --pasture: #0a0f1d; --pen: #121a2c; --pen-2: #1c2641; --well: #0d1424;
   --fence: rgba(160, 182, 235, .14); --fence-soft: rgba(160, 182, 235, .07); --fence-strong: rgba(160, 182, 235, .24);
-  --ink: #e6ebf5; --ink-2: #b6c0d6; --ink-3: #909cb6; --ink-4: #5a6580;
+  --ink: #e6ebf5; --ink-2: #b6c0d6; --ink-3: #909cb6; --ink-4: #7a88a6;
   --accent: #7a9cff; --accent-hover: #95b1ff; --accent-wash: rgba(122, 156, 255, .16); --on-accent: #0a0f1d; --link: #93b0ff;
   --gate: #ff8a4c; --gate-hover: #ffa070; --gate-wash: rgba(255, 138, 76, .14); --gate-line: rgba(255, 138, 76, .55); --on-gate: #1f0b02;
   --live: #3ddba8; --live-wash: rgba(61, 219, 168, .11);
@@ -124,6 +124,9 @@ html, body { margin: 0; background: var(--pasture); -webkit-text-size-adjust: 10
 .wrap-any { overflow-wrap: anywhere; min-width: 0; }
 .pre { white-space: pre-wrap; }
 .empty { color: var(--ink-3); }
+.stack > .empty { padding: 28px var(--pad); text-align: center; border: 1px dashed var(--fence-strong); border-radius: var(--r-card); }
+.hint .ic, .pill .ic, .stp .ic, .f.chk .ic { width: 1em; height: 1em; vertical-align: -.125em; }
+.hint .ic.solid, .f.chk .ic.solid { color: var(--gate); } /* the hand means "needs a human" */
 @media (max-width: 760px) { .hide-sm { display: none !important; } }
 
 /* ---- buttons ---- */
@@ -170,6 +173,7 @@ html, body { margin: 0; background: var(--pasture); -webkit-text-size-adjust: 10
 .x textarea { height: auto; padding: 8px 10px; resize: vertical; line-height: 1.45; }
 .x select.auto, .x input.auto { width: auto; }
 .x input[type=checkbox], .x input[type=radio] { width: 16px; height: 16px; padding: 0; accent-color: var(--accent); flex: none; }
+.x select:not([multiple]) { appearance: none; padding-right: 28px; background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(135deg, var(--ink-3) 50%, transparent 50%); background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
 .x input:focus, .x select:focus, .x textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 .x input:disabled, .x textarea:disabled, .x select:disabled { opacity: .55; }
 /* iOS zooms into a focused field under 16px. */
@@ -335,16 +339,16 @@ label.f.chk.top { align-items: flex-start; }
 }
 
 /* ---- agent hero ---- */
-.hero { padding: 20px var(--gut) 16px; display: flex; flex-direction: column; gap: 16px; background: var(--pen); border-bottom: 1px solid var(--fence); }
+.hero { padding: 14px var(--gut) 12px; display: flex; flex-direction: column; gap: 10px; background: var(--pen); border-bottom: 1px solid var(--fence); }
 .htop { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-start; }
-.hid { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 320px; }
-.hname { font: 600 22px var(--mono); display: flex; align-items: center; gap: 10px; margin: 0; overflow-wrap: anywhere; }
+.hid { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.hline { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.hname { font: 600 20px var(--mono); display: flex; align-items: center; gap: 10px; margin: 0; overflow-wrap: anywhere; }
 /* One line: the facts on the left, the controls pushed to the right (they wrap under the facts, still right-aligned). */
 .hmeta { font-size: 12px; color: var(--ink-3); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; }
 .hfacts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; min-width: 0; }
 .hfacts > * + *::before { content: '·'; padding: 0 8px; color: var(--ink-3); }
 .hctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; }
-.hctl:not(:empty)::before { content: "|"; color: var(--ink-3); margin-right: -12px; }
 .hctl:empty { display: none; }
 .hfield { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); white-space: nowrap; }
 /* One look for every header control; ModelInput takes `inline` so its form sizing stays out. */
@@ -352,7 +356,7 @@ label.f.chk.top { align-items: flex-start; }
 @media (pointer: coarse) { .hero .hctl .hfield select, .hero .hctl .hfield input { height: 40px; font-size: 16px; } }
 .stepper { display: flex; align-items: center; gap: 4px 0; list-style: none; margin: 0; padding: 0; overflow-x: auto; scrollbar-width: none; }
 .stepper::-webkit-scrollbar { display: none; }
-.st { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 5px; border-radius: 17px; font-weight: 500; color: var(--ink-3); white-space: nowrap; }
+.st { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 5px; border-radius: 17px; font-weight: 500; color: var(--ink-3); white-space: nowrap; }
 .st i { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 11px; font-weight: 700; border: 1px solid var(--fence-strong); background: var(--pen); color: var(--ink-3); }
 .st.ok { color: var(--ink-2); }
 .st.ok i { background: var(--live-wash); border-color: transparent; color: var(--live); }
@@ -370,7 +374,7 @@ label.f.chk.top { align-items: flex-start; }
 .wire.ok { background: var(--live); }
 
 /* agent page and Settings: side navigation; a row of tabs on a phone */
-.aview { display: grid; grid-template-columns: 184px minmax(0, 1fr); align-items: start; }
+.aview { display: grid; grid-template-columns: 204px minmax(0, 1fr); align-items: start; }
 .apanel { min-width: 0; }
 .vnav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; border-right: 1px solid var(--fence); min-height: 60vh; }
 .x a.vtb { display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 12px; border-radius: 8px; color: var(--ink-3); font-weight: 500; white-space: nowrap; text-decoration: none; }
@@ -380,10 +384,14 @@ label.f.chk.top { align-items: flex-start; }
 /* Terminal tab: the agent is running (same green dot as StatusPill). */
 .tdot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--live); }
 /* Services and Actions groups of the job menu (R24). */
-.agrp { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
-.agh { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; border-radius: 8px; text-align: left; }
+.agrp { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--fence-soft); }
+.agh { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 10px; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; border-radius: 8px; text-align: left; white-space: nowrap; }
+.agh .agc { display: inline-flex; transition: transform .15s var(--ease); }
+.agh .agc.shut { transform: rotate(-90deg); }
+.agh .agt { flex: 1; }
+.agh .agn { text-transform: none; display: inline-flex; align-items: center; gap: 5px; font-weight: 500; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .agh:hover { background: var(--pen-2); color: var(--ink); }
-.agh .am { margin-left: auto; font-size: 11px; color: var(--live); }
+.agh .am { font-size: 11px; color: var(--live); }
 .agh .am.gt { color: var(--gate); }
 .agl { display: none; flex-direction: column; gap: 2px; }
 .agl.open { display: flex; }
@@ -393,6 +401,8 @@ label.f.chk.top { align-items: flex-start; }
 .act .ad.ok { color: var(--live); }
 .act .ad.fail { color: var(--halt); }
 .act .ad.run { color: var(--live); }
+.act .ad.gate { color: var(--gate); }
+.act .ad .ic { vertical-align: middle; }
 .aall { align-self: flex-start; margin-left: 8px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 760px) {
@@ -702,7 +712,7 @@ button.glabel:hover { color: var(--ink); }
 .teamtabs { display: flex; gap: 2px; }
 
 /* stage pills */
-.stp { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 11.5px; font-weight: 600; white-space: nowrap; background: var(--pen-2); color: var(--ink-4); }
+.stp { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 11.5px; font-weight: 600; white-space: nowrap; background: var(--pen-2); color: var(--ink-3); } /* upcoming: --ink-4 fails AA on --pen-2 */
 .stp.ok { background: var(--live-wash); color: var(--live); }
 .stp.cur { background: var(--accent-wash); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .stp.now { background: var(--gate-wash); color: var(--gate); box-shadow: inset 0 0 0 1px var(--gate-line); }
@@ -710,7 +720,7 @@ button.glabel:hover { color: var(--ink); }
 
 /* initials below the pill */
 .stc { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; }
-.stc i { font: 700 9.5px var(--sans); font-style: normal; letter-spacing: .03em; color: var(--ink-4); }
+.stc i { font: 700 9.5px var(--sans); font-style: normal; letter-spacing: .03em; color: var(--ink-3); }
 .stc.cur i, .stc.now i { color: var(--ink); }
 .stc.ok i { color: var(--ink-3); }
 
@@ -740,3 +750,35 @@ button.glabel:hover { color: var(--ink); }
   .x { padding-bottom: env(safe-area-inset-bottom); }
   .scrim .dlg, .pop { margin-bottom: env(safe-area-inset-bottom); }
 }
+
+/* ---- layout polish (ui-review.md) ---- */
+/* Jobs: the group switch lives in the table's own toolbar, not in a floating row above it */
+.jtool { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--fence-soft); font-size: 12px; }
+/* One-line page subtitle on wide screens: every page head has the same height */
+@media (min-width: 761px) { .phead .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+/* Inbox: the list scrolls on its own and the open item stays in view */
+@media (min-width: 1001px) {
+  .jcols.inbox { align-items: start; }
+  .jcols.inbox > .ibxl { max-height: calc(100vh - 170px); overflow-y: auto; position: sticky; top: 16px; }
+  .jcols.inbox > section:last-child { position: sticky; top: 16px; }
+}
+/* Board filters: toggle chips instead of bare checkboxes */
+.filters { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.filters label.f.chk { position: relative; height: 32px; padding: 0 12px; margin: 0; border: 1px solid var(--fence-strong); border-radius: 999px; background: var(--pen); color: var(--ink-2); font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.filters label.f.chk:hover { background: var(--pen-2); }
+.filters label.f.chk input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.filters label.f.chk:has(input:checked) { background: var(--accent-wash); border-color: var(--accent); color: var(--ink); font-weight: 600; }
+.filters label.f.chk:has(input:checked)::before { content: "\2713"; color: var(--accent); font-weight: 700; }
+.filters label.f.chk:has(input:focus-visible) { box-shadow: 0 0 0 3px var(--focus); }
+
+/* Settings: a panel's fields flow into columns instead of each running the full width.
+   Anything that is not a field (rows, callouts, tables) and long fields (textarea, paths) span the row. */
+.aview .secs .cb { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px 28px; align-items: start; }
+.aview .secs .cb > :not(label.f):not(.tog) { grid-column: 1 / -1; }
+.aview .secs .cb > label.f:has(textarea), .aview .secs .cb > label.f:has(input.mono) { grid-column: 1 / -1; }
+.aview .secs .vlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 10px 24px; }
+.aview .secs .cb > .tog { order: 2; grid-column: 1 / -1; }
+
+/* Job menu: the repo badge is a quiet label, not a pill competing with the name */
+.act .tc { font-size: 10px; padding: 0 6px; height: 16px; background: transparent; box-shadow: inset 0 0 0 1px var(--fence-strong); color: var(--ink-3); }
+.act .tc.g { box-shadow: inset 0 0 0 1px var(--gate-line); color: var(--gate); }

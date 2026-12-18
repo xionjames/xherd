@@ -35,7 +35,7 @@
   import ActionPanel from '../panels/Action.svelte';
   import SaveActions from '../components/SaveActions.svelte';
   import CommitFirst from '../components/CommitFirst.svelte';
-  import { actionOfTab, defaultOpen, groups, headerMarks, headerText, lastResult, needsApproval, running, tabId as actionTab, visible, type GroupKind } from '../lib/actions';
+  import { actionOfTab, defaultOpen, groups, headerMarks, headerText, lastResult, MARK_ICON, tabId as actionTab, visible, type GroupKind } from '../lib/actions';
 
   let { agent }: { agent: Job } = $props();
   // Work log (spec §16.4): while this page is visible and focused, tell the
@@ -215,7 +215,7 @@
         <span class="lbl">{repoName(agent)} · {agent.flow ?? 'no flow'}</span>
         <TicketPill ticket={agent.ticket} />
       </div>
-      <h1 class="hname"><AgentDot {agent} />{agent.name}</h1>
+      <div class="hline"><h1 class="hname"><AgentDot {agent} />{agent.name}</h1><StatusPill {agent} /></div>
       <div class="hmeta">
         <div class="hfacts">
           {#if curAgent}
@@ -243,7 +243,7 @@
           {#if app.device}
             <!-- a device does not change model, autonomy or tools -->
           {:else if owned}
-            <button class="btn ghost" title="Set the model, autonomy or tools for this job only. The job then stops switching agents at each stage." onclick={() => (override = true)}>Override for this job</button>
+            <!-- "Override for this job" lives in the More menu -->
           {:else}
           {#if canModel}
             {#key agent.model}
@@ -268,7 +268,6 @@
       </div>
     </div>
     <div class="row">
-      <StatusPill {agent} />
       {#if agent.askHold}
         <button class="btn" title="End the session you started with Ask" onclick={() => act('finish', 'Could not finish')}><Icon name="pause" />Finish</button>
       {:else if agent.status === 'paused' || agent.status === 'parked' || agent.status === 'error' || agent.status === 'watching'}
@@ -297,6 +296,9 @@
             {#if canMarkDone(agent)}
               <button role="menuitem" class="btn ghost" title="This job has no pull request to merge: end it here" onclick={() => { menu = false; commitFirst?.before(() => act('mark-done', 'Could not mark it done')); }}>Mark done</button>
             {/if}
+            {#if owned && !app.device}
+              <button role="menuitem" class="btn ghost" title="Set the model, autonomy or tools for this job only. The job then stops switching agents at each stage." onclick={() => { menu = false; override = true; }}>Override for this job…</button>
+            {/if}
             {#if !hasAgents(agent)}
               <button role="menuitem" class="btn ghost" onclick={() => { menu = false; saveOpen = true; }}>Save as agent…</button>
             {/if}
@@ -324,20 +326,22 @@
         {@const open = isOpen(k)}
         {@const list = visible(grouped[k], !!showAll[k])}
         <div class="agrp">
-          <button class="agh" aria-expanded={open || sheet === k} onclick={() => toggleGroup(k)}>
-            <span aria-hidden="true">{open || sheet === k ? '▾' : '▸'}</span>{headerText(k, grouped[k])}
-            {#if !open && marks.running && k === 'service'}<span class="am" title="A service is running">▶</span>{/if}
-            {#if !open && marks.approval}<span class="am gt" title="Waiting for your approval">?</span>{/if}
+          <button class="agh" aria-expanded={open || sheet === k} aria-label={headerText(k, grouped[k])} title={headerText(k, grouped[k])} onclick={() => toggleGroup(k)}>
+            <span class="agc" class:shut={!(open || sheet === k)} aria-hidden="true"><Icon name="chevron" size={14} /></span>
+            <span class="agt">{k === 'service' ? 'Services' : 'Actions'}</span>
+            <span class="agn">
+              {#if marks.running && k === 'service'}<span class="tdot" aria-hidden="true"></span>{marks.running} of {grouped[k].length}{:else}{grouped[k].length}{/if}
+              {#if !open && marks.approval}<span class="am gt" title="Waiting for your approval">?</span>{/if}
+            </span>
           </button>
           <div class="agl" class:open class:sheet={sheet === k}>
             {#each list.shown as a (a.def.id)}
               {@const r = lastResult(a)}
               <a class="vtb act" class:on={actionSel === actionTab(a.def.id)} href={href(`/jobs/${agent.name}`, { s: actionTab(a.def.id) })}
                 aria-current={actionSel === actionTab(a.def.id) ? 'page' : undefined} onclick={() => (sheet = null)}>
-                <span class="ad {r.tone}" title={r.text}><span aria-hidden="true">{r.icon}</span><span class="sr">{r.text}</span></span>
+                <span class="ad {r.tone}" title={r.text}><span aria-hidden="true"><Icon name={MARK_ICON[r.icon] ?? 'circle'} size={14} /></span><span class="sr">{r.text}</span></span>
                 <span class="al">{a.def.label || a.def.id}</span>
                 {#if a.source === 'profile'}<span class="tc" title="From the repository profile">repo</span>{/if}
-                {#if needsApproval(a) && !running(a)}<span class="tc g" title="Needs your approval to run">?</span>{/if}
               </a>
             {/each}
             {#if list.hidden}

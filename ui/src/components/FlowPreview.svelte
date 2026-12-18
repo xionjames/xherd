@@ -5,6 +5,7 @@
 <script lang="ts">
   // The stages a new job will go through, the agent's initials under each, and
   // a hand on the stages that wait for you (the reason is its title).
+  import Icon from './Icon.svelte';
   import { initials } from '../lib/jobs';
   let { rows }: { rows: PreviewRow[] } = $props();
 </script>
@@ -13,7 +14,7 @@
   <ol class="fpv" aria-label="Stages of this flow">
     {#each rows as r (r.id)}
       <li class="stc" title={r.wait ?? undefined}>
-        <span class="stp" class:now={r.wait}>{r.label}{#if r.wait}<span aria-hidden="true"> ✋</span><span class="sr-only"> (waits for you: {r.wait})</span>{/if}</span>
+        <span class="stp" class:now={r.wait}>{r.label}{#if r.wait}<span aria-hidden="true"> <Icon name="handSolid" size={12} solid /></span><span class="sr-only"> (waits for you: {r.wait})</span>{/if}</span>
         <i>{initials(r.agent)}</i>
       </li>
     {/each}
