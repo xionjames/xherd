@@ -7,6 +7,10 @@ export const ICONS: Record<string, string> = {
   /** Filled (draw with `solid`): the your-call band's mark. */
   handSolid: 'M7 13V6.25a1.25 1.25 0 0 1 2.5 0V13zM9.9 12V4.25a1.25 1.25 0 0 1 2.5 0V12zM12.8 12V5.25a1.25 1.25 0 0 1 2.5 0V12zM15.7 13V7.75a1.25 1.25 0 0 1 2.5 0V13zM7 11.5H18.2V15A6 6 0 0 1 12.2 21H12A6 6 0 0 1 7.4 18.8L3.9 14.9A1.4 1.4 0 0 1 5.9 12.9L7 14Z',
   hand: 'M8 13V6.5a1.5 1.5 0 0 1 3 0V12M11 11V5a1.5 1.5 0 0 1 3 0v6M14 11V6.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L3.5 15a1.5 1.5 0 0 1 2.4-1.8L8 15',
+  circle: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z',
+  stop: 'M8 8h8v8H8z',
+  alert: 'M12 6v8M12 18h.01',
+  help: 'M9.5 9.2a2.6 2.6 0 1 1 3.6 2.4c-.7.4-1.1.9-1.1 1.7M12 17.5h.01',
   chevron: 'M7 10l5 5 5-5',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   pause: 'M9 6v12M15 6v12',

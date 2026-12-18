@@ -50,10 +50,12 @@ export function visible(entries: JobAction[], showAll: boolean): { shown: JobAct
 }
 
 /** The dot of an entry: a mark and a word, never colour alone. */
-export interface ActionResult { icon: string; text: string; tone: 'ok' | 'fail' | 'run' | 'none' }
+export interface ActionResult { icon: string; text: string; tone: 'ok' | 'fail' | 'run' | 'gate' | 'none' }
+/** The SVG that draws each mark of `lastResult` (the character stays the text form). */
+export const MARK_ICON: Record<string, string> = { '?': 'help', '○': 'circle', '▶': 'play', '■': 'stop', '!': 'alert', '✓': 'check', '✗': 'x' };
 export function lastResult(a: JobAction): ActionResult {
   const l = a.last;
-  if (!l) return needsApproval(a) ? { icon: '?', text: 'Needs approval', tone: 'none' } : { icon: '○', text: 'Not run', tone: 'none' };
+  if (!l) return needsApproval(a) ? { icon: '?', text: 'Needs approval', tone: 'gate' } : { icon: '○', text: 'Not run', tone: 'none' };
   switch (l.state) {
     case 'running': return { icon: '▶', text: 'Running', tone: 'run' };
     case 'stopped': return { icon: '■', text: 'Stopped', tone: 'none' };

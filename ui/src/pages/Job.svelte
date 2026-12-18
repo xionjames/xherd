@@ -35,7 +35,7 @@
   import ActionPanel from '../panels/Action.svelte';
   import SaveActions from '../components/SaveActions.svelte';
   import CommitFirst from '../components/CommitFirst.svelte';
-  import { actionOfTab, defaultOpen, groups, headerMarks, headerText, lastResult, needsApproval, running, tabId as actionTab, visible, type GroupKind } from '../lib/actions';
+  import { actionOfTab, defaultOpen, groups, headerMarks, headerText, lastResult, MARK_ICON, tabId as actionTab, visible, type GroupKind } from '../lib/actions';
 
   let { agent }: { agent: Job } = $props();
   // Work log (spec §16.4): while this page is visible and focused, tell the
@@ -339,10 +339,9 @@
               {@const r = lastResult(a)}
               <a class="vtb act" class:on={actionSel === actionTab(a.def.id)} href={href(`/jobs/${agent.name}`, { s: actionTab(a.def.id) })}
                 aria-current={actionSel === actionTab(a.def.id) ? 'page' : undefined} onclick={() => (sheet = null)}>
-                <span class="ad {r.tone}" title={r.text}><span aria-hidden="true">{r.icon}</span><span class="sr">{r.text}</span></span>
+                <span class="ad {r.tone}" title={r.text}><span aria-hidden="true"><Icon name={MARK_ICON[r.icon] ?? 'circle'} size={14} /></span><span class="sr">{r.text}</span></span>
                 <span class="al">{a.def.label || a.def.id}</span>
                 {#if a.source === 'profile'}<span class="tc" title="From the repository profile">repo</span>{/if}
-                {#if needsApproval(a) && !running(a)}<span class="tc g" title="Needs your approval to run">?</span>{/if}
               </a>
             {/each}
             {#if list.hidden}

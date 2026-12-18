@@ -401,6 +401,8 @@ label.f.chk.top { align-items: flex-start; }
 .act .ad.ok { color: var(--live); }
 .act .ad.fail { color: var(--halt); }
 .act .ad.run { color: var(--live); }
+.act .ad.gate { color: var(--gate); }
+.act .ad .ic { vertical-align: middle; }
 .aall { align-self: flex-start; margin-left: 8px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 760px) {
