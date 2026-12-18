@@ -215,7 +215,7 @@
         <span class="lbl">{repoName(agent)} · {agent.flow ?? 'no flow'}</span>
         <TicketPill ticket={agent.ticket} />
       </div>
-      <h1 class="hname"><AgentDot {agent} />{agent.name}</h1>
+      <div class="hline"><h1 class="hname"><AgentDot {agent} />{agent.name}</h1><StatusPill {agent} /></div>
       <div class="hmeta">
         <div class="hfacts">
           {#if curAgent}
@@ -243,7 +243,7 @@
           {#if app.device}
             <!-- a device does not change model, autonomy or tools -->
           {:else if owned}
-            <button class="btn ghost" title="Set the model, autonomy or tools for this job only. The job then stops switching agents at each stage." onclick={() => (override = true)}>Override for this job</button>
+            <!-- "Override for this job" lives in the More menu -->
           {:else}
           {#if canModel}
             {#key agent.model}
@@ -268,7 +268,6 @@
       </div>
     </div>
     <div class="row">
-      <StatusPill {agent} />
       {#if agent.askHold}
         <button class="btn" title="End the session you started with Ask" onclick={() => act('finish', 'Could not finish')}><Icon name="pause" />Finish</button>
       {:else if agent.status === 'paused' || agent.status === 'parked' || agent.status === 'error' || agent.status === 'watching'}
@@ -296,6 +295,9 @@
           <div class="pop" role="menu">
             {#if canMarkDone(agent)}
               <button role="menuitem" class="btn ghost" title="This job has no pull request to merge: end it here" onclick={() => { menu = false; commitFirst?.before(() => act('mark-done', 'Could not mark it done')); }}>Mark done</button>
+            {/if}
+            {#if owned && !app.device}
+              <button role="menuitem" class="btn ghost" title="Set the model, autonomy or tools for this job only. The job then stops switching agents at each stage." onclick={() => { menu = false; override = true; }}>Override for this job…</button>
             {/if}
             {#if !hasAgents(agent)}
               <button role="menuitem" class="btn ghost" onclick={() => { menu = false; saveOpen = true; }}>Save as agent…</button>

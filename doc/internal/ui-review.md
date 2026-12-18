@@ -16,9 +16,9 @@ Done = fixed on branch `ui-polish-standards`. Open = proposal, not done.
 | F4 | Native `<select>`s keep the OS arrow and look different from the inputs, `Seg` and buttons beside them (Board, Time, Flows, agent form). | `app.css` `.x select` | Done: one chevron drawn from `--ink-3` |
 | F5 | Bare empty state: a sentence floating under a heading (Time "Per day", similar on Usage). | `.empty` | Done for `.stack > .empty` (dashed box). Open: give `.empty` an optional title and a next step ("Start a job") |
 | F6 | Two page caps in use: `mid` 1120px (Time, Usage, TODOs, Agent) and full width (Jobs, Board, Team, Settings). AGENTS.md says data pages use the full width, yet Time and Usage are data pages. | `PageHead width="mid"` | Open: decide. I would keep `mid` for Time/Usage (charts read badly at 1400px) and change the AGENTS.md wording instead |
-| F7 | Page-head height varies from 124px to 175px because some pages have a one-line sub and some two, and tabs add a row. The content start jumps when you move between nav items. | `.phead` | Open: cap `sub` at one line (`ellipsis`, full text in `title`) or give `.phead` a min-height |
-| F8 | The job page stacks band + header + override row + stepper before any content: about 420px of 900 at a gate. On mobile the first screen has no document. | `Job.svelte` | Open: move "Override for this job" into the `…` menu (it is rare); collapse meta to one line with a "details" toggle on mobile |
-| F9 | Native checkboxes on Board filters next to custom `Seg` controls. Accent-coloured but 16px squares of a different weight. | `Board.svelte` | Open: a `Seg`-style toggle chip, or keep (low value) |
+| F7 | Page-head height varies from 124px to 175px because some pages have a one-line sub and some two, and tabs add a row. The content start jumps when you move between nav items. | `.phead` | Done: `sub` is one line on wide screens (ellipsis, full text in `title`) |
+| F8 | The job page stacks band + header + override row + stepper before any content: about 420px of 900 at a gate. On mobile the first screen has no document. | `Job.svelte` | Done: "Override for this job…" moved into the `…` menu, status pill beside the name, tighter padding and stepper (−64px at a gate). Open: collapse the meta line on mobile |
+| F9 | Native checkboxes on Board filters next to custom `Seg` controls. Accent-coloured but 16px squares of a different weight. | `Board.svelte` | Done: filters are toggle chips (checked = wash + border + tick) |
 | F10 | Truncated or cropped strips give no hint that they scroll: the global nav on mobile ("Usa…") and the flow strip in Flows (the last card is cut). | `.gnav`, `.flw` | Open: edge fade mask on `overflow-x` strips |
 | F11 | Light theme was not reviewed in the shots (headless Chrome follows the system, which is dark). Token contrast was computed for both themes. | — | Open: re-shoot with `data-theme="light"` |
 
@@ -46,3 +46,12 @@ Demo-only, not UI bugs: the "Reconnecting to the daemon…" toast (the mock has 
 ## Method
 
 Headless Chrome (`--headless=new --window-size=1440,900 --virtual-time-budget=6000 --screenshot`) against `http://127.0.0.1:4811/#<route>`. Mobile: a one-line HTML page holding a 390×844 iframe (headless Chrome will not go below about 500px wide; a plain window shot there is cropped, not overflowing). Contrast: WCAG relative luminance on the token values.
+
+## Layout pass (second round)
+
+- Job page: header 64px shorter at a gate; no more third row for the override button.
+- Jobs: the "Group by" switch moved from a floating row into the table's own toolbar (with the job count and "Show all"); removes a 50px empty band.
+- Board: filters are toggle chips.
+- Inbox: on wide screens the list scrolls on its own and both panes stay in view.
+- Page heads: one-line subtitles, so the content starts at the same height on every page.
+- Left for later: Inbox copy says "coral" but the colour is ember orange; Settings and Team were reviewed and left as they are.

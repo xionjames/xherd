@@ -339,10 +339,11 @@ label.f.chk.top { align-items: flex-start; }
 }
 
 /* ---- agent hero ---- */
-.hero { padding: 20px var(--gut) 16px; display: flex; flex-direction: column; gap: 16px; background: var(--pen); border-bottom: 1px solid var(--fence); }
+.hero { padding: 14px var(--gut) 12px; display: flex; flex-direction: column; gap: 10px; background: var(--pen); border-bottom: 1px solid var(--fence); }
 .htop { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-start; }
-.hid { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 320px; }
-.hname { font: 600 22px var(--mono); display: flex; align-items: center; gap: 10px; margin: 0; overflow-wrap: anywhere; }
+.hid { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.hline { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.hname { font: 600 20px var(--mono); display: flex; align-items: center; gap: 10px; margin: 0; overflow-wrap: anywhere; }
 /* One line: the facts on the left, the controls pushed to the right (they wrap under the facts, still right-aligned). */
 .hmeta { font-size: 12px; color: var(--ink-3); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; }
 .hfacts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; min-width: 0; }
@@ -355,7 +356,7 @@ label.f.chk.top { align-items: flex-start; }
 @media (pointer: coarse) { .hero .hctl .hfield select, .hero .hctl .hfield input { height: 40px; font-size: 16px; } }
 .stepper { display: flex; align-items: center; gap: 4px 0; list-style: none; margin: 0; padding: 0; overflow-x: auto; scrollbar-width: none; }
 .stepper::-webkit-scrollbar { display: none; }
-.st { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 5px; border-radius: 17px; font-weight: 500; color: var(--ink-3); white-space: nowrap; }
+.st { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 5px; border-radius: 17px; font-weight: 500; color: var(--ink-3); white-space: nowrap; }
 .st i { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 11px; font-weight: 700; border: 1px solid var(--fence-strong); background: var(--pen); color: var(--ink-3); }
 .st.ok { color: var(--ink-2); }
 .st.ok i { background: var(--live-wash); border-color: transparent; color: var(--live); }
@@ -743,3 +744,23 @@ button.glabel:hover { color: var(--ink); }
   .x { padding-bottom: env(safe-area-inset-bottom); }
   .scrim .dlg, .pop { margin-bottom: env(safe-area-inset-bottom); }
 }
+
+/* ---- layout polish (ui-review.md) ---- */
+/* Jobs: the group switch lives in the table's own toolbar, not in a floating row above it */
+.jtool { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--fence-soft); font-size: 12px; }
+/* One-line page subtitle on wide screens: every page head has the same height */
+@media (min-width: 761px) { .phead .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+/* Inbox: the list scrolls on its own and the open item stays in view */
+@media (min-width: 1001px) {
+  .jcols.inbox { align-items: start; }
+  .jcols.inbox > .ibxl { max-height: calc(100vh - 170px); overflow-y: auto; position: sticky; top: 16px; }
+  .jcols.inbox > section:last-child { position: sticky; top: 16px; }
+}
+/* Board filters: toggle chips instead of bare checkboxes */
+.filters { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.filters label.f.chk { position: relative; height: 32px; padding: 0 12px; margin: 0; border: 1px solid var(--fence-strong); border-radius: 999px; background: var(--pen); color: var(--ink-2); font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.filters label.f.chk:hover { background: var(--pen-2); }
+.filters label.f.chk input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.filters label.f.chk:has(input:checked) { background: var(--accent-wash); border-color: var(--accent); color: var(--ink); font-weight: 600; }
+.filters label.f.chk:has(input:checked)::before { content: "\2713"; color: var(--accent); font-weight: 700; }
+.filters label.f.chk:has(input:focus-visible) { box-shadow: 0 0 0 3px var(--focus); }

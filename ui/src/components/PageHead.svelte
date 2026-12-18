@@ -19,6 +19,6 @@
     {@render meta?.()}
     {#if actions}<div class="pa">{@render actions()}</div>{/if}
   </div>
-  {#if typeof sub === 'string'}<p class="sub">{sub}</p>{:else if sub}<p class="sub">{@render sub()}</p>{/if}
+  {#if typeof sub === 'string'}<p class="sub" title={sub}>{sub}</p>{:else if sub}<p class="sub">{@render sub()}</p>{/if}
   {@render tabs?.()}
 </div>
