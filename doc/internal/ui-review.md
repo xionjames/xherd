@@ -55,3 +55,9 @@ Headless Chrome (`--headless=new --window-size=1440,900 --virtual-time-budget=60
 - Inbox: on wide screens the list scrolls on its own and both panes stay in view.
 - Page heads: one-line subtitles, so the content starts at the same height on every page.
 - Left for later: Inbox copy says "coral" but the colour is ember orange; Settings and Team were reviewed and left as they are.
+
+## Third pass
+
+- Permission asks on a phone: Allow, Always allow and Deny are one full-width, 44px row each (`WaitingCard`). The Inbox phone card styled every `.row` as a three-column grid, which is what squeezed the buttons.
+- Settings: inside a panel, fields flow into columns of at least 320px (one, two or three across by width). Rows, callouts and tables, and long fields (textareas, paths), span the full width. Toggles sort after the fields, one per row. The notification kinds are a 4-column checklist. Scoped to `.aview .secs`, so other pages' forms are untouched.
+- Not done: putting small panels side by side (a 2-column masonry of cards). It packs more but moves the save bar and the restart callout around; say if you want it.

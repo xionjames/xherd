@@ -764,3 +764,11 @@ button.glabel:hover { color: var(--ink); }
 .filters label.f.chk:has(input:checked) { background: var(--accent-wash); border-color: var(--accent); color: var(--ink); font-weight: 600; }
 .filters label.f.chk:has(input:checked)::before { content: "\2713"; color: var(--accent); font-weight: 700; }
 .filters label.f.chk:has(input:focus-visible) { box-shadow: 0 0 0 3px var(--focus); }
+
+/* Settings: a panel's fields flow into columns instead of each running the full width.
+   Anything that is not a field (rows, callouts, tables) and long fields (textarea, paths) span the row. */
+.aview .secs .cb { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px 28px; align-items: start; }
+.aview .secs .cb > :not(label.f):not(.tog) { grid-column: 1 / -1; }
+.aview .secs .cb > label.f:has(textarea), .aview .secs .cb > label.f:has(input.mono) { grid-column: 1 / -1; }
+.aview .secs .vlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 10px 24px; }
+.aview .secs .cb > .tog { order: 2; grid-column: 1 / -1; }
