@@ -368,6 +368,7 @@ const srv = http.createServer((q, r) => {
     }
     if ((m = k.match(/^\/plugins\/([^/]+)\/update$/))) return json(r, { ...pluginPreview('https://github.com/acme/xherd-' + m[1]), name: m[1], installed: { url: 'https://github.com/acme/xherd-' + m[1], sha: '3f2a9c1d0b7e4a5c8d9e1f2a3b4c5d6e7f8a9b0c', version: '0.2.0' }, manifestDiff: '--- a/xherd-plugin.json\n+++ b/xherd-plugin.json\n@@ -2,3 +2,3 @@\n-  "version": "0.2.0",\n+  "version": "0.3.0",\n' });
     if ((m = k.match(/^\/plugins\/([^/]+)$/)) && q.method === 'DELETE') return json(r, { name: m[1], forgot: false });
+    if ((m = k.match(/^\/flows\/[^/]+\/([^/]+)$/)) && !FLOWS[m[1]]) { r.statusCode = 404; return r.end('{}'); }
     if ((m = k.match(/^\/flows\/[^/]+\/([^/]+)$/))) return json(r, flowView(m[1]));
     if ((m = k.match(/^\/jobs\/([^/]+)\/docs$/))) return json(r, { docs: docsOf(jobById[m[1]] ?? {}) });
     if ((m = k.match(/^\/jobs\/([^/]+)\/file$/))) { const p = url.searchParams.get('path') ?? ''; const t = textOf(p); return json(r, { path: p, text: t, sha256: sha(t), reviewed: null }); }
