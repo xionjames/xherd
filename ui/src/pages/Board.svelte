@@ -8,6 +8,7 @@
   // `?agent=NAME&repo=NAME&needs=1&finished=1&upcoming=0|1&lanes=none|agent|agent-def|repo|flow`.
   // A flow with several implement-role stages (bugfix: Reproduce, Fix) shows
   // its task list once, in place of the first.
+  import Icon from '../components/Icon.svelte';
   import PageHead from '../components/PageHead.svelte';
   import Seg from '../components/Seg.svelte';
   import { app } from '../lib/store.svelte';
@@ -152,7 +153,7 @@
     <button class="btn sm fbtn" aria-expanded={filtersOpen} onclick={() => (filtersOpen = !filtersOpen)}>Filters{active ? ` (${active})` : ''}</button>
     <span class="fctl" class:open={filtersOpen}>
     <span class="filters">
-      <label class="f chk"><input type="checkbox" checked={needsOnly} onchange={(e) => go({ needs: e.currentTarget.checked ? '1' : undefined })} /> ✋ Needs you only</label>
+      <label class="f chk"><input type="checkbox" checked={needsOnly} onchange={(e) => go({ needs: e.currentTarget.checked ? '1' : undefined })} /> <Icon name="handSolid" size={12} solid /> Needs you only</label>
       <label class="f chk"><input type="checkbox" checked={upcoming} onchange={(e) => go({ upcoming: e.currentTarget.checked === (lanes === 'agent') ? undefined : e.currentTarget.checked ? '1' : '0' })} /> Upcoming stages</label>
       <label class="f chk"><input type="checkbox" checked={finished} onchange={(e) => go({ finished: e.currentTarget.checked ? '1' : undefined })} /> Finished</label>
     </span>
@@ -200,7 +201,7 @@
                   <a class="card tk" class:needs={c.needs} style:--hue={agentHue(c.agent.name)} href={href(`/jobs/${c.agent.name}`, { s: c.tab })}>
                     {#if lanes !== 'agent'}<span class="hint mono who">{c.agent.name}</span>{/if}
                     <span class="top"><b>{c.label}</b>{#if c.by}<span class="hint mono by">{c.by}</span>{/if}</span>
-                    {#if c.needs}<span class="hint">✋ {c.hint || 'needs you'}</span>{:else if c.hint}<span class="hint">{c.hint}</span>{/if}
+                    {#if c.needs}<span class="hint"><Icon name="handSolid" size={12} solid /> {c.hint || 'needs you'}</span>{:else if c.hint}<span class="hint">{c.hint}</span>{/if}
                   </a>
                 {:else if c.kind === 'task'}
                   {@const after = waitsOn(c.agent, c.task)}
@@ -209,14 +210,14 @@
                     <span>{c.task.title}</span>
                     {#if after.length}<span class="hint">after {after.join(', ')}</span>{/if}
                     {#if c.task.status === 'blocked'}<span class="hint">⛔ Blocked{c.task.blockedReason ? `: ${c.task.blockedReason}` : ''}</span>{/if}
-                    {#if c.needs}<span class="hint">✋ needs you</span>{/if}
+                    {#if c.needs}<span class="hint"><Icon name="handSolid" size={12} solid /> needs you</span>{/if}
                   </a>
                 {:else}
                   {@const t = c.todo}
                   <a class="card tk" class:needs={c.needs} href={href('/todos')}>
                     {#if !lane}<span class="hint">TODO</span>{/if}
                     <span>{t.title}</span>
-                    <span class="hint">{c.needs ? '✋ ' : ''}{t.status === 'done' ? `completed ${agoText(t.completedAt ?? t.due)}` : t.status === 'error' ? 'check failed' : t.status === 'checking' ? 'checking now…' : `${t.status === 'due' ? 'due' : t.condition ? 'next check' : 'scheduled'} ${when(t.due)}`}</span>
+                    <span class="hint">{#if c.needs}<Icon name="handSolid" size={12} solid /> {/if}{t.status === 'done' ? `completed ${agoText(t.completedAt ?? t.due)}` : t.status === 'error' ? 'check failed' : t.status === 'checking' ? 'checking now…' : `${t.status === 'due' ? 'due' : t.condition ? 'next check' : 'scheduled'} ${when(t.due)}`}</span>
                   </a>
                 {/if}
               {/each}
