@@ -27,6 +27,7 @@ use xherd_daemon::support::{
 use xherd_daemon::{ActionError, ContinueReq, Daemon, PermRequest, UserAction, hash_token};
 
 mod chat;
+mod proxy;
 mod term;
 mod ui;
 mod view;
