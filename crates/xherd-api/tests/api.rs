@@ -5730,3 +5730,143 @@ async fn provider_test_and_model_routes() {
         assert_eq!(call(local.clone(), req).await.0, StatusCode::UNAUTHORIZED);
     }
 }
+
+/// A container daemon (sandbox, the gateway is local) with job `proxy-job`
+/// live and holding the ports 41000..41009 (#192).
+async fn proxy_setup() -> (tempfile::TempDir, Daemon) {
+    let (dir, mut d, _a) = setup().await;
+    d.sandbox = true;
+    d.local_peers = Arc::new(vec!["172.17.0.1".parse().unwrap()]);
+    for (name, status, base) in [
+        ("proxy-job", Status::Running, Some(41000)),
+        ("proxy-idle", Status::Done, Some(41010)),
+        ("Proxy_Bad", Status::Running, Some(41020)),
+    ] {
+        let mut j = Job::new(name, 2);
+        j.status = status;
+        j.port_base = base;
+        d.create_job(j).await.unwrap();
+    }
+    (dir, d)
+}
+
+fn proxy_app(d: &Daemon, peer: [u8; 4]) -> axum::Router {
+    xherd_api::router(d.clone()).layer(MockConnectInfo(SocketAddr::from((peer, 5555))))
+}
+
+async fn proxy_code(app: axum::Router, req: axum::http::request::Builder) -> (StatusCode, Value) {
+    let (s, v) = call(app, req.body(Body::empty()).unwrap()).await;
+    (s, v["code"].clone())
+}
+
+#[tokio::test]
+async fn proxy_refuses_what_is_not_the_jobs_own_port() {
+    let (_dir, d) = proxy_setup().await;
+    let gw = || proxy_app(&d, [172, 17, 0, 1]);
+    let at = |host: &str| Request::get("/").header("host", host.to_string());
+    // The job's own block: allowed (nothing listens yet: 502).
+    for host in [
+        "41000-proxy-job.localhost:4740",
+        "41009-PROXY-job.localhost:4740",
+    ] {
+        let (s, c) = proxy_code(gw(), at(host)).await;
+        assert_eq!(
+            (s, c),
+            (StatusCode::BAD_GATEWAY, json!("port_unreachable")),
+            "{host}"
+        );
+    }
+    // Outside the block, the daemon's own ports, another job's, a job that is
+    // not live and an unknown job.
+    for host in [
+        "41010-proxy-job.localhost:4740",
+        "40999-proxy-job.localhost:4740",
+        "4740-proxy-job.localhost:4740",
+        "4741-proxy-job.localhost:4740",
+        "41010-proxy-idle.localhost:4740",
+        "41000-proxy-none.localhost:4740",
+    ] {
+        let (s, c) = proxy_code(gw(), at(host)).await;
+        assert_eq!(
+            (s, c),
+            (StatusCode::FORBIDDEN, json!("port_not_allowed")),
+            "{host}"
+        );
+    }
+    // A job whose name is not a valid label is never routed: its Host is no
+    // proxy Host at all, so it never reaches the port.
+    for host in [
+        "41020-proxy_bad.localhost:4740",
+        "41020-Proxy_Bad.localhost:4740",
+    ] {
+        let (s, c) = proxy_code(gw(), at(host)).await;
+        assert_ne!(s, StatusCode::BAD_GATEWAY, "{host}");
+        assert_ne!(c, json!("port_unreachable"), "{host}");
+    }
+}
+
+#[tokio::test]
+async fn proxy_needs_the_gateway_and_no_proxy_headers() {
+    let (_dir, d) = proxy_setup().await;
+    let host = "41000-proxy-job.localhost:4740";
+    let not_local = (StatusCode::FORBIDDEN, json!("not_local"));
+    // Loopback is where the agents are; other addresses are other computers.
+    for peer in [[127, 0, 0, 1], [192, 168, 1, 5]] {
+        let req = Request::get("/").header("host", host);
+        assert_eq!(proxy_code(proxy_app(&d, peer), req).await, not_local);
+    }
+    // A bearer token or a paired device proves nothing about the address.
+    let device = mint_token(&d.store, TOKEN_DEVICE, None, &[SCOPE_STEER], 1)
+        .await
+        .unwrap();
+    let req = Request::get("/")
+        .header("host", host)
+        .header("authorization", format!("Bearer {device}"));
+    assert_eq!(
+        proxy_code(proxy_app(&d, [192, 168, 1, 5]), req).await,
+        not_local
+    );
+    // A request that went through another proxy is refused even from the gateway.
+    for (name, value) in [
+        ("x-forwarded-for", "203.0.113.9"),
+        ("forwarded", "for=203.0.113.9"),
+        ("via", "1.1 proxy"),
+        ("tailscale-user-login", "a@b"),
+    ] {
+        let req = Request::get("/").header("host", host).header(name, value);
+        assert_eq!(
+            proxy_code(proxy_app(&d, [172, 17, 0, 1]), req).await,
+            not_local,
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn proxy_is_sandbox_only_and_gives_the_proxied_page_no_rights() {
+    let (_dir, d) = proxy_setup().await;
+    let host = "41000-proxy-job.localhost:4740";
+    // Without the sandbox the Host is just an unknown name for the normal routes.
+    let mut native = d.clone();
+    native.sandbox = false;
+    let req = Request::get("/api/v1/healthz").header("host", host);
+    let (s, _) = proxy_code(proxy_app(&native, [127, 0, 0, 1]), req).await;
+    assert_ne!(s, StatusCode::BAD_GATEWAY);
+    let (s, c) = proxy_code(
+        proxy_app(&native, [127, 0, 0, 1]),
+        Request::get("/").header("host", host),
+    )
+    .await;
+    assert_ne!((s, c), (StatusCode::FORBIDDEN, json!("port_not_allowed")));
+    // A page on the proxy origin calling the daemon's API by its own name and
+    // the same-origin Origin is refused, never answered (R4).
+    let req = Request::get("/api/v1/state")
+        .header("host", "127.0.0.1:4740")
+        .header("origin", "http://41000-proxy-job.localhost:4740");
+    let (s, _) = proxy_code(proxy_app(&d, [172, 17, 0, 1]), req).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // And through the proxy host, `/api` is the job's, not the daemon's.
+    let req = Request::get("/api/v1/state").header("host", host);
+    let (s, c) = proxy_code(proxy_app(&d, [172, 17, 0, 1]), req).await;
+    assert_eq!((s, c), (StatusCode::BAD_GATEWAY, json!("port_unreachable")));
+}
