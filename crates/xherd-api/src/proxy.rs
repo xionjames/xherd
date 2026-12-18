@@ -1,10 +1,16 @@
 //! Host-routed port proxy (#192, sandbox only): a page opened at
 //! `http://<port>-<job>.localhost:<daemon port>/` reaches the job's own port.
 
+use std::sync::OnceLock;
+
+use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
 use xherd_core::new::check_name;
 use xherd_daemon::supervisor::PORT_BLOCK;
 use xherd_daemon::{Daemon, UserAction};
@@ -14,12 +20,12 @@ use crate::{ApiError, proxy_local};
 /// Runs before every route when `sandbox` is on. A `Host` that is not
 /// `<port>-<job>.localhost` goes on to the normal routes (R5); one that is
 /// goes through the address check (R2) and the job's own port block (R3),
-/// never past them to a route.
+/// then is forwarded to the port (R1); it never reaches a route.
 pub(crate) async fn middleware(State(d): State<Daemon>, req: Request, next: Next) -> Response {
     let Some((port, name)) = parse_host(req.headers()) else {
         return next.run(req).await;
     };
-    let (mut parts, _body) = req.into_parts();
+    let (mut parts, body) = req.into_parts();
     if !proxy_local(&mut parts, &d).await {
         return refuse(StatusCode::FORBIDDEN, "not_local", "not a local request");
     }
@@ -40,11 +46,99 @@ pub(crate) async fn middleware(State(d): State<Daemon>, req: Request, next: Next
             "that port is not one of this job's ports",
         );
     }
+    forward(parts, body, port).await
+}
+
+fn unreachable() -> Response {
     refuse(
         StatusCode::BAD_GATEWAY,
         "port_unreachable",
         "nothing answers on that port",
     )
+}
+
+/// Headers that describe one connection, not the message (RFC 9110 §7.6.1).
+const HOP_BY_HOP: [&str; 8] = [
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
+
+/// Removes the hop-by-hop headers, and the ones the `Connection` header names.
+fn strip_hop_by_hop(headers: &mut HeaderMap) {
+    let named: Vec<HeaderName> = headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .filter_map(|n| HeaderName::from_bytes(n.trim().as_bytes()).ok())
+        .collect();
+    for n in named {
+        headers.remove(n);
+    }
+    for n in HOP_BY_HOP {
+        headers.remove(n);
+    }
+}
+
+/// Sends the request to `localhost:<port>` (R1; the connector tries `::1` and
+/// `127.0.0.1` in turn, so a service on either address answers) and streams the answer back.
+/// The browser's credentials never go on (R4): the page behind the port is
+/// not xherd and must not get the UI's cookie or token.
+async fn forward(mut parts: axum::http::request::Parts, body: Body, port: u16) -> Response {
+    static CLIENT: OnceLock<Client<HttpConnector, Body>> = OnceLock::new();
+    let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
+    let Ok(uri) = format!("http://localhost:{port}{path}").parse::<Uri>() else {
+        return unreachable();
+    };
+    strip_hop_by_hop(&mut parts.headers);
+    parts.headers.remove(header::COOKIE);
+    parts.headers.remove(header::AUTHORIZATION);
+    parts.headers.insert(
+        header::HOST,
+        HeaderValue::from_str(&format!("127.0.0.1:{port}")).expect("a host is a header value"),
+    );
+    parts.uri = uri;
+    // No idle pool: a dev server that restarts must not leave dead connections.
+    let client = CLIENT.get_or_init(|| {
+        Client::builder(TokioExecutor::new())
+            .pool_max_idle_per_host(0)
+            .build_http()
+    });
+    let Ok(res) = client.request(Request::from_parts(parts, body)).await else {
+        return unreachable();
+    };
+    let (mut head, body) = res.into_parts();
+    strip_hop_by_hop(&mut head.headers);
+    drop_cookie_domains(&mut head.headers);
+    Response::from_parts(head, Body::new(body))
+}
+
+/// A cookie with `Domain=` would leak to the sibling `<port>-<job>.localhost`
+/// origins; without it the cookie belongs to this origin only.
+fn drop_cookie_domains(headers: &mut HeaderMap) {
+    let cookies: Vec<HeaderValue> = headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .cloned()
+        .collect();
+    headers.remove(header::SET_COOKIE);
+    for c in cookies {
+        let cleaned = c.to_str().ok().map(|s| {
+            s.split(';')
+                .filter(|a| !a.trim_start().to_ascii_lowercase().starts_with("domain="))
+                .collect::<Vec<_>>()
+                .join(";")
+        });
+        if let Some(v) = cleaned.and_then(|s| HeaderValue::from_str(&s).ok()) {
+            headers.append(header::SET_COOKIE, v);
+        }
+    }
 }
 
 fn refuse(status: StatusCode, code: &str, message: &str) -> Response {

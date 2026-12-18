@@ -5870,3 +5870,103 @@ async fn proxy_is_sandbox_only_and_gives_the_proxied_page_no_rights() {
     let (s, c) = proxy_code(proxy_app(&d, [172, 17, 0, 1]), req).await;
     assert_eq!((s, c), (StatusCode::BAD_GATEWAY, json!("port_unreachable")));
 }
+
+/// A one-request HTTP server on a free loopback port: answers with a cookie
+/// that has a `Domain` and sends back the raw request it got.
+async fn proxy_backend() -> (u16, tokio::sync::oneshot::Receiver<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 1024];
+        loop {
+            let n = s.read(&mut buf).await.unwrap();
+            got.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&got).to_string();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let want = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                if body.len() >= want {
+                    break;
+                }
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        s.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\nSet-Cookie: a=b; Domain=localhost; Path=/\r\nSet-Cookie: c=d; HttpOnly\r\n\r\nhello",
+        )
+        .await
+        .unwrap();
+        tx.send(String::from_utf8_lossy(&got).to_string()).ok();
+    });
+    (port, rx)
+}
+
+#[tokio::test]
+async fn proxy_forwards_http_without_credentials() {
+    let (_dir, d) = proxy_setup().await;
+    let (port, seen) = proxy_backend().await;
+    let mut j = Job::new("proxy-live", 3);
+    j.status = Status::Running;
+    j.port_base = Some(port);
+    d.create_job(j).await.unwrap();
+    let req = Request::post("/path/x?q=1&r=2")
+        .header("host", format!("{port}-proxy-live.localhost:4740"))
+        .header("cookie", "xherd_session=secret")
+        .header("authorization", "Bearer secret")
+        .header("x-custom", "kept")
+        .body(Body::from("payload"))
+        .unwrap();
+    let res = proxy_app(&d, [172, 17, 0, 1]).oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let cookies: Vec<_> = res
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect();
+    assert_eq!(cookies, ["a=b; Path=/", "c=d; HttpOnly"]);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], b"hello");
+    let raw = seen.await.unwrap();
+    assert!(
+        raw.starts_with("POST /path/x?q=1&r=2 HTTP/1.1\r\n"),
+        "{raw}"
+    );
+    let low = raw.to_ascii_lowercase();
+    assert!(
+        low.contains(&format!("host: 127.0.0.1:{port}\r\n")),
+        "{raw}"
+    );
+    assert!(low.contains("x-custom: kept\r\n"), "{raw}");
+    assert!(low.ends_with("\r\n\r\npayload"), "{raw}");
+    assert!(!low.contains("cookie"), "{raw}");
+    assert!(!low.contains("authorization"), "{raw}");
+    assert!(!low.contains("secret"), "{raw}");
+}
+
+#[tokio::test]
+async fn proxy_answers_502_for_a_closed_port() {
+    let (_dir, d) = proxy_setup().await;
+    // A port in the job's block with nothing listening on it.
+    let req = Request::get("/")
+        .header("host", "41005-proxy-job.localhost:4740")
+        .body(Body::empty())
+        .unwrap();
+    let res = proxy_app(&d, [172, 17, 0, 1]).oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["code"], json!("port_unreachable"));
+}
