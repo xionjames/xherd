@@ -5970,3 +5970,50 @@ async fn proxy_answers_502_for_a_closed_port() {
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["code"], json!("port_unreachable"));
 }
+
+#[tokio::test]
+async fn proxy_websocket_is_forwarded_both_ways() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let (_dir, mut d) = proxy_setup().await;
+    d.local_peers = Arc::new(vec!["127.0.0.1".parse().unwrap()]);
+    // An echo server in the job's block.
+    let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let backend = echo.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (s, _) = echo.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+        while let Some(Ok(m)) = ws.next().await {
+            if m.is_text() {
+                ws.send(m).await.unwrap();
+            }
+        }
+    });
+    let mut j = Job::new("proxy-ws", 4);
+    j.status = Status::Running;
+    j.port_base = Some(backend);
+    d.create_job(j).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(xherd_api::serve(
+        d.clone(),
+        listener,
+        std::future::pending(),
+    ));
+    let req = format!("ws://{backend}-proxy-ws.localhost:{port}/sock")
+        .into_client_request()
+        .unwrap();
+    let stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let (mut ws, res) = tokio_tungstenite::client_async(req, stream).await.unwrap();
+    assert_eq!(res.status(), StatusCode::SWITCHING_PROTOCOLS);
+    ws.send(Message::text("ping")).await.unwrap();
+    let m = tokio::time::timeout(Duration::from_secs(5), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(m.to_text().unwrap(), "ping");
+}

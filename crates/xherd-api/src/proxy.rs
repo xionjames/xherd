@@ -8,9 +8,10 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use hyper::upgrade::OnUpgrade;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use xherd_core::new::check_name;
 use xherd_daemon::supervisor::PORT_BLOCK;
 use xherd_daemon::{Daemon, UserAction};
@@ -96,7 +97,18 @@ async fn forward(mut parts: axum::http::request::Parts, body: Body, port: u16) -
     let Ok(uri) = format!("http://localhost:{port}{path}").parse::<Uri>() else {
         return unreachable();
     };
+    // An upgrade (WebSocket) keeps its two hop-by-hop headers (R1).
+    let upgrade = upgrade_header(&parts.headers);
+    let client_side = upgrade
+        .as_ref()
+        .and_then(|_| parts.extensions.remove::<OnUpgrade>());
     strip_hop_by_hop(&mut parts.headers);
+    if let Some(u) = &upgrade {
+        parts
+            .headers
+            .insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
+        parts.headers.insert(header::UPGRADE, u.clone());
+    }
     parts.headers.remove(header::COOKIE);
     parts.headers.remove(header::AUTHORIZATION);
     parts.headers.insert(
@@ -110,13 +122,45 @@ async fn forward(mut parts: axum::http::request::Parts, body: Body, port: u16) -
             .pool_max_idle_per_host(0)
             .build_http()
     });
-    let Ok(res) = client.request(Request::from_parts(parts, body)).await else {
+    let Ok(mut res) = client.request(Request::from_parts(parts, body)).await else {
         return unreachable();
     };
+    if res.status() == StatusCode::SWITCHING_PROTOCOLS
+        && let Some(client_side) = client_side
+        && let Some(backend_side) = res.extensions_mut().remove::<OnUpgrade>()
+    {
+        let upgrade = res.headers().get(header::UPGRADE).cloned();
+        let (mut head, _) = res.into_parts();
+        strip_hop_by_hop(&mut head.headers);
+        head.headers
+            .insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
+        if let Some(u) = upgrade {
+            head.headers.insert(header::UPGRADE, u);
+        }
+        tokio::spawn(async move {
+            if let (Ok(c), Ok(b)) = (client_side.await, backend_side.await) {
+                let _ =
+                    tokio::io::copy_bidirectional(&mut TokioIo::new(c), &mut TokioIo::new(b)).await;
+            }
+        });
+        return Response::from_parts(head, Body::empty());
+    }
     let (mut head, body) = res.into_parts();
     strip_hop_by_hop(&mut head.headers);
     drop_cookie_domains(&mut head.headers);
     Response::from_parts(head, Body::new(body))
+}
+
+/// The `Upgrade` value of a request that asks for one (`Connection: upgrade`).
+fn upgrade_header(headers: &HeaderMap) -> Option<HeaderValue> {
+    let asks = headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|t| t.trim().eq_ignore_ascii_case("upgrade"));
+    asks.then(|| headers.get(header::UPGRADE).cloned())
+        .flatten()
 }
 
 /// A cookie with `Domain=` would leak to the sibling `<port>-<job>.localhost`

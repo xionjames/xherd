@@ -2605,6 +2605,7 @@ dependencies = [
  "axum",
  "futures-util",
  "http-body-util",
+ "hyper",
  "hyper-util",
  "rust-embed",
  "serde",
