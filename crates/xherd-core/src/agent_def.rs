@@ -114,6 +114,14 @@ pub struct JobAgent {
     pub runtime: String,
     #[serde(default)]
     pub fell_back: bool,
+    /// The agent's `fallbackRuntime` when the job was created: where the job
+    /// moves when `runtime` hits its usage limit (R4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_runtime: Option<String>,
+    /// The agent's `models` when the job was created: the model for the
+    /// fallback runtime comes from here (R4).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub models: BTreeMap<String, String>,
     /// The values the job resolved for this agent at creation (request >
     /// agent > settings, under the profile's ceilings); `launch` is the
     /// runtime's argv with them.
@@ -183,6 +191,8 @@ impl AgentDef {
             version: self.version,
             runtime: self.runtime.clone(),
             fell_back: false,
+            fallback_runtime: self.fallback_runtime.clone(),
+            models: self.models.clone(),
             autonomy: None,
             permission_mode: None,
             model: None,
@@ -467,6 +477,22 @@ mod tests {
         d.fallback_runtime = Some("  ".into());
         check(&mut d).unwrap();
         assert_eq!(d.fallback_runtime, None);
+    }
+
+    #[test]
+    fn a_snapshot_keeps_the_fallback_runtime_and_models_and_old_ones_have_none() {
+        let mut d = def();
+        d.fallback_runtime = Some("opencode".into());
+        d.models.insert("opencode".into(), "m1".into());
+        let snap = d.snapshot();
+        assert_eq!(snap.fallback_runtime.as_deref(), Some("opencode"));
+        assert_eq!(snap.models.get("opencode").map(String::as_str), Some("m1"));
+        let back: JobAgent = serde_json::from_value(serde_json::to_value(&snap).unwrap()).unwrap();
+        assert_eq!(back, snap);
+        let old: JobAgent =
+            serde_json::from_str(r#"{"id":"a","name":"a","version":1,"runtime":"claude-code"}"#)
+                .unwrap();
+        assert!(old.fallback_runtime.is_none() && old.models.is_empty());
     }
 
     #[test]

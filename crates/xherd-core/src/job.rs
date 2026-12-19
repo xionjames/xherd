@@ -375,6 +375,14 @@ pub struct Job {
     /// the job page offers to add one or to finish locally.
     #[serde(default, skip_serializing_if = "is_false")]
     pub no_origin: bool,
+    /// The job moved to its agent's fallback runtime because the first one
+    /// hit its usage limit (R4); set once, never cleared (R5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_move: Option<crate::limit::LimitMove>,
+    /// The job is paused until a runtime's usage limit resets (R6); cleared on
+    /// resume or cancel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_wait: Option<crate::limit::LimitWait>,
     /// Why the job's `mcpTools` were not written to its runtime (the runtime
     /// cannot take them), shown on the job page and `xherd ls` (issue #292,
     /// R5). Set and cleared by the actor.
@@ -495,6 +503,8 @@ impl Job {
             actions_card_dismissed: false,
             port_base: None,
             no_origin: false,
+            limit_move: None,
+            limit_wait: None,
             mcp_warning: None,
             waiting: Vec::new(),
             background_tasks: 0,
@@ -719,6 +729,30 @@ mod tests {
     }
 
     #[test]
+    fn limit_fields_are_camel_case_and_absent_from_old_jobs() {
+        let mut j = Job::new("j", 1);
+        let v = serde_json::to_value(&j).unwrap();
+        assert!(v.get("limitMove").is_none() && v.get("limitWait").is_none());
+        j.limit_move = Some(crate::limit::LimitMove {
+            from: "claude-code".into(),
+            to: "opencode".into(),
+            at: 5,
+        });
+        j.limit_wait = Some(crate::limit::LimitWait {
+            runtime: "opencode".into(),
+            retry_at: 9,
+            reset_from_banner: true,
+        });
+        let v = serde_json::to_value(&j).unwrap();
+        assert_eq!(v["limitMove"]["to"], "opencode");
+        assert_eq!(v["limitWait"]["retryAt"], 9);
+        assert_eq!(v["limitWait"]["resetFromBanner"], true);
+        let back: Job = serde_json::from_value(v).unwrap();
+        assert_eq!(back.limit_move, j.limit_move);
+        assert_eq!(back.limit_wait, j.limit_wait);
+    }
+
+    #[test]
     fn a_job_stored_with_one_agent_reads_as_that_agent_for_every_stage() {
         let def = crate::agent_def::JobAgent {
             id: "a1".into(),
@@ -726,6 +760,8 @@ mod tests {
             version: 3,
             runtime: String::new(),
             fell_back: false,
+            fallback_runtime: None,
+            models: BTreeMap::new(),
             autonomy: None,
             permission_mode: None,
             model: None,
