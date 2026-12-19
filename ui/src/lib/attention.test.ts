@@ -6,7 +6,7 @@ const fake = vi.hoisted(() => {
 });
 vi.mock('./store.svelte', () => fake);
 vi.mock('./api', () => ({ get: async () => ({}) }));
-import { approvalHref, attention, attentionCount, type AutoApproval } from './attention.svelte';
+import { approvalHref, attention, attentionCount, tabTitle, type AutoApproval } from './attention.svelte';
 
 const item = (gate: string, files: string[] = []): AutoApproval => ({ jobId: 'a', at: 1, gate, files, seen: false });
 
@@ -42,5 +42,12 @@ describe('approvalHref (R3)', () => {
   });
   it('a docs gate without files opens the Spec tab', () => {
     expect(approvalHref(item('spec'), 'cache')).toBe('#/jobs/cache?s=spec');
+  });
+});
+
+describe('tabTitle', () => {
+  it('shows the count only when something needs you', () => {
+    expect(tabTitle(0)).toBe('xherd');
+    expect(tabTitle(3)).toBe('(3) xherd');
   });
 });

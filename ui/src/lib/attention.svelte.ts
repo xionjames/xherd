@@ -34,6 +34,9 @@ export const unseenApprovals = () => (attention.reviews ?? []).filter((i) => !i.
 /** The bar's count: agents waiting for you and due TODOs, not approvals (R1). */
 export const attentionCount = () => waitingAgents().length + dueTodos().length;
 
+/** The browser tab's title: "(2) xherd" while something needs you. */
+export const tabTitle = (count: number) => (count > 0 ? `(${count}) xherd` : 'xherd');
+
 /** Where an approved item leads (R3): a docs gate opens the Spec tab on its
  *  first document, a commit gate (`commit C03`) the Changes tab on that commit. */
 export function approvalHref(item: AutoApproval, agentName: string): string {
