@@ -695,6 +695,190 @@ async fn limit_retry_survives_a_restart() {
     );
 }
 
+/// A daemon with `limitFallback` set for claude-code (`on`).
+async fn limit_daemon(on: bool) -> T {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path());
+    let mut cfg = xherd_core::config::Config {
+        max_concurrent_jobs: 4,
+        ..Default::default()
+    };
+    cfg.limit_fallback.insert("claude-code".into(), on);
+    paths.ensure().unwrap();
+    cfg.save(&paths.config()).unwrap();
+    let drv = Arc::new(FakeDriver::default());
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    let o = Options::new(drv.clone(), clock.clone());
+    let d = Daemon::start(paths, o).await.unwrap();
+    T {
+        _dir: dir,
+        d,
+        drv,
+        clock,
+    }
+}
+
+/// A job on claude-code whose agent falls back to `fallback`, in a git
+/// worktree of its own (the switch writes the new runtime's hook file there).
+fn switch_job(name: &str, fallback: &str, models: Value, repo: &std::path::Path) -> Job {
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let mut a = agent(name, 1);
+    a.workdir = Some(repo.to_string_lossy().into_owned());
+    a.runtime = Some("claude-code".into());
+    let snap: xherd_core::agent_def::JobAgent = serde_json::from_value(json!({
+        "id": "a1", "name": "a1", "version": 1, "runtime": "claude-code",
+        "fallbackRuntime": fallback, "models": models,
+    }))
+    .unwrap();
+    a.set_agent(snap);
+    a
+}
+
+fn start_calls(t: &T) -> Vec<String> {
+    t.drv
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("start "))
+        .collect()
+}
+
+/// #280 T08: a limit on a runtime with `limitFallback` on moves the job to the
+/// agent's fallback runtime in a fresh session: the runtime, the launch (with
+/// `models[to]`), the hook file and `limitMove` change; one notice, no banner.
+#[tokio::test]
+async fn limit_switch_launches_the_fallback() {
+    let t = limit_daemon(true).await;
+    let repo = tempfile::tempdir().unwrap();
+    let a =
+        t.d.create_job(switch_job(
+            "LS-1",
+            "opencode",
+            json!({"opencode": "anthropic/test-model"}),
+            repo.path(),
+        ))
+        .await
+        .unwrap();
+    wait_status(&t.d, "LS-1", Status::Running).await;
+    assert_eq!(start_calls(&t).len(), 1);
+    let mut rx = t.d.hub.subscribe();
+
+    *t.drv.screen.lock().unwrap() = "✻ Working…\n5-hour limit reached ∙ resets 3pm".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    for _ in 0..200 {
+        if start_calls(&t).len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let calls = start_calls(&t);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[1].contains("opencode"), "{calls:?}");
+    assert!(
+        calls[1].contains("--model anthropic/test-model"),
+        "{calls:?}"
+    );
+    wait_status(&t.d, "LS-1", Status::Running).await;
+
+    let shown = t.d.action("LS-1", UserAction::Get).await.unwrap();
+    assert_eq!(shown.runtime.as_deref(), Some("opencode"));
+    assert_eq!(shown.agent().unwrap().runtime, "opencode");
+    assert_eq!(shown.model.as_deref(), Some("anthropic/test-model"));
+    let m = shown.limit_move.expect("the move is recorded");
+    assert_eq!(
+        (m.from.as_str(), m.to.as_str()),
+        ("claude-code", "opencode")
+    );
+    assert!(shown.limit_wait.is_none());
+    assert!(
+        repo.path().join(".opencode/plugin/xherd.js").exists(),
+        "the fallback's hook file is written"
+    );
+
+    let kinds: Vec<String> =
+        t.d.store
+            .events(&a.id, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.kind)
+            .collect();
+    assert!(kinds.iter().any(|k| k == "limit-reached"), "{kinds:?}");
+    assert!(kinds.iter().any(|k| k == "limit-switched"), "{kinds:?}");
+    let mut notes = Vec::new();
+    while let Ok(c) = rx.try_recv() {
+        if let xherd_daemon::support::Change::Notify { kind, text, .. } = c {
+            notes.push((kind, text));
+        }
+    }
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(!notes[0].1.contains("5-hour"), "{notes:?}");
+}
+
+/// A limit on the fallback runtime pauses and waits: a job moves once (R5).
+#[tokio::test]
+async fn limit_switch_second_limit_waits_without_a_second_switch() {
+    let t = limit_daemon(true).await;
+    let repo = tempfile::tempdir().unwrap();
+    t.d.create_job(switch_job("LS-2", "opencode", json!({}), repo.path()))
+        .await
+        .unwrap();
+    wait_status(&t.d, "LS-2", Status::Running).await;
+    *t.drv.screen.lock().unwrap() = "5-hour limit reached ∙ resets 3pm".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    for _ in 0..200 {
+        if start_calls(&t).len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    wait_status(&t.d, "LS-2", Status::Running).await;
+
+    *t.drv.screen.lock().unwrap() = "Error: usage limit reached".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    wait_status(&t.d, "LS-2", Status::Paused).await;
+    let shown = t.d.action("LS-2", UserAction::Get).await.unwrap();
+    assert_eq!(shown.runtime.as_deref(), Some("opencode"));
+    assert_eq!(shown.limit_wait.unwrap().runtime, "opencode");
+    assert!(shown.limit_move.is_some());
+    assert_eq!(start_calls(&t).len(), 2);
+}
+
+/// Setting off, no fallback, an unusable fallback runtime or a failed write
+/// all fall through to the wait (R4, R6): the job stays on its runtime.
+#[tokio::test]
+async fn limit_switch_unusable_cases_fall_through_to_the_wait() {
+    for (on, fallback, name) in [
+        (false, "opencode", "LS-3"),       // setting off
+        (true, "no-such-runtime", "LS-4"), // not an installed runtime
+        (true, "opencode", "LS-5"),        // the hook file cannot be written
+    ] {
+        let t = limit_daemon(on).await;
+        let repo = tempfile::tempdir().unwrap();
+        let mut job = switch_job(name, fallback, json!({}), repo.path());
+        if name == "LS-5" {
+            job.workdir = Some(repo.path().join("missing").to_string_lossy().into_owned());
+        }
+        t.d.create_job(job).await.unwrap();
+        wait_status(&t.d, name, Status::Running).await;
+        *t.drv.screen.lock().unwrap() = "5-hour limit reached ∙ resets 3pm".into();
+        t.d.sup.tick(TickKind::ScreenScan);
+        wait_status(&t.d, name, Status::Paused).await;
+        let shown = t.d.action(name, UserAction::Get).await.unwrap();
+        assert_eq!(shown.runtime.as_deref(), Some("claude-code"), "{name}");
+        assert!(shown.limit_move.is_none(), "{name}");
+        assert_eq!(shown.limit_wait.unwrap().runtime, "claude-code", "{name}");
+    }
+}
+
 /// A stopped agent's screen is its own text about the work, not a banner.
 #[tokio::test]
 async fn a_stopped_agents_screen_is_not_scanned_for_limits() {

@@ -913,7 +913,7 @@ impl Daemon {
         )
     }
 
-    async fn write_hook_files(
+    pub(crate) async fn write_hook_files(
         &self,
         git: &Git,
         a: &Job,

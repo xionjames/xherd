@@ -515,7 +515,10 @@ impl Daemon {
             })
             .collect::<Vec<_>>();
         let (config, secrets, plugins) = (Arc::new(config), Arc::new(secrets), Arc::new(plugins));
+        let (limit_tx, mut limit_rx) =
+            tokio::sync::mpsc::unbounded_channel::<actor::LimitSwitchReq>();
         let env = actor::Env {
+            limit_switch: limit_tx,
             providers: providers::ProviderEnv::new(
                 &paths,
                 &config,
@@ -642,6 +645,12 @@ impl Daemon {
         }
         d.ensure_runtimes();
         notifier::spawn(d.clone());
+        let switcher = d.clone();
+        tokio::spawn(async move {
+            while let Some(r) = limit_rx.recv().await {
+                let _ = r.reply.send(switcher.limit_switch(&r.job, &r.to).await);
+            }
+        });
         if let Some(iv) = opts.scheduler {
             scheduler::spawn(d.clone(), iv);
         }
@@ -945,6 +954,65 @@ impl Daemon {
                 Err(e)
             }
         }
+    }
+
+    /// Ready the fallback runtime `to` for a job that hit its limit (#280 R4):
+    /// the launch line with `models[to]` under the job's mode (the profile's
+    /// ceiling is already in it), the runtime's hook file and the agent's
+    /// skills. Refused when `to` is not a usable terminal runtime or any write
+    /// fails; the job then waits. Runs here, not in the actor, like `set_origin`.
+    pub(crate) async fn limit_switch(
+        &self,
+        job: &Job,
+        to: &str,
+    ) -> Result<actor::LimitSwitchReady, ActionError> {
+        let not_allowed = |m: &str| action_error("not_allowed", m.to_string());
+        if job.driver == xherd_core::job::Driver::Acp {
+            return Err(not_allowed("an ACP job has no terminal runtime to move to"));
+        }
+        let agent = job.agent();
+        if agent.map_or(&job.provider, |a| &a.provider).is_some() {
+            return Err(not_allowed(
+                "a job with a model provider stays on its runtime",
+            ));
+        }
+        let rt = self.runtime_terminal(to)?;
+        let workdir = std::path::PathBuf::from(
+            job.workdir
+                .as_deref()
+                .ok_or_else(|| not_allowed("the job has no worktree"))?,
+        );
+        let model = create::clean_model(agent.and_then(|a| a.models.get(to)).map(String::as_str))?;
+        let launch = create::mode_launch(
+            &rt,
+            job.permission_mode.unwrap_or_default(),
+            model.as_deref(),
+            self.sandbox,
+        )?;
+        let mut moved = job.clone();
+        moved.runtime = Some(to.to_string());
+        let pack = job.pack.as_deref().and_then(|p| self.packs.get(p));
+        self.write_hook_files(&xherd_git::Git::new("git"), &moved, &workdir, &rt, pack, to)
+            .await?;
+        // Skills: the old runtime's copies go, the agent's are copied for the new.
+        let from = job
+            .runtime
+            .as_deref()
+            .unwrap_or(xherd_flow::approve::DEFAULT_RUNTIME);
+        let mut skills = Vec::new();
+        if let Some(a) = agent {
+            if let Ok(old) = self.runtime_terminal(from) {
+                crate::skills::remove(&workdir, old.skills.as_ref(), &a.skills).await;
+            }
+            let wanted: Vec<(String, Option<String>)> =
+                a.skills.iter().map(|s| (s.name.clone(), None)).collect();
+            skills = self.install_skills(&workdir, to, &rt, &wanted).await?;
+        }
+        Ok(actor::LimitSwitchReady {
+            launch,
+            model,
+            skills,
+        })
     }
 
     /// Move a quick job to the feature flow (R6, R7, R8). The feature stages'
