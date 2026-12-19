@@ -48,12 +48,13 @@
   const broken = $derived(app.state?.brokenPlugins ?? []);
 
   type Form = Record<string, string | boolean>;
-  const FIELDS = ['maxConcurrentJobs', 'pauseTimeoutSec', 'workspace', 'eventRetentionDays', 'idleAlertMinutes', 'gateParkMinutes', 'freshSessions', 'autonomy', 'permissionMode', 'defaultRuntime', 'maxAutoApprovalsInRow', 'ntfyServer', 'ntfyTopic', 'mutedNotifications', 'desktopNotifications', 'suggestAgents', 'uploadMaxBytes', 'uploadMaxJobBytes', 'uploadMaxFiles', 'pluginCatalogs', 'trustedHosts'];
+  const FIELDS = ['maxConcurrentJobs', 'pauseTimeoutSec', 'workspace', 'eventRetentionDays', 'idleAlertMinutes', 'gateParkMinutes', 'freshSessions', 'autonomy', 'permissionMode', 'defaultRuntime', 'limitFallback', 'limitRetryMinutes', 'maxAutoApprovalsInRow', 'ntfyServer', 'ntfyTopic', 'mutedNotifications', 'desktopNotifications', 'suggestAgents', 'uploadMaxBytes', 'uploadMaxJobBytes', 'uploadMaxFiles', 'pluginCatalogs', 'trustedHosts'];
   // Upload sizes are shown in MiB and stored in bytes (R3a).
   const MIB = ['uploadMaxBytes', 'uploadMaxJobBytes'];
   // GitHub is always a catalogue source: the form lists only the other ones, and save puts `github` first again.
   const shown = (c: Record<string, unknown>, k: string): string | boolean =>
     k === 'pluginCatalogs' ? ((c[k] as string[] | undefined) ?? []).filter((s) => s !== 'github').join('\n')
+    : k === 'limitFallback' ? Object.entries((c[k] ?? {}) as Record<string, boolean>).filter(([, on]) => on).map(([r]) => r).sort().join(',')
     : typeof c[k] === 'boolean' ? (c[k] as boolean) : Array.isArray(c[k]) ? (c[k] as string[]).join('\n') : MIB.includes(k) && c[k] != null ? String(Number(c[k]) / 1048576) : String(c[k] ?? '');
   let form = $state<Form>({});
   const KINDS: [string, string][] = [['gate', 'A gate needs your approval'], ['waiting', 'A chat permission request or question waits'], ['blocked', 'A job is blocked'], ['idle', 'A job went idle'], ['delivery', 'A message was not acknowledged'], ['error', 'An agent failed'], ['recovery', 'An agent was recovered'], ['budget', 'Token budget'], ['limit', 'A limit was reached'], ['pr', 'Pull request news'], ['pr-comments', 'New PR comments'], ['todo', 'A TODO came due'], ['suggestion', 'Save a job\'s setup as an agent'], ['outside-commit', 'A commit was made outside xherd']];
@@ -62,6 +63,12 @@
     const next = new Set(muted);
     if (on) next.delete(k); else next.add(k);
     form.mutedNotifications = [...next].sort().join(',');
+  }
+  const fallbackOn = $derived(new Set(String(form.limitFallback ?? '').split(',').filter(Boolean)));
+  function toggleFallback(r: string, on: boolean) {
+    const next = new Set(fallbackOn);
+    if (on) next.add(r); else next.delete(r);
+    form.limitFallback = [...next].sort().join(',');
   }
   let saving = $state(false);
   let ready = $state(false);
@@ -85,7 +92,7 @@
   async function save() {
     saving = true;
     const body: Record<string, unknown> = {};
-    for (const k of changed) body[k] = typeof form[k] === 'boolean' ? form[k] : k === 'mutedNotifications' ? String(form[k]).split(',').filter(Boolean) : k === 'pluginCatalogs' ? ['github', ...String(form[k]).split('\n').map((l) => l.trim()).filter((l) => l && l !== 'github')] : k === 'trustedHosts' ? String(form[k]).split('\n').map((l) => l.trim()).filter(Boolean) : k === 'workspace' || k === 'autonomy' || k === 'permissionMode' || k === 'defaultRuntime' || k === 'ntfyServer' || k === 'ntfyTopic' ? form[k] : MIB.includes(k) ? Math.round(Number(form[k]) * 1048576) : Number(form[k]);
+    for (const k of changed) body[k] = typeof form[k] === 'boolean' ? form[k] : k === 'mutedNotifications' ? String(form[k]).split(',').filter(Boolean) : k === 'pluginCatalogs' ? ['github', ...String(form[k]).split('\n').map((l) => l.trim()).filter((l) => l && l !== 'github')] : k === 'limitFallback' ? Object.fromEntries(String(form[k]).split(',').filter(Boolean).map((r) => [r, true])) : k === 'trustedHosts' ? String(form[k]).split('\n').map((l) => l.trim()).filter(Boolean) : k === 'workspace' || k === 'autonomy' || k === 'permissionMode' || k === 'defaultRuntime' || k === 'ntfyServer' || k === 'ntfyTopic' ? form[k] : MIB.includes(k) ? Math.round(Number(form[k]) * 1048576) : Number(form[k]);
     try {
       setup.config = await put<ConfigView>('/config', body);
       fill(setup.config);
@@ -244,6 +251,15 @@
         <label class="f">Tool permissions of new agents
           <select bind:value={form.permissionMode}>{#each modes(!!app.state?.sandbox) as m (m)}<option value={m}>{m}</option>{/each}</select>
           <span class="hint">{MODE_HINT[(form.permissionMode as PermissionMode) ?? 'edits']} A repo profile or the New agent form can choose another; each agent can change it.</span></label>
+      </Panel>
+      <Panel title="Usage limit" hint="What happens when a runtime reports that its usage limit is reached.">
+        {#each runtimes(app.state?.plugins) as r (r.name)}
+          <label class="f chk"><input type="checkbox" checked={fallbackOn.has(r.name)} onchange={(e) => toggleFallback(r.name, e.currentTarget.checked)} />
+            Move {runtimeLabel(r)} jobs to the agent's fallback runtime</label>
+        {/each}
+        <span class="hint">Off: the job pauses and tries again later. A job moves once, and only when its agent names a fallback runtime that is switched on. A job with a model provider or on ACP always pauses.</span>
+        <label class="f">Minutes to wait when no reset time is shown
+          <span class="unit"><input type="number" min="1" max="1440" bind:value={form.limitRetryMinutes} /><span>min</span></span></label>
       </Panel>
     </div>
   {:else if tab === 'notifications'}

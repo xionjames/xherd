@@ -25,6 +25,7 @@
   import { continueJob, get, post } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
   import { MODE_HINT, modes } from '../lib/modes';
+  import { limitMovedText, limitWaitText } from '../lib/limit';
   import ModelInput from '../components/ModelInput.svelte';
   import { canChooseModel, validModel } from '../lib/models';
   import NoOrigin from '../components/NoOrigin.svelte';
@@ -206,6 +207,17 @@
 {#if agent.lowered?.length}
   <Callout tone="info">{#each agent.lowered as l (l.field)}<div>
     {l.field === 'autonomy' ? 'Autonomy' : 'Tool permissions'} was lowered from <b>{l.from}</b> to <b>{l.to}</b> by the repository profile <b>{l.profile}</b> ("at most").</div>{/each}</Callout>
+{/if}
+{#if agent.limitWait}
+  <Callout tone="info">
+    <div class="row">
+      <span>{limitWaitText(agent.limitWait)}</span>
+      <button class="btn" onclick={() => act('resume', 'Could not resume')}>Resume now</button>
+      <button class="btn" onclick={() => act('cancel-wait', 'Could not cancel the wait')}>Cancel wait</button>
+    </div>
+  </Callout>
+{:else if agent.limitMove}
+  <Callout tone="info">{limitMovedText(agent.limitMove)}</Callout>
 {/if}
 
 <header class="hero">

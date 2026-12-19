@@ -188,8 +188,16 @@ export interface AgentView extends AgentDef {
   tokensToday: number;
 }
 
+/** The job moved to its agent's fallback runtime at a usage limit (#280). */
+export interface LimitMove { from: string; to: string; at: number }
+
+/** The job is paused until a runtime's usage limit resets (#280); `resetFromBanner` false = the configured wait. */
+export interface LimitWait { runtime: string; retryAt: number; resetFromBanner?: boolean }
+
 export interface Job {
   id: string;
+  limitMove?: LimitMove;
+  limitWait?: LimitWait;
   /** Lowercase slug: what the UI shows, the tmux session and worktree folder. */
   name: string;
   ticket?: Ticket;
