@@ -7,12 +7,13 @@
   import { route, href } from '../lib/router.svelte';
   import { failingRequired } from '../lib/setup.svelte';
   import { app } from '../lib/store.svelte';
-  import { watchAttention, attentionCount } from '../lib/attention.svelte';
+  import { watchAttention, attentionCount, tabTitle } from '../lib/attention.svelte';
   import { keys } from '../lib/shortcuts.svelte';
   let { blocked = false }: { blocked?: boolean } = $props();
   const failing = $derived(failingRequired().length);
   const attn = $derived(attentionCount());
   $effect(() => { if (!blocked) watchAttention(); });
+  $effect(() => { document.title = tabTitle(attn); });
   const onInbox = $derived(route.path === '/inbox');
   const onTeam = $derived(['/agents', '/flows', '/skills'].some((p) => route.path === p || route.path.startsWith(`${p}/`)));
 </script>
