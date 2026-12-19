@@ -624,6 +624,11 @@ pub struct ActorSettings {
     /// Host names a local proxy serves xherd under (`trustedHosts`, #230);
     /// only values `normalize_host` accepts.
     pub trusted_hosts: Vec<String>,
+    /// Runtimes that switch to their fallback at a usage limit
+    /// (`limitFallback`, #280) and the wait without a reset time
+    /// (`limitRetryMinutes`).
+    pub limit_fallback: std::collections::BTreeMap<String, bool>,
+    pub limit_retry_minutes: u64,
 }
 
 impl ActorSettings {
@@ -656,6 +661,8 @@ impl ActorSettings {
             job_actions: c.job_actions,
             max_actions_per_job: c.max_actions_per_job,
             permission_wait: Duration::from_secs(c.permission_wait_sec),
+            limit_fallback: c.limit_fallback.clone(),
+            limit_retry_minutes: c.limit_retry_minutes,
             trusted_hosts: c
                 .trusted_hosts
                 .iter()
@@ -722,6 +729,34 @@ pub(crate) fn with_git_token(
         h.ctx.secrets.insert("token".into(), t.into());
     }
     Arc::new(h)
+}
+
+/// The daemon's offset from UTC in seconds, from `date +%z` (`+0530`); 0 when
+/// it cannot be read. Clock times in a limit banner are local (#280).
+async fn local_utc_offset_secs() -> i64 {
+    let out = xherd_core::exec::run(
+        xherd_core::exec::Cmd::new(["date", "+%z"]).timeout(Duration::from_secs(5)),
+    )
+    .await;
+    out.ok()
+        .and_then(|o| parse_utc_offset(o.stdout_str().trim()))
+        .unwrap_or(0)
+}
+
+fn parse_utc_offset(z: &str) -> Option<i64> {
+    let (sign, digits) = match z.as_bytes().first()? {
+        b'+' => (1, &z[1..]),
+        b'-' => (-1, &z[1..]),
+        _ => return None,
+    };
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (h, m) = (
+        digits[..2].parse::<i64>().ok()?,
+        digits[2..].parse::<i64>().ok()?,
+    );
+    Some(sign * (h * 3600 + m * 60))
 }
 
 /// The host name of the worktree's `origin` remote.
@@ -809,6 +844,8 @@ impl Default for ActorSettings {
             max_actions_per_job: 12,
             permission_wait: Duration::from_secs(900),
             trusted_hosts: Vec::new(),
+            limit_fallback: Default::default(),
+            limit_retry_minutes: 30,
         }
     }
 }
@@ -6488,6 +6525,93 @@ impl Actor {
         };
     }
 
+    /// A running job whose screen shows its runtime's usage-limit banner
+    /// pauses until the limit should be over (#280 R2, R6): at the banner's
+    /// reset time, else after `limitRetryMinutes`. Only a running agent is
+    /// scanned (a stopped one's screen is its own text), and a job already
+    /// waiting is not handled again. The switch to a fallback runtime is T08:
+    /// until then `fallback_usable` is false. Returns whether it paused.
+    async fn limit_screen_seen(&mut self, screen: &str) -> bool {
+        use xherd_core::limit::{Action, Facts, ResetFormat, decide, scan};
+        use xherd_plugin::runtime::LimitResetFormat;
+        if self.job.status != Status::Running || self.job.limit_wait.is_some() {
+            return false;
+        }
+        let Some(t) = self.runtime_kit().and_then(|k| k.terminal.as_ref()) else {
+            return false;
+        };
+        let patterns = t.limit_patterns.clone();
+        let reset = t.limit_reset.as_ref().map(|r| {
+            let f = match r.format {
+                LimitResetFormat::Clock12 => ResetFormat::Clock12,
+                LimitResetFormat::Clock24 => ResetFormat::Clock24,
+                LimitResetFormat::Epoch => ResetFormat::Epoch,
+                LimitResetFormat::Duration => ResetFormat::Duration,
+            };
+            (r.pattern.clone(), f)
+        });
+        let now = self.now();
+        let reset = reset.as_ref().map(|(p, f)| (p.as_str(), *f));
+        // The local offset costs a process: ask only once a banner is there.
+        if scan(&patterns, reset, screen, now, 0).is_none() {
+            return false;
+        }
+        let offset = local_utc_offset_secs().await;
+        let Some(hit) = scan(&patterns, reset, screen, now, offset) else {
+            return false;
+        };
+        let runtime = self.runtime_name().to_string();
+        let s = self.env.settings.get();
+        let facts = Facts {
+            runtime: &runtime,
+            fallback_on: s.limit_fallback.get(&runtime).copied().unwrap_or(false),
+            moved: self.job.limit_move.is_some(),
+            fallback: self.job.agent().and_then(|a| a.fallback_runtime.as_deref()),
+            fallback_usable: false,
+            reset_at: hit.reset_at,
+            after_resume: false,
+            retry_minutes: s.limit_retry_minutes,
+            now,
+        };
+        let Action::Wait {
+            retry_at,
+            from_banner,
+        } = decide(&facts)
+        else {
+            return false;
+        };
+        let before = self.job.status;
+        self.end_session().await;
+        self.job.fire(Trigger::Pause, now);
+        self.job.limit_wait = Some(xherd_core::limit::LimitWait {
+            runtime: runtime.clone(),
+            retry_at,
+            reset_from_banner: from_banner,
+        });
+        self.log(
+            None,
+            "limit-reached",
+            Some(json!({"runtime": runtime, "line": hit.line, "resetAt": hit.reset_at})),
+        )
+        .await;
+        self.log(
+            None,
+            "limit-waiting",
+            Some(json!({"runtime": runtime, "retryAt": retry_at, "resetFromBanner": from_banner})),
+        )
+        .await;
+        let minutes = ((retry_at - now).max(0) + 59_999) / 60_000;
+        self.notify(
+            "limit",
+            format!(
+                "{} paused: {runtime} hit its usage limit; it tries again in about {minutes} min",
+                self.job.name
+            ),
+        );
+        self.commit(before).await;
+        true
+    }
+
     /// The agent's runtime plugin (agents from before the choice: Claude Code).
     fn runtime_name(&self) -> &str {
         self.job
@@ -6908,6 +7032,9 @@ impl Actor {
                 }
             }
             WorkResult::Screen(screen) => {
+                if self.limit_screen_seen(&screen).await {
+                    return;
+                }
                 // Only a running agent can be stuck on a failing command; a
                 // stopped one's screen is its own text about the work.
                 let scan = self.job.status == Status::Running || self.auth_screen_block;
@@ -7132,6 +7259,21 @@ fn agent_pane_argv(path: Option<&str>, argv: Vec<String>) -> Vec<String> {
 /// the pack says so with `memoryNote` (R14a), whatever its name.
 fn needs_memory_note(pack: Option<&Pack>) -> bool {
     pack.is_some_and(|p| p.memory_note == xherd_flow::MemoryNote::Required)
+}
+
+#[cfg(test)]
+mod utc_offset_tests {
+    use super::parse_utc_offset;
+
+    #[test]
+    fn date_z_output_is_read() {
+        assert_eq!(parse_utc_offset("+0000"), Some(0));
+        assert_eq!(parse_utc_offset("+0530"), Some(19_800));
+        assert_eq!(parse_utc_offset("-0800"), Some(-28_800));
+        for bad in ["", "0100", "+01", "+01:00", "+0a00"] {
+            assert_eq!(parse_utc_offset(bad), None, "{bad}");
+        }
+    }
 }
 
 #[cfg(test)]
