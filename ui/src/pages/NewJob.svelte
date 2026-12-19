@@ -8,7 +8,7 @@
   import { upsertJob, app } from '../lib/store.svelte';
   import { go, href, route } from '../lib/router.svelte';
   import { showError } from '../lib/errors.svelte';
-  import type { FlowInfo, Job, FlowView, TicketFound } from '../lib/types';
+  import type { FlowInfo, Job, FlowView, TicketFound, TicketPreview } from '../lib/types';
   import { stageLabel } from '../lib/flow';
   import PageHead from '../components/PageHead.svelte';
   import Panel from '../components/Panel.svelte';
@@ -139,6 +139,11 @@
     try {
       const d = await post<TicketFound>('/tickets/resolve', repo.data && !isProject ? { ticket: want, repo: repo.data.path } : { ticket: want });
       if (tk.input === want) { tk.data = d; useTicketRepo(d.repo); useTicketName(d.key ?? ''); }
+      // The title, when a tracker reads it, completes the name; no title keeps the key alone.
+      if (d.tracker && d.key) {
+        const p = await post<TicketPreview>('/tickets/preview', repo.data && !isProject ? { ticket: want, repo: repo.data.path } : { ticket: want }).catch(() => null);
+        if (p?.title && tk.input === want) useTicketName(d.key, p.title);
+      }
     } catch (e) {
       if (tk.input === want) tk.error = e instanceof Error ? e.message : String(e);
     }
@@ -157,8 +162,8 @@
   // The name the ticket's key gives fills the field until the user types
   // their own (R2a); `nameFilled` is what we put there last ('' = nothing).
   let nameFilled = $state('');
-  function useTicketName(key: string) {
-    const n = nextName({ name: f.name, filled: nameFilled, key, agent: !!agent });
+  function useTicketName(key: string, title?: string) {
+    const n = nextName({ name: f.name, filled: nameFilled, key, agent: !!agent, title });
     f.name = n.name;
     nameFilled = n.filled;
   }
