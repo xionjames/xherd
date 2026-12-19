@@ -2295,6 +2295,36 @@ async fn a_prose_verify_is_refused_when_tasks_sync_not_after_approval() {
 }
 
 #[tokio::test]
+async fn a_cargo_test_with_two_filters_is_refused_when_tasks_sync() {
+    let t = setup().await;
+    let tasks = t.wt.path().join(".xherd/spec/tasks.md");
+    // cargo test takes one filter before `--`: the second one is a usage error.
+    std::fs::write(
+        &tasks,
+        "## T01: filters\n- verify: `cargo test -p xherd-core job agent_def`\n",
+    )
+    .unwrap();
+    let e = xap(&t, "c1", "tasks.sync", json!({})).await.unwrap_err();
+    assert_eq!(e.code, "verify_invalid");
+    assert!(
+        e.message
+            .contains("cargo test -p xherd-core -- job agent_def"),
+        "the hint gives the corrected command: {}",
+        e.message
+    );
+    assert!(get(&t).await.tasks.is_empty(), "nothing was synced");
+
+    // Filters after `--`, or a single filter, are valid cargo usage.
+    std::fs::write(
+        &tasks,
+        "## T01: after\n- verify: `cargo test -p xherd-core -- job agent_def`\n## T02: one\n- verify: `cargo test -p xherd-core job`\n",
+    )
+    .unwrap();
+    xap(&t, "c2", "tasks.sync", json!({})).await.unwrap();
+    assert_eq!(get(&t).await.tasks.len(), 2);
+}
+
+#[tokio::test]
 async fn a_verify_that_is_not_a_command_gets_a_hint() {
     let t = setup().await;
     // Parses as a shell command, but there is no such program (prose, in practice).
