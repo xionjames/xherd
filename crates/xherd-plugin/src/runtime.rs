@@ -86,6 +86,36 @@ pub struct Terminal {
     /// job's `mcpTools` and a job that has some gets a warning (R5).
     #[serde(default)]
     pub mcp_allow: Option<McpAllow>,
+    /// Regexes that mean the provider's usage limit is reached, matched
+    /// against the tail of the live pane (#280, R1). Checked at load.
+    #[serde(default)]
+    pub limit_patterns: Vec<String>,
+    /// How to read the reset time from the banner (#280, R1).
+    #[serde(default)]
+    pub limit_reset: Option<LimitReset>,
+}
+
+/// `data.terminal.limitReset`: the first capture group of `pattern` is read
+/// as `format`; a closed set, so a manifest never runs code.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LimitReset {
+    pub pattern: String,
+    pub format: LimitResetFormat,
+}
+
+/// What the captured reset text means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LimitResetFormat {
+    /// `3pm`, `3:30 pm`.
+    Clock12,
+    /// `15:30`.
+    Clock24,
+    /// Seconds since the epoch.
+    Epoch,
+    /// `2h 15m`.
+    Duration,
 }
 
 /// `data.terminal.mcpAllow`.
@@ -945,6 +975,34 @@ impl Terminal {
         if let Some(s) = &t.skills {
             s.check().map_err(|e| format!("runtime {}: {e}", m.name))?;
         }
+        for p in &t.limit_patterns {
+            if p.is_empty() || p.len() > 200 {
+                return Err(format!(
+                    "runtime {}: limitPatterns: a pattern must be 1 to 200 characters",
+                    m.name
+                ));
+            }
+            regex::Regex::new(p).map_err(|e| {
+                format!(
+                    "runtime {}: limitPatterns: {p:?} is not a regex: {e}",
+                    m.name
+                )
+            })?;
+        }
+        if let Some(r) = &t.limit_reset {
+            let re = regex::Regex::new(&r.pattern).map_err(|e| {
+                format!(
+                    "runtime {}: limitReset: {:?} is not a regex: {e}",
+                    m.name, r.pattern
+                )
+            })?;
+            if re.captures_len() < 2 {
+                return Err(format!(
+                    "runtime {}: limitReset: the pattern needs a capture group",
+                    m.name
+                ));
+            }
+        }
         if !t.prompt_args.is_empty()
             && t.prompt_args
                 .iter()
@@ -1282,6 +1340,50 @@ mod tests {
         assert!(Terminal::of(&m).unwrap_err().contains("edits is required"));
         set(&mut m, json!({"ask": ["-a"], "edits": ["-e"]}));
         assert!(Terminal::of(&m).is_ok());
+    }
+
+    #[test]
+    fn limit_patterns_are_checked_at_load() {
+        let mut m = crate::builtins()
+            .into_iter()
+            .find(|m| m.name == "claude-code")
+            .unwrap();
+        let set = |m: &mut Manifest, k: &str, v: Value| m.data.get_mut("terminal").unwrap()[k] = v;
+        set(&mut m, "limitPatterns", json!(["limit (reached"]));
+        assert!(Terminal::of(&m).unwrap_err().contains("limitPatterns"));
+        set(&mut m, "limitPatterns", json!([""]));
+        assert!(Terminal::of(&m).unwrap_err().contains("limitPatterns"));
+        set(&mut m, "limitPatterns", json!(["limit reached"]));
+        assert_eq!(
+            Terminal::of(&m).unwrap().limit_patterns,
+            ["limit reached".to_string()]
+        );
+        set(
+            &mut m,
+            "limitReset",
+            json!({"pattern": "resets (", "format": "clock12"}),
+        );
+        assert!(Terminal::of(&m).unwrap_err().contains("limitReset"));
+        set(
+            &mut m,
+            "limitReset",
+            json!({"pattern": "resets at", "format": "clock12"}),
+        );
+        assert!(Terminal::of(&m).unwrap_err().contains("capture group"));
+        set(
+            &mut m,
+            "limitReset",
+            json!({"pattern": "resets (\\d+)", "format": "sundial"}),
+        );
+        assert!(Terminal::of(&m).is_err());
+        for f in ["clock12", "clock24", "epoch", "duration"] {
+            set(
+                &mut m,
+                "limitReset",
+                json!({"pattern": "resets (\\d+)", "format": f}),
+            );
+            assert!(Terminal::of(&m).is_ok(), "{f}");
+        }
     }
 
     #[test]
