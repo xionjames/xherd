@@ -6,6 +6,8 @@
   "description": "The OpenAI Codex CLI in a tmux session (terminal driver).",
   "data": {
     "terminal": {
+      "limitPatterns": ["(?i)you.?ve hit your usage limit"],
+      "limitReset": {"pattern": "(?i)try again at (\\d{1,2}:\\d{2} ?[ap]m)", "format": "clock12"},
       "launch": [
         "codex",
         "--dangerously-bypass-hook-trust"

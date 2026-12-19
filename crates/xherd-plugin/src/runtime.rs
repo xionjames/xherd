@@ -1386,6 +1386,57 @@ mod tests {
         }
     }
 
+    /// A banner per runtime matches, normal output does not, and the reset
+    /// time is read (#280, R1). Banner texts: claude-code prints
+    /// "5-hour limit reached ∙ resets 3pm" and "Claude usage limit reached.
+    /// Your limit will reset at 3pm (Zone)"; codex's binary carries
+    /// "You've hit your usage limit … try again at <time>". opencode has no
+    /// banner of its own (the provider's error is shown), so its patterns are
+    /// generic and unverified against a live limit.
+    #[test]
+    fn builtin_limit_banners_match() {
+        use xherd_core::limit::{ResetFormat, scan};
+        const NOW: i64 = 1_700_000_000_000;
+        let reads = |name: &str, screen: &str| {
+            let m = crate::builtins()
+                .into_iter()
+                .find(|m| m.name == name)
+                .unwrap();
+            let t = Terminal::of(&m).unwrap();
+            let reset = t.limit_reset.as_ref().map(|r| {
+                let f = match r.format {
+                    LimitResetFormat::Clock12 => ResetFormat::Clock12,
+                    LimitResetFormat::Clock24 => ResetFormat::Clock24,
+                    LimitResetFormat::Epoch => ResetFormat::Epoch,
+                    LimitResetFormat::Duration => ResetFormat::Duration,
+                };
+                (r.pattern.as_str(), f)
+            });
+            scan(&t.limit_patterns, reset, screen, NOW, 0)
+        };
+        let normal = "● Done. cargo test: 12 passed\n> next step\n  Rate limiting is implemented in src/rl.rs";
+        for name in ["claude-code", "codex", "opencode"] {
+            assert!(reads(name, normal).is_none(), "{name}");
+        }
+        for screen in [
+            "  5-hour limit reached ∙ resets 3pm\n",
+            "Claude usage limit reached. Your limit will reset at 3pm (Europe/Madrid).",
+            "  Weekly limit reached ∙ resets Dec 24, 3pm",
+        ] {
+            assert!(reads("claude-code", screen).is_some(), "{screen}");
+        }
+        let hit = reads("claude-code", "5-hour limit reached ∙ resets 3pm").unwrap();
+        assert!(hit.reset_at.is_some());
+        let hit = reads(
+            "codex",
+            "■ You've hit your usage limit. Upgrade to Pro, or try again at 3:42 PM.",
+        )
+        .unwrap();
+        assert!(hit.reset_at.is_some());
+        assert!(reads("codex", "You've hit your usage limit.").is_some());
+        assert!(reads("opencode", "Error: usage limit reached for this plan").is_some());
+    }
+
     #[test]
     fn builtin_claude_code() {
         let t = claude();

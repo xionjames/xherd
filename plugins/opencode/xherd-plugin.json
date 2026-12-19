@@ -6,6 +6,7 @@
   "description": "The opencode CLI in a tmux session (terminal driver), or driven over ACP (`opencode acp`).",
   "data": {
     "terminal": {
+      "limitPatterns": ["(?i)usage limit (?:has been )?reached","(?i)you (?:have )?(?:hit|reached) your [a-z0-9 -]{0,30}limit"],
       "launch": [
         "sh",
         "-c",
