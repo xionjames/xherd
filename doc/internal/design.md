@@ -408,6 +408,7 @@ As a **pack** (level 2): a `parse` command reads its per-spec task index JSON in
 | Devices and access | `POST /pair`, `GET/DELETE /devices…`, `GET/PUT /lan`, `POST /token/rotate`, `GET /ca.pem` |
 | Admin | `POST /admin/drain`, `POST /admin/resume-drained`, `GET/POST /backups`, `GET /security/check`, `GET /worklog`, `GET /usage` |
 | WebSockets | `GET /ws` (state stream), `GET /ws/term/:id` (terminal), `GET /ws/acp/:id` (transcript, post-v1) |
+| Job port proxy (container only, R-614) | Not a route: a middleware in `xherd-api` (`proxy.rs`) answers any request whose `Host` is `<port>-<job>.localhost[:port]` before the routes, with `403 not_local`, `403 port_not_allowed` or `502 port_unreachable` (`{error, message}`); other hosts go on unchanged |
 | Static | `/`, `/assets/*`; `/code/*` proxy to openvscode-server |
 
 Errors are `{error, code}` with an HTTP status; request bodies are validated strictly (no type coercion); body limit 5 MB.
@@ -497,6 +498,7 @@ Native installs keep one user: the 0600 files are a guardrail, not a boundary, a
 | File events for host-side edits | Linux bind mounts deliver inotify; on macOS engines this varies (**verify**). XAP makes file events non-critical; a 5 s mtime poll of `.xherd/` covers the rest. |
 | macOS bind-mount I/O speed | Acceptable for most repos; `workspaceMode: volume` for heavy ones. |
 | Jobs interfering (ports, caches) | `XHERD_PORT_BASE` blocks of 10; content-addressed caches are safe to share; no Docker-in-Docker in v1. |
+| A job's dev server unreachable from the host (only 4740 is published) | Port proxy (R-614): each port of a live job's block is its own origin `http://<port>-<job>.localhost:4740/` (Chrome resolves `*.localhost` to loopback). The middleware (`proxy.rs`, layer added in `router` only when `d.sandbox`) checks the address (`proxy_local`: `local_peers`, no proxy headers, no `Host`/`Origin` test because the proxied page sends its own), then the job and its block, then forwards with hyper-util's legacy client to `localhost:<port>` (`::1` then `127.0.0.1`, `Host: 127.0.0.1:<port>`, no idle pool), streaming both ways; WebSocket upgrades are copied with `copy_bidirectional`; `Cookie`, `Authorization` and hop-by-hop headers are dropped, `Domain=` is removed from `Set-Cookie`. The UI helper `lib/portLinks.ts` (`proxyUrl`) rewrites loopback links in `TermView` and `ChatView`. Alternatives dropped: publishing a port range in compose, a `/p/<port>/` path on the UI origin (shared cookies and absolute asset paths), a listener per job. |
 | Coding-agent CLI logins | Done once through the Welcome screen (each CLI's login in a web terminal); kept in `xherd-home`. |
 | Notifications from a headless container | Browser notifications, Web Push to installed apps (`push.rs`: RFC 8291 `aes128gcm` with `ring`, VAPID JWT, `ureq` to the browser vendors' services only; table `push_subscriptions` with the creating token, swept by `push_live` before each send and on `revoked()`; key in `secrets.json` → `push` → `vapidPkcs8`), ntfy, later the desktop app. |
 | Engine differences | `xherd docker doctor` (spec R-606). |
@@ -792,6 +794,7 @@ Tick an item when it is done (tests green on the milestone branch); tick the mil
   - [x] Job actions (#193, branch `193-dynamic-job-actions`; §5.1, R-609…R-613): `xherd action add|rm|ls|log`, one tmux session per action with approval by command hash, ports kept while an action runs, output logs, repo-profile actions and the Save card, job menu groups, action page, Herd and ⌘K marks, CLI `actions|run|stop|attach --action`, config `jobActions`/`maxActionsPerJob`. Not checked with a real runtime
   - [x] Actions found without asking (branch `action-discovery`): commands detected in the repository's files at creation, a required action check in each flow's first step, and the job page's *Draft a profile* suggestion (§5.1). Not checked with a real runtime
   - [x] File drop and paste (#192, §5.2, R-708): uploads to `.xherd/uploads/` through the runner, path links in the terminal download files
+  - [x] Job port proxy (#192, §8.5, R-614): host-routed `<port>-<job>.localhost` proxy in the container for HTTP and WebSocket, limited to a live job's port block and to local peers; links in the terminal and chat are rewritten (`lib/portLinks.ts`). Chrome; not tried in Safari
   - [x] Keyboard shortcuts (#265): global key handler, shortcuts overlay, hint mode (`lib/shortcuts.ts`, `lib/hints.ts`, `components/Shortcuts.svelte`)
   - [ ] Phones
     - [x] Part 1 (#230, R-672): remote access behind a local HTTPS proxy: `trustedHosts`, proxied-request authentication (user token to a session cookie), failure limiter, session routes, sign-in screen, Settings field, `xherd user-token`, `doc/user/remote.md`
