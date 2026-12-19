@@ -19,6 +19,8 @@ Files are written atomically. Keys this version does not know are kept when savi
 | `eventRetentionDays` | `90` | Events older than this are pruned daily (≥ 1) |
 | `idleAlertMinutes` | `15` | Notify when a job has been idle this long; `0` = off |
 | `gateParkMinutes` | `30` | A gate waiting this long parks the job (frees its slot, stays in *Needs you*); `0` = never |
+| `limitFallback` | `{}` | Runtime plugin → `true`: when that runtime's usage limit is reached, move the job to the agent's `fallbackRuntime` (once per job). Off (absent) means pause and retry. Edited in Settings → General → Usage limit |
+| `limitRetryMinutes` | `30` | Minutes a job paused by a limit waits before it resumes when the banner gives no reset time, and the least it waits after a limit resume; live |
 | `freshSessions` | `true` | Each approved gate starts a new runtime session; `memory.md` carries over |
 | `mutedNotifications` | `[]` | Notification kinds (`gate`, `blocked`, `idle`, `delivery`, `error`, `recovery`, `budget`, `limit`, `pr`, `pr-comments`, `todo`, `suggestion`, `outside-commit`, `waiting`) that are not sent anywhere. Applies at once |
 | `desktopNotifications` | `false` | The daemon also shows system notifications (`osascript` on macOS, `notify-send` on Linux); not in the Docker image. Applies at once |
