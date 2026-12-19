@@ -1,6 +1,20 @@
-/** A branch-safe job name from a ticket key (`PAY-412` → `pay-412`); `''` when nothing valid is left. */
-export function nameFromTicket(key: string): string {
-  return key.toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, 41);
+const NAME_MAX = 41;
+
+/**
+ * A branch-safe job name from a ticket key (`PAY-412` → `pay-412`), followed
+ * by a slug of the ticket's title when there is one (`pay-412-fix-refund-retry`,
+ * cut at a word boundary); `''` when nothing valid is left.
+ */
+export function nameFromTicket(key: string, title?: string | null): string {
+  const k = key.toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, NAME_MAX);
+  const words = (title ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  let name = k;
+  for (const w of words) {
+    const next = name ? `${name}-${w}` : w;
+    if (next.length > NAME_MAX) break;
+    name = next;
+  }
+  return name;
 }
 
 /**
@@ -8,9 +22,9 @@ export function nameFromTicket(key: string): string {
  * name the user typed is never replaced; a name this helper filled follows the
  * ticket. `filled` is the value last filled in, or `''`.
  */
-export function nextName(i: { name: string; filled: string; key: string; agent: boolean }): { name: string; filled: string } {
+export function nextName(i: { name: string; filled: string; key: string; agent: boolean; title?: string | null }): { name: string; filled: string } {
   if (i.agent || (i.name !== '' && i.name !== i.filled)) return { name: i.name, filled: i.filled };
-  const name = nameFromTicket(i.key);
+  const name = nameFromTicket(i.key, i.title);
   return { name, filled: name };
 }
 
