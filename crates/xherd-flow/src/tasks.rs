@@ -38,6 +38,87 @@ pub(crate) fn heading_id(line: &str) -> Option<String> {
     heading(line).map(|(id, _)| id)
 }
 
+/// `cargo test` flags that take the next word as their value.
+const CARGO_VALUE_FLAGS: &[&str] = &[
+    "-p",
+    "--package",
+    "--manifest-path",
+    "--features",
+    "-F",
+    "--target",
+    "--test",
+    "--bin",
+    "--example",
+    "--bench",
+    "-j",
+    "--jobs",
+    "--profile",
+    "--exclude",
+    "--target-dir",
+    "--color",
+    "--message-format",
+    "--config",
+    "-Z",
+];
+
+/// `cargo test` takes one test-name filter before `--`; a second one is a
+/// usage error. Returns the command with `--` put before the first filter
+/// (`cargo test -p x a b` becomes `cargo test -p x -- a b`), or `None` when
+/// nothing needs fixing or the command is not plain enough to be sure (quotes,
+/// variables, redirects): never change a command on doubt.
+pub fn fix_cargo_filters(command: &str) -> Option<String> {
+    if command.contains(['\'', '"', '`', '$', '(', ')', '<', '>', '\\', '\n']) {
+        return None;
+    }
+    let mut words: Vec<String> = command.split_whitespace().map(str::to_string).collect();
+    let is_op = |w: &str| matches!(w, "&&" | "||" | ";" | "|");
+    if words
+        .iter()
+        .any(|w| !is_op(w) && w.contains([';', '|', '&']))
+    {
+        return None;
+    }
+    let mut insert = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        // One segment: words up to the next operator.
+        let end = words[i..]
+            .iter()
+            .position(|w| is_op(w))
+            .map_or(words.len(), |p| i + p);
+        let seg = &words[i..end];
+        if seg.first().map(String::as_str) == Some("cargo") {
+            let mut k = 1;
+            if seg.get(k).is_some_and(|w| w.starts_with('+')) {
+                k += 1;
+            }
+            if seg.get(k).map(String::as_str) == Some("test") {
+                let mut positional = Vec::new();
+                k += 1;
+                while k < seg.len() && seg[k] != "--" {
+                    if CARGO_VALUE_FLAGS.contains(&seg[k].as_str()) {
+                        k += 1;
+                    } else if !seg[k].starts_with('-') {
+                        positional.push(i + k);
+                    }
+                    k += 1;
+                }
+                if positional.len() > 1 {
+                    insert.push(positional[0]);
+                }
+            }
+        }
+        i = end + 1;
+    }
+    if insert.is_empty() {
+        return None;
+    }
+    for at in insert.into_iter().rev() {
+        words.insert(at, "--".to_string());
+    }
+    Some(words.join(" "))
+}
+
 fn list(v: &str) -> Vec<String> {
     let v = v.trim();
     if matches!(v.to_ascii_lowercase().as_str(), "" | "none" | "-" | "—") {
@@ -217,6 +298,32 @@ ticket: SC-1
 ## Assumptions
 - none
 ";
+
+    #[test]
+    fn cargo_filters_are_fixed_only_when_there_are_two() {
+        let fix = fix_cargo_filters;
+        assert_eq!(
+            fix("cargo test -p xherd-core job agent_def").as_deref(),
+            Some("cargo test -p xherd-core -- job agent_def")
+        );
+        assert_eq!(
+            fix("cargo +nightly test a b c").as_deref(),
+            Some("cargo +nightly test -- a b c")
+        );
+        assert_eq!(
+            fix("cargo fmt --check && cargo test -p x a b | tail").as_deref(),
+            Some("cargo fmt --check && cargo test -p x -- a b | tail")
+        );
+        assert_eq!(fix("cargo test -p x"), None);
+        assert_eq!(fix("cargo test -p x job"), None);
+        assert_eq!(fix("cargo test -p x job -- a b"), None);
+        assert_eq!(fix("cargo test -- a b"), None);
+        assert_eq!(fix("cargo test --features f -p x job"), None);
+        assert_eq!(fix("cargo build a b"), None);
+        assert_eq!(fix("grep -q a b file"), None);
+        assert_eq!(fix("cargo test -p x 'a b' c"), None);
+        assert_eq!(fix("cargo test -p x a b; echo $?"), None);
+    }
 
     #[test]
     fn parses_tasks() {
