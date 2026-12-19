@@ -118,6 +118,17 @@ export function findPaths(rows: Row[], cols: number, workdir: string): Found[] {
   return found;
 }
 
+/** The click handler for URL links: http(s) only, opened in a new tab through
+ * `rewrite` (the job's port proxy, #192). `openWindow` is `window.open`. */
+export function linkOpener(
+  rewrite: (url: string) => string,
+  openWindow: (url: string, target: string, features: string) => unknown,
+): (e: MouseEvent, uri: string) => void {
+  return (_e, uri) => {
+    if (/^https?:\/\//i.test(uri)) openWindow(rewrite(uri), '_blank', 'noopener,noreferrer');
+  };
+}
+
 const ROWS = 40; // rows looked at above and below the hovered one
 
 /** Buffer row `y` (0-based) as text; `cols[i]` is the cell of `text[i]`

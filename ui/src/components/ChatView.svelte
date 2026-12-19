@@ -5,6 +5,7 @@
   import { downloadUrl } from '../lib/api';
   import { href } from '../lib/router.svelte';
   import { app } from '../lib/store.svelte';
+  import { proxyUrl } from '../lib/portLinks';
   import { cardFromEvent, deviceLink, fold, groupTools, linkPaths, runningTool, toolsLabel } from '../lib/chat';
   import MdViewer from './MdViewer.svelte';
   import WaitingCard from './WaitingCard.svelte';
@@ -110,10 +111,21 @@
 
   let viewing = $state<string | null>(null);
   function clicked(e: MouseEvent) {
-    const a = (e.target as Element | null)?.closest?.('a[data-md]');
-    if (!a) return;
+    const t = e.target as Element | null;
+    const a = t?.closest?.('a[data-md]');
+    if (a) {
+      e.preventDefault();
+      viewing = a.getAttribute('data-md');
+      return;
+    }
+    // A loopback link to one of the job's ports opens through the port proxy.
+    const link = t?.closest?.('a[href]');
+    const url = link?.getAttribute('href');
+    if (!url) return;
+    const proxied = proxyUrl(url, agent, app.state?.sandbox);
+    if (proxied === url) return;
     e.preventDefault();
-    viewing = a.getAttribute('data-md');
+    window.open(proxied, '_blank', 'noopener');
   }
 </script>
 

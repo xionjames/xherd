@@ -5,15 +5,16 @@
   import { FitAddon } from '@xterm/addon-fit';
   import { WebglAddon } from '@xterm/addon-webgl';
   import { Unicode11Addon } from '@xterm/addon-unicode11';
-  import { pathLinks, urlLinks } from '../lib/termLinks';
+  import { linkOpener, pathLinks, urlLinks } from '../lib/termLinks';
   import { pastePaths, transferFiles } from '../lib/upload';
   import { downloadUrl, uploadFiles } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
 
-  // Links (typed URLs and OSC 8 hyperlinks) open in a new tab, http(s) only.
-  const open = (_e: MouseEvent, uri: string) => {
-    if (/^https?:\/\//i.test(uri)) window.open(uri, '_blank', 'noopener,noreferrer');
-  };
+  // Links (typed URLs and OSC 8 hyperlinks) open in a new tab, http(s) only,
+  // through `rewrite` (a job's own ports go through the port proxy, #192).
+  // `rewrite` is read at click time, so a new function on each update does not
+  // restart the terminal.
+  const open = linkOpener((u) => rewrite(u), (u, t, f) => window.open(u, t, f));
 
   // `files` (set only for an agent's terminal with a worktree) turns on file
   // drop and paste (R7–R9) and links on paths under the workdir (R10).
@@ -24,6 +25,7 @@
     onclose,
     hint,
     files,
+    rewrite = (u) => u,
   }: {
     path: string;
     title: string;
@@ -31,6 +33,7 @@
     onclose?: () => void;
     hint?: string;
     files?: { jobId: string; workdir: string };
+    rewrite?: (url: string) => string;
   } = $props();
 
   let host = $state<HTMLDivElement>();

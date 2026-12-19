@@ -9,7 +9,8 @@
   import Callout from '../components/Callout.svelte';
   import type { ActionsView, Job } from '../lib/types';
   import { get, post } from '../lib/api';
-  import { upsertJob } from '../lib/store.svelte';
+  import { app, upsertJob } from '../lib/store.svelte';
+  import { proxyUrl } from '../lib/portLinks';
   import { showError } from '../lib/errors.svelte';
   import { lastResult, MARK_ICON, needsApproval, running } from '../lib/actions';
 
@@ -109,6 +110,7 @@
 
     {#if isRunning}
       <TermView path={`/ws/term/${id}?session=act-${actionId}`} title={act.def.label || act.def.id}
+        rewrite={(u) => proxyUrl(u, agent, app.state?.sandbox)}
         hint="The action's own tmux session; leaving this page detaches, it keeps running." />
     {:else if act.last}
       <section class="card alog">
