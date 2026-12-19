@@ -3476,6 +3476,15 @@ impl Actor {
                     for t in tasks {
                         if let Some(v) = &t.verify {
                             self.verify_syntax(&t.id, v).await?;
+                            if let Some(fixed) = xherd_flow::tasks::fix_cargo_filters(v) {
+                                return Err(refusal(
+                                    "verify_invalid",
+                                    format!(
+                                        "{}: `cargo test` takes one filter before `--`; write: {fixed}",
+                                        t.id
+                                    ),
+                                ));
+                            }
                         }
                     }
                 }
@@ -3492,6 +3501,10 @@ impl Actor {
                 match verify {
                     Some(command) => {
                         self.verify_syntax(id, &command).await?;
+                        // Approved before `tasks sync` refused two cargo
+                        // filters: run the corrected command (the report names it).
+                        let command =
+                            xherd_flow::tasks::fix_cargo_filters(&command).unwrap_or(command);
                         Observed::Verify(Some(self.run_verify(command).await?))
                     }
                     None => Observed::Verify(None),
