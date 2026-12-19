@@ -110,6 +110,9 @@ pub enum UserAction {
     /// pause that still waits for one.
     PauseNow,
     Resume,
+    /// Drop a limit wait (#280 R6): the job stays paused until the user
+    /// resumes it.
+    CancelLimitWait,
     /// `remove_worktree`: once cancelled, also remove the worktree (R12).
     Cancel {
         remove_worktree: bool,
@@ -916,6 +919,7 @@ pub fn spawn(agent: Job, env: Env) -> AgentTx {
         prompt_on_launch: false,
         resume_session: None,
         resume_unconfirmed: false,
+        limit_resumed: false,
         pending_switch: None,
         notified_gate: None,
         auto_resumes: Vec::new(),
@@ -975,6 +979,10 @@ struct Actor {
     /// The last start used a runtime resume and no `session-start` came yet:
     /// if the session dies again, the next resume starts a clean session.
     resume_unconfirmed: bool,
+    /// The job resumed from a limit wait (by the retry time or by hand): a
+    /// limit seen after that waits at least `limitRetryMinutes` (#280 R6).
+    /// In memory only.
+    limit_resumed: bool,
     /// The flow triage picked, applied at the agent's next stop (R5).
     pending_switch: Option<PendingSwitch>,
     /// The gate the last `gate` notice was about (once per gate). In memory
@@ -3791,7 +3799,17 @@ impl Actor {
                     ));
                 }
                 self.prepare_resume(true).await;
+                self.after_limit_wait();
                 "user.resume"
+            }
+            UserAction::CancelLimitWait => {
+                if self.job.limit_wait.take().is_none() {
+                    return Err(refuse(
+                        "not_allowed",
+                        format!("{} is not waiting for a limit", self.job.name),
+                    ));
+                }
+                "user.limit-wait-cancelled"
             }
             UserAction::Cancel { remove_worktree } => {
                 if next_status(self.job.status, Trigger::Cancel).is_some() {
@@ -6569,7 +6587,7 @@ impl Actor {
             fallback: self.job.agent().and_then(|a| a.fallback_runtime.as_deref()),
             fallback_usable: false,
             reset_at: hit.reset_at,
-            after_resume: false,
+            after_resume: self.limit_resumed,
             retry_minutes: s.limit_retry_minutes,
             now,
         };
@@ -6610,6 +6628,38 @@ impl Actor {
         );
         self.commit(before).await;
         true
+    }
+
+    /// A job leaving a limit wait (retry time or Resume): the wait is over and
+    /// the next session is a fresh one on the same runtime (#280 R6).
+    fn after_limit_wait(&mut self) {
+        if self.job.limit_wait.take().is_some() {
+            self.limit_resumed = true;
+            self.resume_session = None;
+        }
+    }
+
+    /// At the retry time a job paused by a limit resumes by itself.
+    async fn limit_retry_due(&mut self) {
+        let now = self.now();
+        let Some(w) = self.job.limit_wait.as_ref() else {
+            return;
+        };
+        if self.job.status != Status::Paused
+            || w.retry_at > now
+            || self.job.worktree_removed_at.is_some()
+        {
+            return;
+        }
+        let (before, runtime) = (self.job.status, w.runtime.clone());
+        if self.job.fire(Trigger::Resume, now).is_none() {
+            return;
+        }
+        self.prepare_resume(true).await;
+        self.after_limit_wait();
+        self.log(None, "limit-retry", Some(json!({"runtime": runtime})))
+            .await;
+        self.commit(before).await;
     }
 
     /// The agent's runtime plugin (agents from before the choice: Claude Code).
@@ -6967,6 +7017,7 @@ impl Actor {
                 }
             }
             TickKind::ScreenScan => {
+                self.limit_retry_due().await;
                 self.drop_gone_permissions().await;
                 if let Some(asked) = self.job.pause_requested_at
                     && self.job.status.is_live()

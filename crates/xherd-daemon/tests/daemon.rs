@@ -555,6 +555,146 @@ async fn limit_banner_without_a_time_waits_the_configured_minutes() {
     assert_eq!(w.retry_at, now + 30 * 60_000);
 }
 
+fn starts(t: &T) -> usize {
+    t.drv
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("start "))
+        .count()
+}
+
+async fn pause_on_limit(t: &T, name: &str, banner: &str) {
+    *t.drv.screen.lock().unwrap() = banner.into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    wait_status(&t.d, name, Status::Paused).await;
+}
+
+/// #280 T07: at the retry time the daemon resumes the job in a fresh session
+/// and clears the wait; before it, the job stays paused.
+#[tokio::test]
+async fn limit_retry_resumes_at_the_retry_time() {
+    let t = daemon(4).await;
+    let a = t.d.create_job(agent("LR-1", 1)).await.unwrap();
+    wait_status(&t.d, "LR-1", Status::Running).await;
+    pause_on_limit(&t, "LR-1", "Claude usage limit reached.").await;
+    let before = starts(&t);
+
+    t.clock.advance(29 * 60_000);
+    t.d.sup.tick(TickKind::ScreenScan);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(status(&t.d, "LR-1").await, Status::Paused);
+
+    t.clock.advance(2 * 60_000);
+    *t.drv.screen.lock().unwrap() = "working…".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    wait_status(&t.d, "LR-1", Status::Running).await;
+    assert_eq!(starts(&t), before + 1);
+    let shown = t.d.action("LR-1", UserAction::Get).await.unwrap();
+    assert!(shown.limit_wait.is_none());
+    let kinds: Vec<String> =
+        t.d.store
+            .events(&a.id, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.kind)
+            .collect();
+    assert!(kinds.iter().any(|k| k == "limit-retry"), "{kinds:?}");
+}
+
+/// A limit that shows again after a retry waits at least `limitRetryMinutes`,
+/// even when the banner names a nearer time (R6).
+#[tokio::test]
+async fn limit_retry_second_limit_waits_the_interval() {
+    let t = daemon(4).await;
+    t.d.create_job(agent("LR-2", 1)).await.unwrap();
+    wait_status(&t.d, "LR-2", Status::Running).await;
+    pause_on_limit(&t, "LR-2", "Claude usage limit reached.").await;
+    t.clock.advance(31 * 60_000);
+    *t.drv.screen.lock().unwrap() = "working…".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    wait_status(&t.d, "LR-2", Status::Running).await;
+
+    // Whatever time the banner names, the wait is at least the interval.
+    let now = t.clock.now();
+    pause_on_limit(&t, "LR-2", "5-hour limit reached ∙ resets 3pm").await;
+    let w =
+        t.d.action("LR-2", UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait
+            .unwrap();
+    assert!(w.retry_at >= now + 30 * 60_000, "{w:?}");
+}
+
+/// A manual Resume clears the wait; Cancel wait leaves the job paused with no
+/// retry.
+#[tokio::test]
+async fn limit_retry_manual_resume_and_cancel_wait() {
+    let t = daemon(4).await;
+    t.d.create_job(agent("LR-3", 1)).await.unwrap();
+    wait_status(&t.d, "LR-3", Status::Running).await;
+    pause_on_limit(&t, "LR-3", "Claude usage limit reached.").await;
+    t.d.action("LR-3", UserAction::Resume).await.unwrap();
+    wait_status(&t.d, "LR-3", Status::Running).await;
+    assert!(
+        t.d.action("LR-3", UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait
+            .is_none()
+    );
+
+    *t.drv.screen.lock().unwrap() = "working…".into();
+    pause_on_limit(&t, "LR-3", "Claude usage limit reached.").await;
+    t.d.action("LR-3", UserAction::CancelLimitWait)
+        .await
+        .unwrap();
+    let before = starts(&t);
+    t.clock.advance(60 * 60_000);
+    t.d.sup.tick(TickKind::ScreenScan);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(status(&t.d, "LR-3").await, Status::Paused);
+    assert_eq!(starts(&t), before);
+    assert!(
+        t.d.action("LR-3", UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait
+            .is_none()
+    );
+    // Nothing to cancel any more.
+    assert!(
+        t.d.action("LR-3", UserAction::CancelLimitWait)
+            .await
+            .is_err()
+    );
+}
+
+/// The wait is stored with the job: a restarted daemon still retries it.
+#[tokio::test]
+async fn limit_retry_survives_a_restart() {
+    let t = daemon(4).await;
+    let a = t.d.create_job(agent("LR-4", 1)).await.unwrap();
+    wait_status(&t.d, "LR-4", Status::Running).await;
+    pause_on_limit(&t, "LR-4", "Claude usage limit reached.").await;
+
+    let clock = Arc::new(ManualClock::new(t.clock.now() + 31 * 60_000));
+    let o = Options::new(t.drv.clone(), clock);
+    let d = Daemon::start(t.d.paths.clone(), o).await.unwrap();
+    assert_eq!(status(&d, &a.id).await, Status::Paused);
+    *t.drv.screen.lock().unwrap() = "working…".into();
+    d.sup.tick(TickKind::ScreenScan);
+    wait_status(&d, &a.id, Status::Running).await;
+    assert!(
+        d.action(&a.id, UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait
+            .is_none()
+    );
+}
+
 /// A stopped agent's screen is its own text about the work, not a banner.
 #[tokio::test]
 async fn a_stopped_agents_screen_is_not_scanned_for_limits() {
