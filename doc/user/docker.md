@@ -113,6 +113,16 @@ Because paths are identical, `xherd open <job>` or the UI's Open in menu starts 
 
 When building from the repository instead of a published image, rebuild with `XHERD_VERSION=dev-$(git rev-parse --short HEAD) docker compose up -d --build`. The image has no `.git`, so the version it shows is `XHERD_VERSION` (passed to the build by `deploy/compose/compose.yaml`), or `dev` without it.
 
+## Links to a job's ports
+
+A dev server a job runs listens inside the container, so `http://localhost:<port>` in your browser would not reach it. In the container, xherd rewrites such a link for you: a click on an `http` link to `localhost`, `127.0.0.1`, `[::1]` or `0.0.0.0` on one of the job's own ports (the block of 10 from `$XHERD_PORT_BASE`), in the job's terminal, an action's terminal or the chat, opens `http://<port>-<job>.localhost:4740/` in a new tab, with the path, query and hash kept. `<job>` is the job's name in lower case. Other links (other ports, `https`, other hosts) keep their behaviour, and a native install does not rewrite anything.
+
+- **Browser.** Tested in Chrome, which resolves `*.localhost` to your machine. Safari is unverified; if the address does not load there, use Chrome.
+- **Reachable only while the job is live**, and only from your computer through the published port. A port nothing listens on shows `port_unreachable`.
+- **Each port is its own site**: cookies and storage of one port are not shared with another, and your xherd login is never sent to the job's page.
+
+Details: [Security](security.md#job-port-links), [HTTP API](../reference/http-api.md#job-port-proxy-container-only).
+
 ## Known limits
 
 - Docker-in-Docker is not supported; jobs share the container's network. Each live job gets a block of 10 ports, passed to it as `XHERD_PORT_BASE`.
