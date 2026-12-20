@@ -279,10 +279,11 @@ export const canPromote = (job: Pick<Job, 'pack' | 'flow' | 'status' | 'prUrl' |
   job.pack === 'xherd' && job.flow === 'quick' && !job.prUrl && !job.noOrigin && job.worktreeRemovedAt == null
   && ['idle', 'waiting-input', 'paused', 'error'].includes(job.status);
 
-/** A done or cancelled job can start a new auto-flow job from its branch.
- *  Mirrors `Daemon::continue_job`. */
+/** Only a cancelled job is offered "Continue as new job": a done job's pull
+ *  request was merged, so there is nothing to continue. (`Daemon::continue_job`
+ *  still accepts a done job, for the CLI.) */
 export const canContinue = (job: Pick<Job, 'status'>): boolean =>
-  job.status === 'done' || job.status === 'cancelled';
+  job.status === 'cancelled';
 
 /** The "Save as agent" form, pre-filled from what the job ran with (R31): the
  *  effective settings, a name and description from the repository and the flow,
