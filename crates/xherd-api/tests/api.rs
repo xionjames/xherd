@@ -1120,6 +1120,62 @@ async fn your_changes_routes() {
     assert_eq!(v["files"], json!([]));
 }
 
+/// "Your changes" leaves out the files of a task the agent has started and not
+/// committed yet (a `doing` task, or a `done` one with no commit row): they
+/// are the agent's work, not a change made outside xherd.
+#[tokio::test]
+async fn your_changes_leave_out_files_of_unfinished_tasks() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let wt = r._dir.path().join("wt");
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::write(wt.join("committed.txt"), "c\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.email", "t@t"],
+        &["config", "user.name", "t"],
+        &["add", "committed.txt"],
+        &["commit", "-q", "-m", "base"],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&wt)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+    for f in ["b.txt", "c.txt", "d.txt", "own.txt"] {
+        std::fs::write(wt.join(f), "x\n").unwrap();
+    }
+    let task = |id: &str, status: &str, file: &str| {
+        json!({"id": id, "title": id, "status": status, "files": [file]})
+    };
+    let mut b = Job::new("SC-4", 4);
+    b.launch = Some(vec!["rt".into()]);
+    b.workdir = Some(wt.to_string_lossy().into_owned());
+    b.tasks = serde_json::from_value(json!([
+        task("T01", "done", "committed.txt"),
+        task("T02", "done", "b.txt"),
+        task("T03", "doing", "c.txt"),
+        task("T04", "todo", "d.txt"),
+    ]))
+    .unwrap();
+    b.commits = serde_json::from_value(json!([
+        {"id": "C01", "subject": "T01", "files": ["committed.txt"], "status": "done", "tasks": ["T01"]},
+    ]))
+    .unwrap();
+    r.d.create_job(b).await.unwrap();
+
+    let (s, v) = status_of(&r.app, send("GET", "/api/v1/jobs/SC-4/changes", None)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let paths: Vec<_> = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(paths, ["d.txt", "own.txt"], "{v}");
+}
+
 /// The image route: bytes with the locked headers, `not_an_image` as 415, the
 /// user only, and unknown query keys refused (R10, R11, R12).
 #[tokio::test]
