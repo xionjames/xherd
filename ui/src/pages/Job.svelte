@@ -208,7 +208,7 @@
   <Callout tone="info">{#each agent.lowered as l (l.field)}<div>
     {l.field === 'autonomy' ? 'Autonomy' : 'Tool permissions'} was lowered from <b>{l.from}</b> to <b>{l.to}</b> by the repository profile <b>{l.profile}</b> ("at most").</div>{/each}</Callout>
 {/if}
-{#if agent.limitWait}
+{#if agent.limitWait && agent.status === 'paused'}
   <Callout tone="info">
     <div class="row">
       <span>{limitWaitText(agent.limitWait)}</span>

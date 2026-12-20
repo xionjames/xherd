@@ -1371,6 +1371,11 @@ impl Actor {
         if !self.job.status.is_live() && !running {
             self.job.port_base = None;
         }
+        // A limit wait lasts only while the job is paused (#280 R6): any other
+        // way out of the pause (ship again, promote, mark done…) ends it.
+        if self.job.status != Status::Paused {
+            self.job.limit_wait = None;
+        }
         // Every end of the session ends an Ask hold (queued = still starting).
         if !self.job.status.is_live() && self.job.status != Status::Queued {
             self.job.ask_hold = None;

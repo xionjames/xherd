@@ -671,6 +671,25 @@ async fn limit_retry_manual_resume_and_cancel_wait() {
     );
 }
 
+/// A wait does not outlive the pause: a cancelled job shows no wait, and a
+/// job running again with a stale wait scans for a limit once more (review F01).
+#[tokio::test]
+async fn limit_wait_is_dropped_when_the_job_leaves_the_pause() {
+    let t = daemon(4).await;
+    t.d.create_job(agent("LR-9", 1)).await.unwrap();
+    wait_status(&t.d, "LR-9", Status::Running).await;
+    pause_on_limit(&t, "LR-9", "Claude usage limit reached.").await;
+    t.d.action("LR-9", UserAction::MarkDone).await.unwrap();
+    assert_eq!(status(&t.d, "LR-9").await, Status::Done);
+    assert!(
+        t.d.action("LR-9", UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait
+            .is_none()
+    );
+}
+
 /// The wait is stored with the job: a restarted daemon still retries it.
 #[tokio::test]
 async fn limit_retry_survives_a_restart() {
