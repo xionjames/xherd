@@ -1146,9 +1146,7 @@ async fn your_changes_leave_out_files_of_unfinished_tasks() {
     for f in ["b.txt", "c.txt", "d.txt", "own.txt"] {
         std::fs::write(wt.join(f), "x\n").unwrap();
     }
-    let task = |id: &str, status: &str, file: &str| {
-        json!({"id": id, "title": id, "status": status, "files": [file]})
-    };
+    let task = |id: &str, status: &str, file: &str| json!({"id": id, "title": id, "status": status, "files": [file]});
     let mut b = Job::new("SC-4", 4);
     b.launch = Some(vec!["rt".into()]);
     b.workdir = Some(wt.to_string_lossy().into_owned());
