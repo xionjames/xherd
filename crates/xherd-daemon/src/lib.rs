@@ -2380,6 +2380,7 @@ async fn yours(
         entries,
         |e| &e.path,
         &a.commits,
+        &a.tasks,
     ))
 }
 
