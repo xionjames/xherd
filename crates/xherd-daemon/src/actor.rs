@@ -6301,8 +6301,12 @@ impl Actor {
         let git = self.env.git.clone().with_timeout(Duration::from_secs(300));
         let git_err = |e: xherd_git::GitError| refuse("git", e.to_string());
         let entries = git.status(&wd).await.map_err(git_err)?;
-        let set =
-            xherd_core::changes::your_changes(entries.clone(), |e| &e.path, &self.job.commits);
+        let set = xherd_core::changes::your_changes(
+            entries.clone(),
+            |e| &e.path,
+            &self.job.commits,
+            &self.job.tasks,
+        );
         for f in &chosen {
             match set.iter().find(|e| &e.path == f) {
                 None => {
