@@ -6,6 +6,8 @@
   "description": "The Claude Code CLI in a tmux session (terminal driver).",
   "data": {
     "terminal": {
+      "limitPatterns": ["(?i)(?:5-hour|weekly|session|opus|sonnet) limit reached","(?i)claude (?:ai )?usage limit reached"],
+      "limitReset": {"pattern": "(?i)resets?(?: at)? (\\d{1,2}(?::\\d{2})? ?[ap]m)", "format": "clock12"},
       "launch": [
         "claude"
       ],

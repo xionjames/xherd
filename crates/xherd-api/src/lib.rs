@@ -3256,6 +3256,7 @@ async fn agent_action(
     let a = match action.as_str() {
         "pause" => UserAction::Pause,
         "resume" => UserAction::Resume,
+        "cancel-wait" => UserAction::CancelLimitWait,
         "cancel" => UserAction::Cancel {
             remove_worktree: b.remove_worktree.unwrap_or(false),
         },

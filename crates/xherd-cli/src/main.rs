@@ -177,6 +177,8 @@ enum Cmd {
     },
     /// resume a paused, cancelled or failed job.
     Resume { job: String },
+    /// Stop a job that is paused by a usage limit from retrying by itself; it stays paused until you resume it.
+    CancelWait { job: String },
     /// Move a quick job that is waiting, with no pull request, to the feature flow at the spec stage.
     Promote { job: String },
     /// Start a new job that continues a done or cancelled one (it starts on the old branch with the old memory.md).
@@ -607,6 +609,7 @@ fn main() -> ExitCode {
             2
         }
         Cmd::Resume { job } => action(&job, "resume", None),
+        Cmd::CancelWait { job } => action(&job, "cancel-wait", None),
         Cmd::Promote { job } => action(&job, "promote", None),
         Cmd::Continue {
             job,

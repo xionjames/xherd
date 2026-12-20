@@ -47,6 +47,11 @@ pub struct ConfigPatch {
     pub default_runtime: Option<String>,
     /// Runtime → model (replaces the map; an empty model removes the entry).
     pub runtime_models: Option<std::collections::BTreeMap<String, String>>,
+    /// Runtime → switch to the fallback runtime at a usage limit (replaces the
+    /// map; `false` removes the entry).
+    pub limit_fallback: Option<std::collections::BTreeMap<String, bool>>,
+    /// Minutes to wait after a usage limit (1 or more).
+    pub limit_retry_minutes: Option<u64>,
     /// Connection for agents that name none (R6); empty string = none.
     pub default_provider: Option<String>,
     pub open_in: Option<xherd_core::config::OpenIn>,
@@ -288,6 +293,15 @@ pub fn apply(c: &mut Config, p: ConfigPatch) -> Result<(), ActionError> {
     if let Some(m) = p.runtime_models {
         c.runtime_models =
             xherd_core::model::clean_map(m).map_err(|e| bad(format!("runtimeModels: {e}")))?;
+    }
+    if let Some(m) = p.limit_fallback {
+        c.limit_fallback = m.into_iter().filter(|(_, on)| *on).collect();
+    }
+    if let Some(n) = p.limit_retry_minutes {
+        if n == 0 {
+            return Err(bad("limitRetryMinutes: must be 1 or more"));
+        }
+        c.limit_retry_minutes = n;
     }
     if let Some(n) = p.default_provider {
         let n = n.trim();
@@ -604,6 +618,10 @@ impl Daemon {
         for rt in c.runtime_models.keys() {
             self.check_model_runtime(rt)
                 .map_err(|e| bad(format!("runtimeModels: {e}")))?;
+        }
+        for rt in c.limit_fallback.keys() {
+            self.check_model_runtime(rt)
+                .map_err(|e| bad(format!("limitFallback: {e}")))?;
         }
         c.save(&self.paths.config()).map_err(|e| ActionError {
             code: "io",

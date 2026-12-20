@@ -5731,6 +5731,69 @@ async fn provider_test_and_model_routes() {
     }
 }
 
+// ---- limit settings and cancel-wait (#280, T09) -----------------------------------
+
+#[tokio::test]
+async fn limit_settings_and_cancel_wait() {
+    let (_dir, d, _a) = setup().await;
+    let app =
+        xherd_api::router(d.clone()).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+    let send = |method: &str, uri: &str, body: Option<Value>| {
+        let b = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "localhost:4740");
+        match body {
+            Some(v) => b
+                .header("content-type", "application/json")
+                .body(Body::from(v.to_string()))
+                .unwrap(),
+            None => b.body(Body::empty()).unwrap(),
+        }
+    };
+    // The two keys are saved and read back; an unknown runtime is refused.
+    let (s, v) = call(
+        app.clone(),
+        send(
+            "PUT",
+            "/api/v1/config",
+            Some(json!({"limitFallback": {"claude-code": true}, "limitRetryMinutes": 45})),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, v) = call(app.clone(), send("GET", "/api/v1/config", None)).await;
+    assert_eq!(
+        v["config"]["limitFallback"],
+        json!({"claude-code": true}),
+        "{v}"
+    );
+    assert_eq!(v["config"]["limitRetryMinutes"], json!(45));
+    let (s, _) = call(
+        app.clone(),
+        send(
+            "PUT",
+            "/api/v1/config",
+            Some(json!({"limitFallback": {"no-such-runtime": true}})),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // A job that is not waiting for a limit has nothing to cancel.
+    let (s, v) = call(
+        app.clone(),
+        send("POST", "/api/v1/jobs/SC-1/cancel-wait", None),
+    )
+    .await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("not_allowed")),
+        "{v}"
+    );
+    let (s, _) = call(app, send("POST", "/api/v1/jobs/NOPE/cancel-wait", None)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
 /// A container daemon (sandbox, the gateway is local) with job `proxy-job`
 /// live and holding the ports 41000..41009 (#192).
 async fn proxy_setup() -> (tempfile::TempDir, Daemon) {

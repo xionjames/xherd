@@ -481,6 +481,438 @@ async fn screen_rules_block_and_unblock() {
     assert_eq!(t.d.report(r).await, Some(ReportResult::Applied));
 }
 
+/// #280 T06: a limit banner on a running job's screen pauses it with a timed
+/// retry, whatever `limitFallback` says (the switch is T08); the notice has no
+/// banner text and a paused job is not handled again.
+#[tokio::test]
+async fn limit_banner_pauses_with_a_timed_retry() {
+    let t = daemon(4).await;
+    let a = t.d.create_job(agent("LM-1", 1)).await.unwrap();
+    wait_status(&t.d, "LM-1", Status::Running).await;
+    let mut rx = t.d.hub.subscribe();
+
+    // Normal output that mentions limits is not a banner.
+    *t.drv.screen.lock().unwrap() = "● Added a rate limit reached check to src/rl.rs".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_status(&t.d, "LM-1", Status::Running).await;
+
+    let now = t.clock.now();
+    *t.drv.screen.lock().unwrap() = "✻ Working…\n5-hour limit reached ∙ resets 3pm".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    wait_status(&t.d, "LM-1", Status::Paused).await;
+    let shown = t.d.action("LM-1", UserAction::Get).await.unwrap();
+    let w = shown.limit_wait.expect("a wait is recorded");
+    assert_eq!(w.runtime, "claude-code");
+    assert!(w.reset_from_banner);
+    assert!(w.retry_at > now);
+    assert!(shown.limit_move.is_none());
+
+    let kinds: Vec<String> =
+        t.d.store
+            .events(&a.id, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.kind)
+            .collect();
+    assert!(kinds.iter().any(|k| k == "limit-reached"), "{kinds:?}");
+    assert!(kinds.iter().any(|k| k == "limit-waiting"), "{kinds:?}");
+    let mut notes = Vec::new();
+    while let Ok(c) = rx.try_recv() {
+        if let xherd_daemon::support::Change::Notify { kind, text, .. } = c {
+            notes.push((kind, text));
+        }
+    }
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].0, "limit");
+    assert!(!notes[0].1.contains("5-hour"), "{notes:?}");
+
+    // The banner is still on a screen: the paused job is not handled twice.
+    t.d.sup.tick(TickKind::ScreenScan);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let again = t.d.action("LM-1", UserAction::Get).await.unwrap();
+    assert_eq!(again.limit_wait, Some(w));
+}
+
+/// Without a reset time on the screen the wait is `limitRetryMinutes` (R6).
+#[tokio::test]
+async fn limit_banner_without_a_time_waits_the_configured_minutes() {
+    let t = daemon(4).await;
+    t.d.create_job(agent("LM-2", 1)).await.unwrap();
+    wait_status(&t.d, "LM-2", Status::Running).await;
+    let now = t.clock.now();
+    *t.drv.screen.lock().unwrap() = "Claude usage limit reached.".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    wait_status(&t.d, "LM-2", Status::Paused).await;
+    let w =
+        t.d.action("LM-2", UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait;
+    let w = w.expect("a wait is recorded");
+    assert!(!w.reset_from_banner);
+    assert_eq!(w.retry_at, now + 30 * 60_000);
+}
+
+fn starts(t: &T) -> usize {
+    t.drv
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("start "))
+        .count()
+}
+
+async fn pause_on_limit(t: &T, name: &str, banner: &str) {
+    *t.drv.screen.lock().unwrap() = banner.into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    wait_status(&t.d, name, Status::Paused).await;
+}
+
+/// #280 T07: at the retry time the daemon resumes the job in a fresh session
+/// and clears the wait; before it, the job stays paused.
+#[tokio::test]
+async fn limit_retry_resumes_at_the_retry_time() {
+    let t = daemon(4).await;
+    let a = t.d.create_job(agent("LR-1", 1)).await.unwrap();
+    wait_status(&t.d, "LR-1", Status::Running).await;
+    pause_on_limit(&t, "LR-1", "Claude usage limit reached.").await;
+    let before = starts(&t);
+
+    t.clock.advance(29 * 60_000);
+    t.d.sup.tick(TickKind::ScreenScan);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(status(&t.d, "LR-1").await, Status::Paused);
+
+    t.clock.advance(2 * 60_000);
+    *t.drv.screen.lock().unwrap() = "working…".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    wait_status(&t.d, "LR-1", Status::Running).await;
+    assert_eq!(starts(&t), before + 1);
+    let shown = t.d.action("LR-1", UserAction::Get).await.unwrap();
+    assert!(shown.limit_wait.is_none());
+    let kinds: Vec<String> =
+        t.d.store
+            .events(&a.id, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.kind)
+            .collect();
+    assert!(kinds.iter().any(|k| k == "limit-retry"), "{kinds:?}");
+}
+
+/// A limit that shows again after a retry waits at least `limitRetryMinutes`,
+/// even when the banner names a nearer time (R6).
+#[tokio::test]
+async fn limit_retry_second_limit_waits_the_interval() {
+    let t = daemon(4).await;
+    t.d.create_job(agent("LR-2", 1)).await.unwrap();
+    wait_status(&t.d, "LR-2", Status::Running).await;
+    pause_on_limit(&t, "LR-2", "Claude usage limit reached.").await;
+    t.clock.advance(31 * 60_000);
+    *t.drv.screen.lock().unwrap() = "working…".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    wait_status(&t.d, "LR-2", Status::Running).await;
+
+    // Whatever time the banner names, the wait is at least the interval.
+    let now = t.clock.now();
+    pause_on_limit(&t, "LR-2", "5-hour limit reached ∙ resets 3pm").await;
+    let w =
+        t.d.action("LR-2", UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait
+            .unwrap();
+    assert!(w.retry_at >= now + 30 * 60_000, "{w:?}");
+}
+
+/// A manual Resume clears the wait; Cancel wait leaves the job paused with no
+/// retry.
+#[tokio::test]
+async fn limit_retry_manual_resume_and_cancel_wait() {
+    let t = daemon(4).await;
+    t.d.create_job(agent("LR-3", 1)).await.unwrap();
+    wait_status(&t.d, "LR-3", Status::Running).await;
+    pause_on_limit(&t, "LR-3", "Claude usage limit reached.").await;
+    t.d.action("LR-3", UserAction::Resume).await.unwrap();
+    wait_status(&t.d, "LR-3", Status::Running).await;
+    assert!(
+        t.d.action("LR-3", UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait
+            .is_none()
+    );
+
+    *t.drv.screen.lock().unwrap() = "working…".into();
+    pause_on_limit(&t, "LR-3", "Claude usage limit reached.").await;
+    t.d.action("LR-3", UserAction::CancelLimitWait)
+        .await
+        .unwrap();
+    let before = starts(&t);
+    t.clock.advance(60 * 60_000);
+    t.d.sup.tick(TickKind::ScreenScan);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(status(&t.d, "LR-3").await, Status::Paused);
+    assert_eq!(starts(&t), before);
+    assert!(
+        t.d.action("LR-3", UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait
+            .is_none()
+    );
+    // Nothing to cancel any more.
+    assert!(
+        t.d.action("LR-3", UserAction::CancelLimitWait)
+            .await
+            .is_err()
+    );
+}
+
+/// A wait does not outlive the pause: a cancelled job shows no wait, and a
+/// job running again with a stale wait scans for a limit once more (review F01).
+#[tokio::test]
+async fn limit_wait_is_dropped_when_the_job_leaves_the_pause() {
+    let t = daemon(4).await;
+    t.d.create_job(agent("LR-9", 1)).await.unwrap();
+    wait_status(&t.d, "LR-9", Status::Running).await;
+    pause_on_limit(&t, "LR-9", "Claude usage limit reached.").await;
+    t.d.action("LR-9", UserAction::MarkDone).await.unwrap();
+    assert_eq!(status(&t.d, "LR-9").await, Status::Done);
+    assert!(
+        t.d.action("LR-9", UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait
+            .is_none()
+    );
+}
+
+/// The wait is stored with the job: a restarted daemon still retries it.
+#[tokio::test]
+async fn limit_retry_survives_a_restart() {
+    let t = daemon(4).await;
+    let a = t.d.create_job(agent("LR-4", 1)).await.unwrap();
+    wait_status(&t.d, "LR-4", Status::Running).await;
+    pause_on_limit(&t, "LR-4", "Claude usage limit reached.").await;
+
+    let clock = Arc::new(ManualClock::new(t.clock.now() + 31 * 60_000));
+    let o = Options::new(t.drv.clone(), clock);
+    let d = Daemon::start(t.d.paths.clone(), o).await.unwrap();
+    assert_eq!(status(&d, &a.id).await, Status::Paused);
+    *t.drv.screen.lock().unwrap() = "working…".into();
+    d.sup.tick(TickKind::ScreenScan);
+    wait_status(&d, &a.id, Status::Running).await;
+    assert!(
+        d.action(&a.id, UserAction::Get)
+            .await
+            .unwrap()
+            .limit_wait
+            .is_none()
+    );
+}
+
+/// A daemon with `limitFallback` set for claude-code (`on`).
+async fn limit_daemon(on: bool) -> T {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path());
+    let mut cfg = xherd_core::config::Config {
+        max_concurrent_jobs: 4,
+        ..Default::default()
+    };
+    cfg.limit_fallback.insert("claude-code".into(), on);
+    paths.ensure().unwrap();
+    cfg.save(&paths.config()).unwrap();
+    let drv = Arc::new(FakeDriver::default());
+    let clock = Arc::new(ManualClock::new(1_000_000));
+    let o = Options::new(drv.clone(), clock.clone());
+    let d = Daemon::start(paths, o).await.unwrap();
+    T {
+        _dir: dir,
+        d,
+        drv,
+        clock,
+    }
+}
+
+/// A job on claude-code whose agent falls back to `fallback`, in a git
+/// worktree of its own (the switch writes the new runtime's hook file there).
+fn switch_job(name: &str, fallback: &str, models: Value, repo: &std::path::Path) -> Job {
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let mut a = agent(name, 1);
+    a.workdir = Some(repo.to_string_lossy().into_owned());
+    a.runtime = Some("claude-code".into());
+    let snap: xherd_core::agent_def::JobAgent = serde_json::from_value(json!({
+        "id": "a1", "name": "a1", "version": 1, "runtime": "claude-code",
+        "fallbackRuntime": fallback, "models": models,
+    }))
+    .unwrap();
+    a.set_agent(snap);
+    a
+}
+
+fn start_calls(t: &T) -> Vec<String> {
+    t.drv
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("start "))
+        .collect()
+}
+
+/// #280 T08: a limit on a runtime with `limitFallback` on moves the job to the
+/// agent's fallback runtime in a fresh session: the runtime, the launch (with
+/// `models[to]`), the hook file and `limitMove` change; one notice, no banner.
+#[tokio::test]
+async fn limit_switch_launches_the_fallback() {
+    let t = limit_daemon(true).await;
+    let repo = tempfile::tempdir().unwrap();
+    let a =
+        t.d.create_job(switch_job(
+            "LS-1",
+            "opencode",
+            json!({"opencode": "anthropic/test-model"}),
+            repo.path(),
+        ))
+        .await
+        .unwrap();
+    wait_status(&t.d, "LS-1", Status::Running).await;
+    assert_eq!(start_calls(&t).len(), 1);
+    let mut rx = t.d.hub.subscribe();
+
+    *t.drv.screen.lock().unwrap() = "✻ Working…\n5-hour limit reached ∙ resets 3pm".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    for _ in 0..200 {
+        if start_calls(&t).len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let calls = start_calls(&t);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[1].contains("opencode"), "{calls:?}");
+    assert!(
+        calls[1].contains("--model anthropic/test-model"),
+        "{calls:?}"
+    );
+    wait_status(&t.d, "LS-1", Status::Running).await;
+
+    let shown = t.d.action("LS-1", UserAction::Get).await.unwrap();
+    assert_eq!(shown.runtime.as_deref(), Some("opencode"));
+    assert_eq!(shown.agent().unwrap().runtime, "opencode");
+    assert_eq!(shown.model.as_deref(), Some("anthropic/test-model"));
+    let m = shown.limit_move.expect("the move is recorded");
+    assert_eq!(
+        (m.from.as_str(), m.to.as_str()),
+        ("claude-code", "opencode")
+    );
+    assert!(shown.limit_wait.is_none());
+    assert!(
+        repo.path().join(".opencode/plugin/xherd.js").exists(),
+        "the fallback's hook file is written"
+    );
+
+    let kinds: Vec<String> =
+        t.d.store
+            .events(&a.id, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.kind)
+            .collect();
+    assert!(kinds.iter().any(|k| k == "limit-reached"), "{kinds:?}");
+    assert!(kinds.iter().any(|k| k == "limit-switched"), "{kinds:?}");
+    let mut notes = Vec::new();
+    while let Ok(c) = rx.try_recv() {
+        if let xherd_daemon::support::Change::Notify { kind, text, .. } = c {
+            notes.push((kind, text));
+        }
+    }
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(!notes[0].1.contains("5-hour"), "{notes:?}");
+}
+
+/// A limit on the fallback runtime pauses and waits: a job moves once (R5).
+#[tokio::test]
+async fn limit_switch_second_limit_waits_without_a_second_switch() {
+    let t = limit_daemon(true).await;
+    let repo = tempfile::tempdir().unwrap();
+    t.d.create_job(switch_job("LS-2", "opencode", json!({}), repo.path()))
+        .await
+        .unwrap();
+    wait_status(&t.d, "LS-2", Status::Running).await;
+    *t.drv.screen.lock().unwrap() = "5-hour limit reached ∙ resets 3pm".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    for _ in 0..200 {
+        if start_calls(&t).len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    wait_status(&t.d, "LS-2", Status::Running).await;
+
+    *t.drv.screen.lock().unwrap() = "Error: usage limit reached".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    wait_status(&t.d, "LS-2", Status::Paused).await;
+    let shown = t.d.action("LS-2", UserAction::Get).await.unwrap();
+    assert_eq!(shown.runtime.as_deref(), Some("opencode"));
+    assert_eq!(shown.limit_wait.unwrap().runtime, "opencode");
+    assert!(shown.limit_move.is_some());
+    assert_eq!(start_calls(&t).len(), 2);
+}
+
+/// Setting off, no fallback, an unusable fallback runtime or a failed write
+/// all fall through to the wait (R4, R6): the job stays on its runtime.
+#[tokio::test]
+async fn limit_switch_unusable_cases_fall_through_to_the_wait() {
+    for (on, fallback, name) in [
+        (false, "opencode", "LS-3"),       // setting off
+        (true, "no-such-runtime", "LS-4"), // not an installed runtime
+        (true, "opencode", "LS-5"),        // the hook file cannot be written
+    ] {
+        let t = limit_daemon(on).await;
+        let repo = tempfile::tempdir().unwrap();
+        let mut job = switch_job(name, fallback, json!({}), repo.path());
+        if name == "LS-5" {
+            job.workdir = Some(repo.path().join("missing").to_string_lossy().into_owned());
+        }
+        t.d.create_job(job).await.unwrap();
+        wait_status(&t.d, name, Status::Running).await;
+        *t.drv.screen.lock().unwrap() = "5-hour limit reached ∙ resets 3pm".into();
+        t.d.sup.tick(TickKind::ScreenScan);
+        wait_status(&t.d, name, Status::Paused).await;
+        let shown = t.d.action(name, UserAction::Get).await.unwrap();
+        assert_eq!(shown.runtime.as_deref(), Some("claude-code"), "{name}");
+        assert!(shown.limit_move.is_none(), "{name}");
+        assert_eq!(shown.limit_wait.unwrap().runtime, "claude-code", "{name}");
+    }
+}
+
+/// A stopped agent's screen is its own text about the work, not a banner.
+#[tokio::test]
+async fn a_stopped_agents_screen_is_not_scanned_for_limits() {
+    let t = daemon(4).await;
+    let a = t.d.create_job(agent("LM-3", 1)).await.unwrap();
+    wait_status(&t.d, "LM-3", Status::Running).await;
+    let r = rep(&a, "s1", ReportEvent::Stop, 1, Value::Null);
+    assert_eq!(t.d.report(r).await, Some(ReportResult::Applied));
+    wait_status(&t.d, "LM-3", Status::Idle).await;
+    *t.drv.screen.lock().unwrap() = "● The docs say: 5-hour limit reached ∙ resets 3pm".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_status(&t.d, "LM-3", Status::Idle).await;
+}
+
 #[tokio::test]
 async fn git_auth_failure_on_screen_blocks_with_reason() {
     let t = daemon(4).await;

@@ -104,6 +104,14 @@ pub struct Config {
     /// default. Live.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub runtime_models: std::collections::BTreeMap<String, String>,
+    /// Runtime plugin → switch to the agent's `fallbackRuntime` when that
+    /// runtime reports a usage limit (#280). Absent = off. Live.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub limit_fallback: std::collections::BTreeMap<String, bool>,
+    /// Minutes a job waits after a usage limit before trying again, when the
+    /// banner gives no reset time, and the least it waits otherwise (#280).
+    /// Live.
+    pub limit_retry_minutes: u64,
     /// Runtime plugin → driver of new agents (`terminal` when absent); a
     /// profile's `drivers` or the request overrides it. Read at creation.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -227,6 +235,8 @@ impl Default for Config {
             permission_mode: Default::default(),
             default_runtime: DEFAULT_RUNTIME.into(),
             runtime_models: Default::default(),
+            limit_fallback: Default::default(),
+            limit_retry_minutes: 30,
             default_drivers: Default::default(),
             provider_connections: Default::default(),
             default_provider: None,
@@ -478,6 +488,8 @@ impl Config {
         self.permission_mode = s.permission_mode;
         self.default_runtime = s.default_runtime;
         self.runtime_models = s.runtime_models;
+        self.limit_fallback = s.limit_fallback;
+        self.limit_retry_minutes = s.limit_retry_minutes;
         self.provider_connections = s.provider_connections;
         self.default_provider = s.default_provider;
         self.open_in = s.open_in;
@@ -771,6 +783,29 @@ impl Secrets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limit_settings_default_and_live() {
+        let mut c = Config::default();
+        assert_eq!(c.limit_retry_minutes, 30);
+        assert!(
+            serde_json::to_value(&c)
+                .unwrap()
+                .get("limitFallback")
+                .is_none()
+        );
+        let saved = Config {
+            limit_fallback: [("claude-code".to_string(), true)].into(),
+            limit_retry_minutes: 10,
+            ..Config::default()
+        };
+        c.apply_live_from(&saved);
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!(v["limitFallback"]["claude-code"], true);
+        assert_eq!(v["limitRetryMinutes"], 10);
+        let old: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.limit_retry_minutes, 30);
+    }
 
     #[test]
     fn provider_connections_default_empty_and_live() {
