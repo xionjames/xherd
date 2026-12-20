@@ -27,6 +27,7 @@ use xherd_daemon::support::{
 use xherd_daemon::{ActionError, ContinueReq, Daemon, PermRequest, UserAction, hash_token};
 
 mod chat;
+mod proxy;
 mod term;
 mod ui;
 mod view;
@@ -47,7 +48,7 @@ static START_ID: LazyLock<String> = LazyLock::new(|| {
 
 pub fn router(d: Daemon) -> Router {
     LazyLock::force(&START_ID);
-    Router::new()
+    let router = Router::new()
         .route("/", get(ui::index))
         .route("/assets/{*rest}", get(ui::asset))
         .route("/{name}", get(ui::root_file))
@@ -294,8 +295,16 @@ pub fn router(d: Daemon) -> Router {
         .route("/api/v1/hooks/permission", post(hooks_permission))
         .route("/api/v1/xap", post(xap))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .layer(tower_http::trace::TraceLayer::new_for_http())
-        .with_state(d)
+        .layer(tower_http::trace::TraceLayer::new_for_http());
+    let router = if d.sandbox {
+        router.layer(axum::middleware::from_fn_with_state(
+            d.clone(),
+            proxy::middleware,
+        ))
+    } else {
+        router
+    };
+    router.with_state(d)
 }
 
 /// Serve until `shutdown` resolves.
@@ -453,9 +462,13 @@ async fn is_local(parts: &mut Parts, d: &Daemon) -> bool {
         }
     });
     let host_local = matches!(host_name, "localhost" | "127.0.0.1" | "[::1]");
-    // `via` and `tailscale-*` catch a proxy that rewrote `Host` to a local
-    // name (#230, R4b); the guard is partial, see doc/user/security.md.
-    let proxied = [
+    peer_local && host_local && !via_proxy(&parts.headers) && origin_local(&parts.headers)
+}
+
+/// `via` and `tailscale-*` catch a proxy that rewrote `Host` to a local
+/// name (#230, R4b); the guard is partial, see doc/user/security.md.
+fn via_proxy(headers: &HeaderMap) -> bool {
+    [
         "forwarded",
         "x-forwarded-for",
         "x-forwarded-host",
@@ -463,12 +476,15 @@ async fn is_local(parts: &mut Parts, d: &Daemon) -> bool {
         "via",
     ]
     .iter()
-    .any(|h| parts.headers.contains_key(*h))
-        || parts
-            .headers
-            .keys()
-            .any(|k| k.as_str().starts_with("tailscale-"));
-    peer_local && host_local && !proxied && origin_local(&parts.headers)
+    .any(|h| headers.contains_key(*h))
+        || headers.keys().any(|k| k.as_str().starts_with("tailscale-"))
+}
+
+/// A request for the port proxy comes from the gateway with no proxy
+/// headers. Unlike `is_local` it checks neither `Host` (it names a job port)
+/// nor `Origin` (the proxied page sends its own) (#192, R2).
+async fn proxy_local(parts: &mut Parts, d: &Daemon) -> bool {
+    peer_local(parts, d).await && !via_proxy(&parts.headers)
 }
 
 /// The peer is where a local proxy or the local user arrives from.

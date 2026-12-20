@@ -9,6 +9,7 @@
   import { post } from '../lib/api';
   import { app, upsertJob } from '../lib/store.svelte';
   import { cardFromWaiting } from '../lib/chat';
+  import { proxyUrl } from '../lib/portLinks';
   import { chooseView, viewOf } from '../lib/jobView.svelte';
   import { showError } from '../lib/errors.svelte';
 
@@ -83,6 +84,7 @@
   {/if}
   {#if live}
     {#if !chat}<TermView path={`/ws/term/${id}`} title={agent.name} {files}
+      rewrite={(u) => proxyUrl(u, agent, app.state?.sandbox)}
       hint={`tmux session ${agent.name}; leaving this page detaches, the agent keeps running.`} />{/if}
   {:else if askable}
     <form class="card ask" onsubmit={ask}>

@@ -16,6 +16,21 @@ describe('nameFromTicket', () => {
   });
 });
 
+describe('nameFromTicket with a title', () => {
+  it('appends a slug of the title', () => {
+    expect(nameFromTicket('PAY-412', 'Fix: refund retry ignores timeout!')).toBe('pay-412-fix-refund-retry-ignores-timeout');
+  });
+  it('cuts at a word boundary within 41 characters', () => {
+    const n = nameFromTicket('PAY-412', 'Refund retry loop ignores the configured timeout value');
+    expect(n.length).toBeLessThanOrEqual(41);
+    expect(n).toBe('pay-412-refund-retry-loop-ignores-the');
+  });
+  it('ignores an empty or symbol-only title', () => {
+    expect(nameFromTicket('PAY-412', '!!!')).toBe('pay-412');
+    expect(nameFromTicket('PAY-412', null)).toBe('pay-412');
+  });
+});
+
 describe('nextName', () => {
   const base = { name: '', filled: '', key: 'PAY-412', agent: false };
   it('fills an empty name from the ticket', () => {
@@ -31,6 +46,9 @@ describe('nextName', () => {
   it('clearing the ticket empties only its own fill', () => {
     expect(nextName({ ...base, name: 'pay-412', filled: 'pay-412', key: '' })).toEqual({ name: '', filled: '' });
     expect(nextName({ ...base, name: 'my-job', filled: '', key: '' })).toEqual({ name: 'my-job', filled: '' });
+  });
+  it('replaces its own key-only fill with the title name', () => {
+    expect(nextName({ ...base, name: 'pay-412', filled: 'pay-412', title: 'Fix refund retry' })).toEqual({ name: 'pay-412-fix-refund-retry', filled: 'pay-412-fix-refund-retry' });
   });
   it('leaves the name alone when an agent names the job', () => {
     expect(nextName({ ...base, agent: true })).toEqual({ name: '', filled: '' });

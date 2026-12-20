@@ -265,6 +265,18 @@ A job waits for an answer in `Job.waiting` (omitted when empty): `{id, kind: "pe
 | `POST /hooks/permission` | The runtime's blocking permission hook, called by `xherd permission-request` (scope `hooks`; body `{jobId, sessionId, toolName, toolInput, suggestions}`). It is held until the user answers and replies `{answer: "allow"\|"allow-always"\|"deny"\|null}`; `null` means xherd does not decide and the runtime asks in the terminal (also after `permissionWaitSec`) |
 | `POST /xap` | An XAP call (scope `xap`). See [XAP](xap.md) |
 
+### Job port proxy (container only)
+
+Only when the daemon runs in the container (`XHERD_SANDBOX=1`); a native daemon has no such host routing. A request whose `Host` is `<port>-<job>.localhost`, with or without `:<daemon port>`, is not an API route: it is proxied, HTTP and WebSocket upgrades, to `<port>` on the container's loopback (`::1`, then `127.0.0.1`). `<job>` is the job's name in lower case and must be a valid DNS label; a job whose name is not one cannot be reached this way. The proxy needs no token, and it serves no UI or API path.
+
+| Check, in order | Refusal |
+|---|---|
+| The peer is in `local_peers` and the request has no proxy headers (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `Via`, `Tailscale-*`). Paired devices and every other peer fail it | 403 `not_local` |
+| The job exists, is live, and `<port>` is in its block (`port_base` … `port_base + 9`). Ports 4740 and 4741, other jobs' ports and ports outside the block fail it | 403 `port_not_allowed` |
+| Something listens on `<port>` | 502 `port_unreachable` |
+
+The daemon's `Cookie` and `Authorization` headers are never forwarded, `Set-Cookie` from the job loses its `Domain=`, and `Host` is sent as `127.0.0.1:<port>`. See [Docker](../user/docker.md#links-to-a-jobs-ports) and [Security](../user/security.md#job-port-links).
+
 ## Changes
 
 **Storage sizes are split (changed).** In `GET /storage`, a job's `size` is its worktree only and the new `logs` is its chat and action logs. An ended job without a worktree used to report its logs in `size`; it now reports 0 there.

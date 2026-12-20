@@ -54,6 +54,17 @@ Whatever runs `xherd` as your user has your rights, approvals included: a coding
 - Changing `bind` to a non-loopback address makes the daemon reachable from the network. Requests from other machines do not get the local user's rights, but the daemon is not built to face a network. `xherd security check` warns about it.
 - Open in → Terminal uses the `xherd-term://` link handler you install on your computer. Any web page can fire that link; your browser asks first (unless you chose "Always allow" for a site), and the handler opens only a folder that is itself a job worktree under xherd's worktrees folder (no subfolder, no symlink leading elsewhere), runs nothing taken from the link, and starts a plain shell there. That shell's own start-up (a git prompt, `direnv`) then runs in a folder a job wrote, as when you `cd` there yourself. Nothing on your computer runs a command sent by the daemon: every Open-in entry is a link. The one exception, on a native install, is **Show in Finder** (File Explorer, Files), for the worktree or one changed file: the daemon runs the file manager, only for a request from its own computer. A file must be a regular file that resolves inside the job's worktree (no `..`, no absolute path, no symlink leading out); it is shown in its folder, never opened with a default app or run, since a job wrote it.
 
+## Job port links
+
+In the container, a job's dev server is reached through `<port>-<job>.localhost` on the daemon's own port (see [Docker](docker.md#links-to-a-jobs-ports)). That is a new origin per port, and it is built so the page behind it gets no rights:
+
+- It is served only to the local peer (the gateway the published port arrives from, without proxy headers). Paired devices and any other peer get 403 `not_local`, so a phone cannot use it to reach a job's server.
+- Only the ten ports of a live job's block are served. The daemon's own ports (4740, 4741), other jobs' ports and any other port are refused.
+- Your `Cookie` and `Authorization` are never forwarded and `Domain=` is dropped from the job's cookies, so each stays on its own port's host and the job's page cannot read your session. Its `Origin` is not local, so the API and the websockets refuse it.
+- The proxy serves no UI or API path: a request to it always goes to the job's port.
+
+What it does not stop: a page served by one of the job's ports can call the job's other ports, since they belong to the same job and the same agents' user. Treat a job's servers as the job's own code.
+
 ## Remote access through a proxy
 
 Setup is in [Remote access](remote.md). The rules:

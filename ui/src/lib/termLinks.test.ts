@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findPaths, findUrls, pathLinks, pathUnder, type Row } from './termLinks';
+import { findPaths, findUrls, linkOpener, pathLinks, pathUnder, type Row } from './termLinks';
 
 const rows = (...t: (string | [string, boolean])[]): Row[] =>
   t.map((x) => (typeof x === 'string' ? { text: x, wrapped: false } : { text: x[0], wrapped: x[1] }));
@@ -127,5 +127,22 @@ describe('urlLinks on a real terminal', () => {
     expect(b.text).toBe(url);
     expect([a.range.start.x, a.range.end.x]).toEqual([7, 90]);
     expect([b.range.start.x, b.range.end.x]).toEqual([3, 3 + url.length - 84 - 1]);
+  });
+});
+
+describe('linkOpener', () => {
+  const click = (uri: string, rewrite = (u: string) => u.replace('localhost', 'proxied')) => {
+    const calls: unknown[][] = [];
+    linkOpener(rewrite, (...a) => calls.push(a))({} as MouseEvent, uri);
+    return calls;
+  };
+
+  it('opens the rewritten URL in a new tab', () => {
+    expect(click('http://localhost:41000/x')).toEqual([['http://proxied:41000/x', '_blank', 'noopener,noreferrer']]);
+  });
+
+  it('ignores anything but http(s)', () => {
+    expect(click('javascript:alert(1)')).toEqual([]);
+    expect(click('file:///etc/passwd')).toEqual([]);
   });
 });
