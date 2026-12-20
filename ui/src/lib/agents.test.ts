@@ -211,10 +211,9 @@ describe('suggestions (R30…R32)', () => {
     expect(canMarkDone({ flow: undefined, status: 'error' })).toBe(false);
   });
 
-  it('Continue as new job is for a done or cancelled job only', () => {
-    expect(canContinue({ status: 'done' })).toBe(true);
+  it('Continue as new job is for a cancelled job only', () => {
     expect(canContinue({ status: 'cancelled' })).toBe(true);
-    for (const status of ['running', 'idle', 'waiting-input', 'paused', 'watching', 'error'] as const) {
+    for (const status of ['done', 'running', 'idle', 'waiting-input', 'paused', 'watching', 'error'] as const) {
       expect(canContinue({ status })).toBe(false);
     }
   });
