@@ -2,7 +2,7 @@
 
 xherd keeps its settings in `config.json` in the data root (`XHERD_HOME`, else `$XDG_DATA_HOME/xherd`, else `~/.local/share/xherd`; in the container, `/var/lib/xherd-daemon/data`). Secrets (git tokens, plugin secrets, model provider keys) are in `secrets.json`, mode `0600`, never in `config.json`.
 
-Most settings are edited in the web UI (Settings) and saved to the file. A change saved through the UI or `PUT /api/v1/config` **applies at once** for every setting except `port`, `bind`, `maxConcurrentAgents`, `workspace`, `tmuxSocket` and `pluginSettings`, which are read at daemon start (the UI says "restart needed" when those differ). Live: the timeouts and limits (`idleAlertMinutes`, `gateParkMinutes`, `pauseTimeoutSec`, `freshSessions`, `maxSessionMinutes`, `prPollMinutes`, `maxReviewLoops`, `maxAutoApprovalsInRow`, the budgets, `maxDiffLines`, `sensitivePaths`, `uploadMaxBytes`, `uploadMaxJobBytes`, `uploadMaxFiles`, `permissionWaitSec`), `ui`, `autonomy`, `permissionMode`, `defaultRuntime`, `runtimeModels`, `openIn`, `toolchainDefaults`, `eventRetentionDays`, `ntfyServer`/`ntfyTopic`, `mutedNotifications`, `desktopNotifications`, `suggestAgents`, `welcomed`, `disabledPlugins` (the host, trust writer and toolchain plugins skip a disabled plugin), the commit identity and git access. A hand edit of `config.json` still needs a restart.
+Most settings are edited in the web UI (Settings) and saved to the file. A change saved through the UI or `PUT /api/v1/config` **applies at once** for every setting except `port`, `bind`, `maxConcurrentJobs`, `workspace`, `tmuxSocket` and `pluginSettings`, which are read at daemon start (the UI says "restart needed" when those differ). Live: the timeouts and limits (`idleAlertMinutes`, `gateParkMinutes`, `pauseTimeoutSec`, `freshSessions`, `maxSessionMinutes`, `prPollMinutes`, `maxReviewLoops`, `maxAutoApprovalsInRow`, the budgets, `maxDiffLines`, `sensitivePaths`, `uploadMaxBytes`, `uploadMaxJobBytes`, `uploadMaxFiles`, `permissionWaitSec`), `ui`, `autonomy`, `permissionMode`, `defaultRuntime`, `runtimeModels`, `openIn`, `toolchainDefaults`, `eventRetentionDays`, `ntfyServer`/`ntfyTopic`, `mutedNotifications`, `desktopNotifications`, `suggestAgents`, `welcomed`, `disabledPlugins` (the host, trust writer and toolchain plugins skip a disabled plugin), the commit identity and git access. A hand edit of `config.json` still needs a restart.
 
 Files are written atomically. Keys this version does not know are kept when saving. A `config.json` newer than the running xherd is refused with a message to update.
 
@@ -14,7 +14,7 @@ Files are written atomically. Keys this version does not know are kept when savi
 | `bind` | `127.0.0.1` | Bind address. In the container `XHERD_BIND` overrides it (`0.0.0.0`); the port is published on the host's loopback only |
 | `workspace` | `$XHERD_WORKSPACE`, else `~/xherd` | Absolute path holding `repos/` and `worktrees/` |
 | `tmuxSocket` | default server | tmux socket name (`tmux -L`) |
-| `maxConcurrentAgents` | `4` | Live jobs at once (1–64). The rest wait in *queued* |
+| `maxConcurrentJobs` | `4` | Live jobs at once (1–64). The rest wait in *queued* |
 | `pauseTimeoutSec` | `120` | How long a pause waits for the job's handoff note (5–3600); then it pauses without one |
 | `eventRetentionDays` | `90` | Events older than this are pruned daily (≥ 1) |
 | `idleAlertMinutes` | `15` | Notify when a job has been idle this long; `0` = off |
@@ -45,7 +45,7 @@ Files are written atomically. Keys this version does not know are kept when savi
 | `ui` | `{"jobView": "chat"}` | Settings → General → Appearance: `jobView` is `chat` or `terminal`, what a job's page opens in for a runtime with a chat view (each job remembers its own choice in the browser). A new config starts with `chat`; a config from an earlier version keeps `terminal` |
 | `permissionWaitSec` | `900` | Seconds a permission request waits for your answer in xherd (30 to 3600) before the runtime asks in the terminal. Applies at once |
 | `maxAutoApprovalsInRow` | `10` | After this many automatic approvals in a row the next gate waits for you; `0` = no limit |
-| `agentTokenBudget` | `0` | Tokens one job may use; `0` = off. 80 % notifies once, 100 % pauses the job at its next stop |
+| `jobTokenBudget` | `0` | Tokens one job may use; `0` = off. 80 % notifies once, 100 % pauses the job at its next stop |
 | `dailyTokenBudget` | `0` | Same, over all jobs per UTC day |
 | `maxDiffLines` | `1000` | A commit proposal with more changed lines is held for a human (1–1,000,000) |
 | `sensitivePaths` | `[]` | Globs: a commit proposal touching one is held. `*` stays within a folder, `**` crosses folders, a pattern without `/` matches a file name anywhere |
@@ -77,7 +77,7 @@ Settings → Repo profiles (stored in the database, not `config.json`; `GET/POST
 | `provider` | A [model provider](../user/guide.md#model-providers) connection for new jobs here; a default, not a ceiling: the request and the agent win over it, and it replaces `defaultProvider`. Ignored for a job whose runtime the provider does not support |
 | `drivers` | Runtime plugin → driver of new jobs (`terminal` or `acp`); replaces that runtime's `defaultDrivers` entry |
 | `sensitivePaths`, `maxDiffLines` | Replace the global values; an empty list switches the sensitive-path hold off |
-| `agentTokenBudget` | Replaces the global per-job budget (0 = off); the daily budget stays global |
+| `jobTokenBudget` | Replaces the global per-job budget (0 = off); the daily budget stays global |
 | `testCommand` | One shell command (one line) run in the worktree at each commit proposal; if it fails or times out, the commit is held for a human (only the exit status is shown) |
 | `lintCommand` | Like `testCommand`, run before it (a linter or formatter check); leave both empty to run nothing |
 | `instructions` | Added to the job's `instructions.md` |
@@ -91,7 +91,7 @@ Changes apply to running jobs at once, except `instructions`, which is written a
 
 | Settings tab | Keys |
 |---|---|
-| General | `maxConcurrentAgents`, `pauseTimeoutSec`, `workspace`, `eventRetentionDays`, `uploadMaxBytes`, `uploadMaxJobBytes`, `uploadMaxFiles` |
+| General | `maxConcurrentJobs`, `pauseTimeoutSec`, `workspace`, `eventRetentionDays`, `uploadMaxBytes`, `uploadMaxJobBytes`, `uploadMaxFiles` |
 | Gates & autonomy | `idleAlertMinutes`, `gateParkMinutes`, `freshSessions`, `autonomy`, `maxAutoApprovalsInRow`, `defaultRuntime`, `permissionMode`, `suggestAgents` |
 | Notifications | `mutedNotifications`, `desktopNotifications`, `ntfyServer`, `ntfyTopic` |
 | Open in | `openIn` |

@@ -18,7 +18,7 @@ You give xherd work: a sentence describing a change, or a ticket from your track
 | **TODOs** | Reminders and condition checks (below) |
 | **Time** | Job time and your time per day and ticket, cycle time, review rounds and rework |
 | **Usage** | Token usage over the last 7, 30 or 90 days (UTC): the period total, daily average and today against `dailyTokenBudget`, a bar per day with the budget as a dashed line (days over it are named in each bar's tooltip and counted), and the top ten jobs and saved agents with their share; a job still present also shows its lifetime total. Per-job history starts with the version that added this page, so older days count in the totals only. `#/usage`, not on a paired device |
-| **Settings** | General, Remote access, Gates & autonomy, Notifications, Open in, Git access, Model providers, Repo profiles, Backups, Plugins, About |
+| **Settings** | General, Remote access, Gates & autonomy, Notifications, Open in, Git access, Model providers, Repo profiles, Backups, Storage, Plugins, About |
 | **Setup checks** | What must be in place before jobs can run, each failing check with its fix |
 
 The Jobs list can be grouped by status, agent or flow (*Group*, `?group=agent|flow`) and filtered by the counters (`?f=needs|running|waiting|done`, the same in the By stage layout). The jump box in the bar (⌘K or `/`, see [Keyboard shortcuts](#keyboard-shortcuts)) jumps to a job by name or ticket, or to a saved agent by name. The bell in the bar keeps the latest notifications.
@@ -364,7 +364,7 @@ Not checked: the rendered file is tested, but whether a real Claude Code applies
 ## Limits and budgets
 
 - `maxSessionMinutes` ends a session that runs too long (after a handoff note) and pauses the job.
-- `agentTokenBudget` and `dailyTokenBudget` count tokens from the runtime's transcript after each stop: 80 % notifies, 100 % pauses the job.
+- `jobTokenBudget` and `dailyTokenBudget` count tokens from the runtime's transcript after each stop: 80 % notifies, 100 % pauses the job.
 - `maxReviewLoops` holds the review gate after that many review → fix rounds.
 
 ## TODOs
@@ -390,7 +390,7 @@ Settings → Notifications → *Which ones* mutes kinds everywhere. Automatic ap
 
 **Open** in the header of each file in the **Changes** tab opens that one file: in VS Code, Cursor or Zed, or through your links that contain `{file}`. **Show in Finder** (Show in File Explorer on Windows) shows the file selected in your file manager; on Linux, **Show in Files** opens the folder that holds it. It is offered under the same conditions as **Finder** above. An entry hidden in Settings is hidden here too. A deleted file has no **Open**, nor does a job whose worktree was removed, or a paired device. xherd never opens a file with the operating system's default app and never runs it.
 
-**Terminal** opens your own terminal app with the worktree as its folder, so you can build and run the app there. It needs a one-time setup on each computer, in Settings → Open in → *Terminal on this computer*: natively the **Install** button (or `xherd terminal-handler install`); in Docker the `curl … | sh` command shown there, run in a terminal on your computer (no `xherd` needed on it). That registers the `xherd-term://` link for you and keeps nothing running; the entry shows in the menu once the install has told xherd. Choose the terminal app there too (otherwise your desktop's default). Your browser asks before opening each link; Chrome's "Always allow" removes the prompt for that site. When Settings says *Update*, run the install again. On macOS this is not checked on a real Mac yet.
+**Terminal** opens your own terminal app with the worktree as its folder, so you can build and run the app there. It needs a one-time setup on each computer, in Settings → Open in → *Terminal on this computer*: natively the **Install** button (or `xherd terminal-handler install`); in Docker the `curl … | sh` command shown there, run in a terminal on your computer (no `xherd` needed on it). That registers the `xherd-term://` link for you and keeps nothing running; the entry shows in the menu once the install has told xherd. Choose the terminal app there too (otherwise your desktop's default). Your browser asks before opening each link; Chrome's "Always allow" removes the prompt for that site. When Settings says *Update*, run the install again.
 
 **Your links** (Settings → Open in) add entries for apps with their own URL scheme, for example `idea://open?file={dir}`: `{dir}` is the worktree and `{agent}` the job's name. A link whose URL contains `{file}`, for example `idea://open?file={file}`, is for one changed file: `{file}` is its full path, and the link shows in that file's **Open** menu instead of the worktree's. Web links (`http`, `https`…) are refused. The commands of older versions were removed; Settings names them once.
 

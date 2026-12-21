@@ -1,7 +1,7 @@
 # Add xherd support to your SDD
 
 > [!NOTE]
-> **Partly planned.** Today only level 0 works: your SDD runs under xherd as flow `none` (a plain session with your prompt). The calls below are the stable [XAP](../reference/xap.md) protocol, but xherd refuses stage, gate, task and commit calls from a flow `none` job (`no_flow`) until **dynamic flows** exist, and only the built-in pack can be loaded. Adding the calls now is safe: outside xherd they are skipped, and under xherd they will start working when dynamic flows land ([roadmap](../../ROADMAP.md)).
+> **Partly planned.** Without a flow pack, only level 0 works: your SDD runs under xherd as flow `none` (a plain session with your prompt). To get gates today, ship a [flow pack](flow-packs.md) as a [workflow plugin](plugins.md#workflow-plugins-kind-flow). The calls below are the stable [XAP](../reference/xap.md) protocol, but xherd refuses stage, gate, task and commit calls from a flow `none` job (`no_flow`) until **dynamic flows** exist. Adding the calls now is safe: outside xherd they are skipped, and under xherd they will start working when dynamic flows land ([roadmap](../../ROADMAP.md)).
 
 xherd runs coding agents in parallel and stops them at approval gates. If you maintain a spec-driven development (SDD) method (slash commands, skills or scripts), a few calls let it run under xherd with gates, approvals, autonomy and per-step models. You don't need to write an xherd pack. Outside xherd the calls are skipped, so your SDD keeps working as before.
 
@@ -11,8 +11,8 @@ xherd runs coding agents in parallel and stops them at approval gates. If you ma
 |---|---|---|---|
 | 0 | Nothing | xherd runs your commands as plain prompts (flow `none`): status, terminal, pause and resume | Works |
 | **1** | Add `xherd` calls at the end of each step (this guide) | Gates, approvals, autonomy; stages appear as your commands declare them | Planned (dynamic flows) |
-| 2 | Also ship `xherd-flow.yaml` ([flow packs](flow-packs.md)) | Stage list up front, document validation, task panels | Planned (external packs) |
-| 3 | Let xherd install your prompts | `xherd install` sets your SDD up in every runtime | Built-in pack only |
+| 2 | Also ship `xherd-flow.yaml` ([flow packs](flow-packs.md)) | Stage list up front, document validation, task panels | Works, as a workflow plugin |
+| 3 | Let xherd install your prompts | `xherd install` sets your SDD up in every runtime | Built-in and plugin packs |
 
 ## The rules
 

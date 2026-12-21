@@ -189,7 +189,7 @@ A write publishes `{"type": "agents"}`.
 
 ### Skills library
 
-Reusable skills agents list in `skills`. A skill is a folder `<data>/skills/<name>/` with a `SKILL.md` whose frontmatter has `name` (the folder's name) and `description`, and the files it uses. At most 1 MiB and 200 files per skill; no symbolic links and no hidden files. Names follow the job-name rule. Jobs do not use them yet (a copy into the worktree comes with the runtime skill target).
+Reusable skills agents list in `skills`. A skill is a folder `<data>/skills/<name>/` with a `SKILL.md` whose frontmatter has `name` (the folder's name) and `description`, and the files it uses. At most 1 MiB and 200 files per skill; no symbolic links and no hidden files. Names follow the job-name rule. Each job gets a copy of its agent's skills in its worktree when it is created.
 
 | Method and path | Does |
 |---|---|

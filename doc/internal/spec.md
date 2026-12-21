@@ -69,21 +69,9 @@ Key properties:
 - N5. No per-job containers in v1: all jobs share one container with all tools.
 - N6. **No visual workflow builder.** Flows and views are declared in text (YAML) inside packs and plugins.
 
-### 2.3 MVP scope (v1.0)
+### 2.3 MVP scope
 
-The full spec is larger than one release. v1.0 ships a usable tool; the rest follows in minor releases.
-
-| Area | v1.0 | Later |
-|---|---|---|
-| Runtimes | Claude Code (terminal driver) | Codex, opencode, ACP driver |
-| SDD | xherd built in; dynamic flows (§8.6) | External packs with `parse`, panel plugins |
-| Hosts / trackers | GitHub; tracker `none` and Jira (link only) | GitLab, Linear… |
-| Deployment | Local Docker, native binary (Linux, macOS) | Server/Kubernetes, Electron app |
-| UI | Overview, Job page, Settings, Setup checks, Welcome | Kanban, Inbox page, Work log, command palette |
-| Autonomy | `ask` and `important` with tripwires | `never` (unattended) after the guardrails have run in practice |
-| Plugins | Built-in plugins, `xherd plugin new/test/link` | Install from the UI, catalogue |
-| Toolchains | Version managers in the image; per-worktree resolution | Welcome installer, toolchain plugins |
-| Other | Guardrails §13, backups §15, updates §14 | TODOs, budgets, notifications beyond browser + ntfy |
+The first releases were cut against an MVP scope, now shipped and overtaken. What is built and what is left is in the [roadmap](../../ROADMAP.md).
 
 ## 3. Vocabulary
 
@@ -151,7 +139,7 @@ Statuses: `queued`, `running`, `waiting-input`, `blocked`, `idle`, `parked`, `pa
 
 | From | To | When |
 |---|---|---|
-| queued | running | A slot is free (live jobs < `maxConcurrentAgents`, default 4) |
+| queued | running | A slot is free (live jobs < `maxConcurrentJobs`, default 4) |
 | running | idle | The job stopped and nothing waits on the user |
 | running | waiting-input | The job stopped at a gate or asked a question |
 | running | blocked | The terminal shows a dialog (permission prompt) or the job reported `blocked` |
@@ -560,7 +548,7 @@ Screens are built from **panels** arranged by declarations. xherd's own job page
 | R-603 | The container runs jobs as the host user's UID/GID so files keep the user's ownership. |
 | R-604 | Runtime logins, xherd data, toolchains and caches live in a named volume (`xherd-home`). |
 | R-605 | Repos outside the workspace are rejected with the mount to add (`XHERD_EXTRA_PATHS`, also same-path) or a "clone into workspace" option. |
-| R-606 | `xherd docker init` (host) writes the compose file and `.env` for the detected engine; `xherd docker doctor` checks same-path mounts, ownership, host-side file changes seen in the container, SSH job, and port binding to `127.0.0.1`, each with a fix. |
+| R-606 | `xherd docker init` (host) writes the compose file and `.env` for the detected engine; `xherd docker doctor` checks same-path mounts, ownership, host-side file changes seen in the container, SSH agent, and port binding to `127.0.0.1`, each with a fix. |
 | R-607 | The native binary (host tmux) is supported with the same behaviour. |
 | R-608 | Each job gets `XHERD_PORT_BASE` (a free block of 10 ports) so dev servers of parallel jobs do not collide. |
 | R-609 | **Job actions** (#193). A job registers named commands with `xherd action add|rm|ls|log` (kind `service` or `task`, `id` a slug, `run` one line, `cwd` inside the worktree). The coding agent can register and read the output of an action, never run, stop or approve one. Limit `maxActionsPerJob` (12); `jobActions` turns the calls off. |
@@ -579,15 +567,15 @@ Supported: Docker Desktop (reference), and OrbStack, Colima, Podman Desktop, Ran
 | ID | Requirement |
 |---|---|
 | R-681 | Remote URLs are used as they are; one install may mix HTTPS and SSH per host. |
-| R-682 | SSH: the host's SSH job forwarded into the container (Linux `$SSH_AUTH_SOCK`, Docker Desktop `/run/host-services/ssh-auth.sock`, exposed to the container user through a proxy owned by that user), or mounted/secret key files referenced in an xherd-managed SSH config include. |
+| R-682 | SSH: the host's SSH agent forwarded into the container (Linux `$SSH_AUTH_SOCK`, Docker Desktop `/run/host-services/ssh-auth.sock`, exposed to the container user through a proxy owned by that user), or mounted/secret key files referenced in an xherd-managed SSH config include. |
 | R-683 | Host keys: GitHub, GitLab and Bitbucket keys pre-seeded; other hosts' fingerprints shown in the UI for the user to accept. |
 | R-684 | HTTPS: tokens through a git credential helper (`gh`, `glab`, or `xherd credential`), never in URLs or `.git/config`; optional CA bundle per host. |
 | R-685 | Settings → Git access per host: protocols, credential source, username, CA; optional `preferHttps`/`preferSsh` rewrite (off by default). Host plugins reuse the token. |
-| R-686 | Welcome steps "Commit identity" (name and email jobs commit as; required, git refuses to commit without it) and "Git hosts": use the SSH job, log in with GitHub's device flow (`gh auth login --web`, code shown in the UI), or paste a token; each ends with a live test of git transport and API access. |
+| R-686 | Welcome steps "Commit identity" (name and email jobs commit as; required, git refuses to commit without it) and "Git hosts": use the SSH agent, log in with GitHub's device flow (`gh auth login --web`, code shown in the UI), or paste a token; each ends with a live test of git transport and API access. |
 | R-687 | `xherd git doctor [host] [--repo URL]` checks, in order: job socket readable, key loaded (`ssh-add -l`), host key known, credential helper configured, token valid with the needed permissions, organisation SSO authorised, OAuth app allowed by the organisation, git vs API access separately. It prints the first failure with its fix and never prints secrets. |
 | R-688 | An auth failure during a job's push or a host command blocks the job with reason "git access" and shows the doctor result. |
 | R-689 | **Providers and hosts (proposed, revises D19).** A *provider* is a `host` plugin (GitHub, GitLab, Gitea, Bitbucket, …): it owns the host's API (pull requests, checks, comments, replies, templates) and what is specific to its access. A *host* is configuration: a hostname bound to one provider, with its protocols, credential source, username and CA. Several hosts may share a provider (`gitlab.com` and `git.example.com` both use `gitlab`). The provider of a known hostname is filled in by itself; any other hostname is bound by choosing a provider. Issues are not a provider's job: they come from `tracker` plugins. |
-| R-690 | A provider's manifest declares, in a `data.git` block: the hostnames it claims (patterns), the git credential helper (argv) and the token's username, the browser login (argv with `{host}`; absent = paste a token), the ordered doctor checks of its API (each with its fix), and the token permissions it needs (shown in the UI). Transport stays in xherd and per hostname: SSH job and keys, known hosts, token storage, the managed gitconfig, `preferHttps`/`preferSsh` rewrites, the pre-push guard. |
+| R-690 | A provider's manifest declares, in a `data.git` block: the hostnames it claims (patterns), the git credential helper (argv) and the token's username, the browser login (argv with `{host}`; absent = paste a token), the ordered doctor checks of its API (each with its fix), and the token permissions it needs (shown in the UI). Transport stays in xherd and per hostname: SSH agent and keys, known hosts, token storage, the managed gitconfig, `preferHttps`/`preferSsh` rewrites, the pre-push guard. |
 | R-691 | A provider that needs a command-line tool declares `requires` (the binary and its check), `install` (argv) and `instructions` (text per OS). In the container the install runs from the UI in a terminal, into the agents' home (a runtime plugin that pins `version` and `sha256` per architecture is installed by the daemon itself, at start and when switched on; a job for a runtime still missing is refused with `runtime_missing`); natively xherd never installs on the host and shows the instructions (as R-653). The card, Setup checks and the Git hosts step say what is missing. A provider that talks to the API with a token needs none of this. |
 | R-692 | Every argv a provider supplies is fixed; `{host}` and other values reach commands only as whole arguments, never spliced into shell text. An external provider is installed through the D16 flow, which shows the commands (credential helper, login, install) before they can run. |
 | R-693 | A `config.json` written before providers keeps loading: `credential` `gh` binds the host to `github`, `glab` to `gitlab`, `xherd` and `none` to no provider (a host with no provider named is still bound to the first provider whose patterns claim its name, so API checks and the token user are kept). |
@@ -904,14 +892,7 @@ The core (sessions, stages, gates, autonomy, per-step models, XAP, ledgers, view
 
 ## 21. Roadmap
 
-1. **v1.0**: MVP scope (§2.3).
-2. **v1.x**: Codex and opencode runtimes; Kanban, To review, Work log; Welcome toolchain installer and toolchain plugins; plugin install from the UI and catalogue; TODOs; `never` autonomy.
-3. **ACP driver** per runtime, selectable per job.
-4. Server and Kubernetes deployment; VS Code Remote-SSH entries.
-5. **Electron desktop app** with tray, notifications and built-in host companion.
-6. Panel plugins; declarative views for external packs; PR-review flow pack; research/design flow pack.
-7. Per-job containers with egress allowlists; parallel task execution inside one job (sub-worktrees, different models per task).
-8. Multi-repo tickets.
+Kept in the [roadmap](../../ROADMAP.md) and in [design §18](design.md#18-milestones).
 
 ## 22. Decisions
 

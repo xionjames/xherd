@@ -21,7 +21,7 @@ The CLI talks to the daemon over [HTTP](http-api.md) at `http://127.0.0.1:<port>
 | `xherd plugin remove NAME [--forget] [--yes]` | Delete an external plugin's folder; `--forget` also drops its settings and secrets. Refused while a live job uses it; for a workflow plugin, `plugin_in_use` while any job that has not ended (a paused one too) uses its pack. Its agents stay |
 | `xherd install [--runtime R] [--pack P] [--remove-obsolete]` | Install the pack's commands (`/xherd:*`) for runtimes. Default: the xherd pack, every runtime plugin that is switched on; `--pack` takes the built-in pack or a loaded workflow plugin's (`unknown_pack` otherwise). Runs in the daemon, so commands land where jobs run. The daemon does the same at every start, so this is rarely needed. A file you edited is kept (the new text goes beside it as `<file>.xherd-new`) until you choose in Setup; files the pack no longer ships are listed, and `--remove-obsolete` deletes them (and empty folders left behind) |
 | `xherd docker init [--workspace DIR] [--image I] [--port N] [--extra-path DIR]… [--force]` | Write `~/.config/xherd/compose.yaml` and `.env` for the detected engine. `--extra-path` mounts another folder with repositories at the same path; `--force` rewrites an existing file |
-| `xherd docker doctor` | Check engine, mounts, ownership, SSH job and port binding; each finding has a fix |
+| `xherd docker doctor` | Check engine, mounts, ownership, SSH agent and port binding; each finding has a fix |
 | `xherd docker update [--no-pull]` | Pause live jobs, take a backup (the last 3 of these are kept; a failed backup stops the update unless `--force`), pull and recreate the container, wait for health, resume |
 | `xherd doctor [--json]` | Print the [setup checks](../user/guide.md), then test every [model provider](#model-providers) connection (no prompt is sent). `FAIL` marks a required check or a model provider check that fails, or a connection in use whose test fails; `WARN` marks a failure that does not count. Exit 0 when nothing fails, 1 when something does, 2 when the daemon cannot be asked |
 | `xherd security check` | Exposure overview: network binding, user split, plugins, limits, autonomy. Informational: warnings do not change the exit code |
@@ -69,14 +69,14 @@ The CLI talks to the daemon over [HTTP](http-api.md) at `http://127.0.0.1:<port>
 | `xherd attach <job> --action <id>` | Attach to a running action's session instead of the job's (refused when the action is not running) |
 | `xherd shell <job>` | A shell in the job's worktree |
 | `xherd open <job> [--app A]` | Open the worktree in an app on this computer: apps from `~/.config/xherd/open.json`, else editors found on `PATH` |
-| `xherd terminal-handler install\|uninstall` | Register (or remove) the `xherd-term://` link behind Open in → Terminal, for the user running it: the handler `xherd-open-terminal` opens your own terminal app in a job's worktree, and accepts nothing but a job worktree under this daemon's worktrees folder. Linux: `~/.local/bin/xherd-open-terminal` and `xherd-term.desktop` (`xdg-mime`); macOS: a small app in `~/Library/Application Support/xherd/` (not checked on a Mac yet). Then it tells the daemon, which shows the Terminal entry; with the daemon down it warns and still installs. Native installs only: in Docker run the `curl … \| sh` command from Settings → Open in on your computer (refused inside the container). Settings → Open in → Install does the same |
+| `xherd terminal-handler install\|uninstall` | Register (or remove) the `xherd-term://` link behind Open in → Terminal, for the user running it: the handler `xherd-open-terminal` opens your own terminal app in a job's worktree, and accepts nothing but a job worktree under this daemon's worktrees folder. Linux: `~/.local/bin/xherd-open-terminal` and `xherd-term.desktop` (`xdg-mime`); macOS: a small app in `~/Library/Application Support/xherd/`. Then it tells the daemon, which shows the Terminal entry; with the daemon down it warns and still installs. Native installs only: in Docker run the `curl … \| sh` command from Settings → Open in on your computer (refused inside the container). Settings → Open in → Install does the same |
 
 `xherd new` options:
 
 | Flag | Meaning |
 |---|---|
 | `--ticket` | The ticket: an issue URL (`https://acme.atlassian.net/browse/PAY-412`, `https://github.com/acme/api/issues/12`) or a key (`PAY-412`, `#12`). Its key starts the branch name (`PAY-412-<name>`, `12-<name>`); without one the branch is the name. A URL no enabled tracker reads is kept as a link only |
-| `--flow` | A flow of the pack (the built-in `feature`, `bugfix` or `quick`, or one of a workflow plugin's), or `none` for a plain session with your prompt (default `feature`) |
+| `--flow` | A flow of the pack (the built-in `feature`, `bugfix`, `quick` or `auto`, or one of a workflow plugin's), or `none` for a plain session with your prompt (default `feature`) |
 | `--pack` | The flow pack: the name of a [workflow plugin](../extend/plugins.md#workflow-plugins-kind-flow) (default: the built-in `xherd`). Refused with `unknown_pack` when no loaded pack has that name (a plugin installed after the last restart is not loaded yet); ignored with `--flow none` |
 | `--repo` | A local path, or a URL cloned once into `<workspace>/repos/<host>/<path>`. Default: the current directory when it is inside a git repository; otherwise, with an `https://` `--ticket` that an enabled tracker reads, the ticket's repository (`https://github.com/acme/api/issues/12` → `https://github.com/acme/api`), cloned like any URL. Without either, `repo_required`. An explicit `--repo` always wins |
 | `--base` | Base branch (default: the repository's default). `origin` is fetched first; a plain local branch is fast-forwarded to `origin/<branch>` when that is possible, otherwise used as it is |
@@ -95,7 +95,7 @@ A saved agent is a named, versioned setup (runtime, model, autonomy, tool permis
 
 | Command | Does |
 |---|---|
-| `xherd agent ls` | Agents with their version, status, runtime, workflow, live jobs and last job |
+| `xherd agent ls` | Agents with their status, runtime, fallback runtime, live jobs and last job |
 | `xherd agent show <agent>` | Every setting of one agent |
 | `xherd agent new <name> [flags]` | Save an agent. Default runtime `claude-code` |
 | `xherd agent edit <agent> [flags]` | Change the settings given; the agent's version goes up by one. The name cannot change |
@@ -166,5 +166,5 @@ Exit codes of XAP calls: `0` accepted, `2` refused (stderr has a one-line reason
 | `XHERD_ENV=1` | jobs | Set in job sessions; SDKs call xherd only when it is `1` |
 | `XHERD_BIN`, `XHERD_JOB_TOKEN`, `XHERD_PORT_BASE` | jobs | The binary path, the job's token, the first of its 10 reserved ports |
 | `XHERD_SANDBOX=1`, `XHERD_BIND`, `XHERD_LOCAL_PEERS`, `XHERD_QUEUE` | container | See [Docker](../user/docker.md) |
-| `XHERD_UID`, `XHERD_GID`, `XHERD_PORT`, `XHERD_IMAGE`, `XHERD_SSH_SOCK` | compose `.env` | Your ids, published port, image to run, forwarded SSH job socket (written by `xherd docker init`) |
+| `XHERD_UID`, `XHERD_GID`, `XHERD_PORT`, `XHERD_IMAGE`, `XHERD_SSH_SOCK` | compose `.env` | Your ids, published port, image to run, forwarded SSH agent socket (written by `xherd docker init`) |
 | `XHERD_EXTRA_PATHS` | container | Colon-separated extra folders mounted at the same path where repositories may live outside the workspace |

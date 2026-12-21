@@ -22,14 +22,14 @@ What xherd is and what it looks like: the [project README](../README.md).
 
 - [Plugins](extend/plugins.md): runtimes, git hosts, issue trackers, toolchains; the manifest and the command protocol
 - [Flow packs](extend/flow-packs.md): stages, gates and the prompts that drive them
-- [Add xherd support to your SDD](extend/integrate-your-sdd.md): run your own spec-driven method under xherd (partly planned)
+- [Add xherd support to your SDD](extend/integrate-your-sdd.md): run your own spec-driven method under xherd (XAP-only integration is planned)
 
 ## Working on xherd
 
 - [Running from source](dev/from-source.md): build the image or the binary from this repository
 - [Development](dev/development.md): prerequisites, build and test, conventions, common changes, releases, writing docs
 - [Architecture](dev/architecture.md): crates, actors, gates, sessions, plugins, guardrails, storage
-- [`AGENTS.md`](../AGENTS.md): working notes for coding agents (status per feature, gotchas)
+- [`AGENTS.md`](../AGENTS.md): working notes for coding agents (layout, conventions, gotchas)
 - [Roadmap](../ROADMAP.md): what is done and what is left, by theme
 
 ## Working documents

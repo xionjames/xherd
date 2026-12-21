@@ -20,7 +20,7 @@ Cite requirement ids (`R-009`) in doc comments where code implements one.
 - **Agent**: a saved persona (`AgentDef`: runtime, model, mode, autonomy, instructions, skills, memory). A flow stage can be assigned an agent; `Job.agents` holds snapshots, `Job.current_agent` the one running.
 - **Flow / pack / stage**: a flow pack (`packs/xherd`) defines flows (`feature`, `bugfix`, `quick`), each a list of stages with gates. `quick` (implement, ship, pr-review, pr: one commit gate, no spec/review) can be promoted to `feature` by the user (`Daemon::promote`, `xherd promote`, never an agent). `auto` (one triage stage) is the one flow an agent may leave: `xherd triage pick` (`Daemon::triage_plan`, actor `on_pick`) or the user's `xherd pick-flow` (`Daemon::pick_flow`) switches to a flow that has a `description`; autonomy `ask` opens a `flow-pick` gate, otherwise the switch happens at the agent's stop (`Job.triage`, events `triage-picked`, `flow-switched`).
 - **Action**: a named command a job registers (`xherd action add`) and the user runs in its own tmux session `xherd-<job>-act-<id>`; `service` or `task`. Code: `xherd_core::action` (`ActionDef`, `JobAction`), `Job.actions`/`port_base`, `Profile.actions`, daemon `actions.rs`, `/api/v1/jobs/…/actions`. Not a flow command or a saved agent.
-- **Runtime**: a plugin that provides the coding CLI (`claude-code`, `opencode`, `codex`). The OS user that runs sessions is the "agents' user" (`as_agent`, `XHERD_AGENT_*` are about that user, not saved agents).
+- **Runtime**: a plugin that provides the coding CLI (`claude-code`, `opencode`, `codex`, `pi`). The OS user that runs sessions is the "agents' user" (`as_agent`, `XHERD_AGENT_*` are about that user, not saved agents).
 
 ## Layout
 
@@ -36,7 +36,7 @@ Cite requirement ids (`R-009`) in doc comments where code implements one.
 | `crates/xherd-git` | `Git`: worktrees (`--no-track`), diffs, commits, bundles, `info/exclude`. |
 | `crates/xherd-cli` | Binary `xherd`: `daemon`, `init`, `new`, `ls`, `install`, job actions, `hook`/`report`, XAP calls, `docker`, `open`/`attach`/`shell`, `credential`, `git doctor`, `toolchain exec`, `backup`, `agent`, `flow`, `terminal-handler`. |
 | `packs/xherd` | Built-in flow pack: `xherd-flow.yaml`, `FORMAT.md` (document formats), `commands/*.md` (the prompts). |
-| `plugins/*` | Built-in plugins: runtimes (`claude-code`, `opencode`, `codex`), toolchains (`sdkman`, `nvm`, `uv`, `go`, `rustup`), hosts (`github`, `gitlab`, `bitbucket`), trackers (`jira`, `github-issues`, `gitlab-issues`), view (`herd-tiles`). |
+| `plugins/*` | Built-in plugins: runtimes (`claude-code`, `opencode`, `codex`, `pi`), model providers (`openrouter`, `bedrock`, `ollama`, `custom-provider`), toolchains (`sdkman`, `nvm`, `uv`, `go`, `rustup`), hosts (`github`, `gitlab`, `bitbucket`), trackers (`jira`, `github-issues`, `gitlab-issues`), view (`herd-tiles`). |
 | `ui` | Svelte 5 + Vite + TypeScript, pnpm. `src/app.css` has tokens and component classes; `lib/` (state, router, api, pure helpers), `components/`, `pages/`, `panels/`. |
 | `deploy/docker`, `deploy/compose`, `deploy/nfpm` | Image, compose files, packages. |
 | `.github/workflows` | `ci.yml` (fmt, clippy, tests with tmux, UI checks, image build), `release.yml` (tag → binaries, packages, image). |
@@ -84,6 +84,7 @@ Test rules: set `workspace` in `config.json` or tests write to the real `~/xherd
 - JSON on the wire and in files is camelCase; enum values are kebab-case. `Change` hub messages are tagged `type` (kebab-case).
 - Files the daemon writes go through `paths::write_atomic`; secrets are mode 0600.
 - Minimal code: no abstraction for a single use; flag unrelated problems instead of fixing them silently.
+- UI standards (tokens, the "needs a human" mark, page shell, visual check): `doc/dev/development.md` → UI standards.
 - Clean room: never copy or name proprietary tools, prompts, texts or design tokens from other products.
 - Docs and AGENTS.md: keep them current with behaviour; AGENTS.md only through shared memory.
 - Commits: one per working piece; tests and clippy pass at each.
@@ -135,7 +136,7 @@ Test rules: set `workspace` in `config.json` or tests write to the real `~/xherd
 
 ## Runtimes and plugins
 
-- Model providers (`provider` plugin kind: `custom-provider`, `openrouter`; code in `xherd-plugin/src/provider.rs` and `xherd-daemon/src/providers.rs`): named connections keep values in `config.json` `providerConnections` and secrets in `secrets.json` (write-only in every API/CLI output; routes take `User`). The key reaches the runtime only through a 0600 env file under `<workspace>/.xherd-providers/` sourced by a `sh` launcher (`ProviderEnv::wrap`, `Actor::provider_argv`): never put a value in argv, tmux env, `.xherd/`, `job.json` or events. Tests use a sentinel secret and grep for it. ACP jobs ignore the provider. Testing a connection and listing its models are data in the manifest (`data.api`), requested by the daemon itself (`provider_check.rs`): no redirect, no `ureq` error text or answer body in messages.
+- Model providers (`provider` plugin kind: `custom-provider`, `openrouter`, `bedrock`, `ollama`; code in `xherd-plugin/src/provider.rs` and `xherd-daemon/src/providers.rs`): named connections keep values in `config.json` `providerConnections` and secrets in `secrets.json` (write-only in every API/CLI output; routes take `User`). The key reaches the runtime only through a 0600 env file under `<workspace>/.xherd-providers/` sourced by a `sh` launcher (`ProviderEnv::wrap`, `Actor::provider_argv`): never put a value in argv, tmux env, `.xherd/`, `job.json` or events. Tests use a sentinel secret and grep for it. ACP jobs ignore the provider. Testing a connection and listing its models are data in the manifest (`data.api`), requested by the daemon itself (`provider_check.rs`): no redirect, no `ureq` error text or answer body in messages.
 - `ureq_proto` logs raw request bytes, `Authorization` included, at trace level. `log_subscriber` (`xherd-cli/src/main.rs`) caps it with a filter layer of its own, because an `XHERD_LOG` directive can outrank one added to the `EnvFilter`; keep it that way.
 
 - A job's runtime is chosen at creation (request, profile, then config `defaultRuntime`) and kept in `Job.runtime`. A runtime manifest's `data.terminal` declares launch argv, permission modes (`ask|edits|auto|all`, each with explicit flags; `all` only in the sandbox), hook file format and event map, `trust`, `resume`, `usage`, `modelArgs`, `models`, `check`, `skills`, `promptArgs`.
@@ -155,5 +156,5 @@ Test rules: set `workspace` in `config.json` or tests write to the real `~/xherd
 - `app.css` classes are global and a later rule wins: grep `ui/src/app.css` (and components) for a class name before adding one (`.hint` is the form help text).
 - One component of each kind (`PageHead`, `Panel`, `SaveBar`, `Tabs`, `Seg`, `Callout`, `Dialog`, `FilePath`); one `primary` button per view; never `alert`/`confirm`. Data pages use the full width, form pages are capped (`.stack.mid`, `.stack.narrow`). Under 760px the layout folds (bottom sheets, 40px touch buttons, 16px inputs).
 - The UI blocks every screen but Setup checks and Settings while a required check fails, and sends a first-run user to `#/welcome`.
-- Routes: Inbox `#/inbox`, Jobs `#/` (jobs `#/jobs/<name>`), Board, Team (Agents, Flows, Skills), TODOs, Time, Settings. `types.ts` mirrors the wire JSON.
+- Routes: Inbox `#/inbox`, Jobs `#/` (jobs `#/jobs/<name>`), Board, Team (Agents, Flows, Skills), TODOs, Time, Usage, Settings. `types.ts` mirrors the wire JSON.
 - The terminal (`TermView.svelte`, xterm.js) needs Shift+drag to select (Option on a Mac); theme is `data-theme` on `<html>` with `localStorage` `xherd.theme`.

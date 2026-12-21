@@ -1,6 +1,6 @@
 # Development
 
-For people changing xherd itself. Read [Architecture](architecture.md) first; [Running from source](from-source.md) covers building and running the image or the binary. `AGENTS.md` at the repository root is the working guide for coding agents and records the current status and gotchas; keep it current when you change behaviour.
+For people changing xherd itself. Read [Architecture](architecture.md) first; [Running from source](from-source.md) covers building and running the image or the binary. `AGENTS.md` at the repository root is the working guide for coding agents and records the conventions and gotchas; keep it current when you change behaviour.
 
 ## Prerequisites
 
@@ -16,9 +16,9 @@ For people changing xherd itself. Read [Architecture](architecture.md) first; [R
 | `crates/` | The Rust workspace (see [Architecture](architecture.md#crates)) |
 | `ui/` | Web UI: Svelte 5, Vite, TypeScript, pnpm |
 | `packs/xherd/` | The built-in flow pack: `xherd-flow.yaml`, `FORMAT.md` (document formats), `commands/*.md` (job prompts) |
-| `plugins/` | Built-in plugin manifests: runtimes `claude-code`, `opencode`, `codex`, `pi`; hosts `github`, `gitlab`, `bitbucket`; trackers `jira`, `github-issues`, `gitlab-issues`; toolchains `sdkman`, `nvm`, `uv`, `go`, `rustup` |
+| `plugins/` | Built-in plugin manifests: runtimes `claude-code`, `opencode`, `codex`, `pi`; hosts `github`, `gitlab`, `bitbucket`; trackers `jira`, `github-issues`, `gitlab-issues`; toolchains `sdkman`, `nvm`, `uv`, `go`, `rustup`; model providers `openrouter`, `bedrock`, `ollama`, `custom-provider`; view `herd-tiles` |
 | `deploy/docker`, `deploy/compose`, `deploy/nfpm` | Dockerfile, the compose files (build from source, and the release one), `.deb`/`.rpm` packaging |
-| `scripts/` | `demo/server.mjs` (mock API for screenshots and videos); `demo.sh` and its seed data (older, needs updating) |
+| `scripts/` | `demo/server.mjs` (mock API for screenshots and videos); `demo.sh` and its seed data (a real daemon with fake jobs) |
 | `doc/` | This documentation ([index](../README.md)) |
 
 ## Build, run, test
@@ -49,7 +49,7 @@ xherd marks each new worktree trusted in Claude Code's config, so no trust step 
 
 `node scripts/demo/server.mjs [port]` (default 4811) serves `ui/dist` with a mock API: generic agents, five flows, sixteen jobs in three repositories, a fake document, diff and terminal. It needs no daemon, tmux or `HOME`; build the UI first (`pnpm -C ui build`). It is what the screenshots in `doc/assets/` and the tour video come from.
 
-`scripts/demo.sh [dir]` is older and **needs updating before use** (its seed fills the table `agents` from before the job rename). It runs a throwaway daemon on <http://127.0.0.1:4741/> with fake jobs (`scripts/demo-seed.py`): two waiting at a gate, one watching a PR, one paused, one done. It uses its own data root, workspace and `HOME` plus stub `claude`/`gh` commands, so nothing of yours is touched. It needs a built daemon and `ui/dist`. Jobs are never "running" (that needs a live tmux session). Warnings about "restored worktree not prepared" are expected: the fake worktrees are plain folders.
+`scripts/demo.sh [dir]` runs a throwaway daemon on <http://127.0.0.1:4741/> with fake jobs (`scripts/demo-seed.py`): two waiting at a gate, one watching a PR, one paused, one done. It uses its own data root, workspace and `HOME` plus stub `claude`/`gh` commands, so nothing of yours is touched. It needs a built daemon and `ui/dist`. Jobs are never "running" (that needs a live tmux session). Warnings about "restored worktree not prepared", "hook files not refreshed" and "PR poll failed" are expected: the worktrees are plain folders and `gh` is a stub.
 
 ### Tests
 
@@ -71,6 +71,19 @@ xherd marks each new worktree trusted in Claude Code's config, so no trust step 
 - Keep code minimal: no abstraction for a single use. Cite a requirement id in doc comments where code implements one.
 - UI: tokens and component classes live in `ui/src/app.css`. `--gate` (ember orange) means "needs a human" and nothing else. Status is never colour alone. Job-written Markdown goes through `lib/markdown.ts` (marked + DOMPurify), never raw. UI panels key effects on `const id = $derived(job.id)`, not `job.id`.
 - Dependencies: `rusqlite` is pinned to the version `rusqlite_migration` uses; bump both together.
+
+## UI standards
+
+1. **Text colour.** `--ink` body, `--ink-2` secondary, `--ink-3` muted (the floor for any text), `--ink-4` placeholders and non-text marks only, never on `--pen-2`. A new pair needs a contrast number in the PR; AA is 4.5:1 for text under 18px.
+2. **One mark for "needs a human".** `<Icon name="handSolid" solid />` in `--gate`. No emoji in markup; where only a string fits, write "needs you".
+3. **No native chrome.** Selects, checkboxes and radios take their look from `.x` rules; a new control type goes into `app.css` first.
+4. **Page shell.** `PageHead` + `.stack` (`mid` or `narrow`) or `.body`: `narrow` for forms, `mid` for charts and lists (Time, Usage, TODOs, Agent), full width for tables and boards.
+5. **Header rhythm.** One-line `sub`, tabs below it, actions top right.
+6. **Empty and loading.** Every list has an `.empty` that says what it is and, when the user can fix it, the button that does. Loading is a quiet line, never a spinner over content.
+7. **Dividers** are borders or gaps, never characters.
+8. **Scrolling strips** (`overflow-x`) get an edge fade.
+9. **Mobile first screen.** At 390px a job's first screen shows the decision band and the start of the content.
+10. **Check visually** before and after: `node scripts/demo/server.mjs 4811`, then look at both themes at 1440px and 390px.
 
 ## Common changes
 
@@ -121,7 +134,7 @@ One commit per working piece, on a branch per piece of work; tests and clippy pa
 | `doc/dev/` | People changing xherd | Running from source, this page, architecture |
 | `doc/internal/` | Working documents | The product spec and the design (requirement ids `R-xxx`, decisions); to be retired as the docs above cover them |
 
-Write for the reader of that folder: user docs name screens and commands, not types. Say what is not built rather than leaving it out. Images go in `doc/assets/` (`scripts/demo.sh` for screenshots with mocked data). Diagrams are Mermaid, which GitHub renders.
+Write for the reader of that folder: user docs name screens and commands, not types. Say what is not built rather than leaving it out. Images go in `doc/assets/` (`node scripts/demo/server.mjs` for screenshots with mocked data). Diagrams are Mermaid, which GitHub renders.
 
 ## Further reading
 

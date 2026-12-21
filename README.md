@@ -80,6 +80,8 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 - A live terminal per job in the browser, or a chat view that follows a Claude Code session with permission and question cards. **Ask** gives a stopped job a quick session with your question, held until you finish it.
 - Drop or paste files and screenshots on a job's terminal to hand them to the coding agent; a file path in the terminal downloads that file.
 - Job actions: the test, lint and dev commands xherd finds in the repository or the job registers, approved by you and run from the job page in their own session.
+- Continue a cancelled job as a new one, on its branch and with its memory.
+- At a runtime's usage limit a job waits and resumes by itself, or moves to its agent's fallback runtime.
 - Pause with a handoff note, resume where the conversation left off, and "Pause all" as a kill switch.
 - Jobs survive restarts: parked at their gate or resumed, not lost.
 
@@ -123,12 +125,14 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 - Notifications in the bell, the browser, the desktop (native installs) and on your phone through Web Push or ntfy.
 - Keyboard shortcuts (`?` lists them) and a hint mode to click anything from the keyboard.
 - Issue trackers (Jira, GitHub issues, GitLab issues): ticket keys become links, the ticket shows beside the job, and you can post a summary once the PR is open.
+- Token usage per day, job and agent, and a Storage page that shows what takes disk space and cleans it up.
 - Time tracking per job and ticket, and TODOs: reminders, or conditions a read-only job run checks for you.
 
 ### Setup and operation
 
 - In Docker, toolchains (Java, Node, Go, Rust, Python) install inside the container, which also downloads the runtime CLIs it needs at first start. Open a worktree in your IDE or your own terminal.
 - Git access from the UI (HTTPS tokens, SSH keys, commit identity per repository owner) with a doctor that says what is wrong.
+- Model providers: point Claude Code, opencode or Codex at OpenRouter, Amazon Bedrock, Ollama or your own endpoint ([not yet run against the real services](doc/user/guide.md#model-providers)).
 - Repo profiles: base branch, autonomy, tripwires, test and lint commands, instructions and defaults per repository.
 - Backups of jobs and their work (`xherd backup create|verify|restore`), taken before every `xherd docker update`.
 - Remote access from your phone or another computer behind a private-network proxy (Tailscale, Caddy): sign in with the user token, or pair a phone as a remote control that can start and steer jobs but not change settings ([Remote access](doc/user/remote.md)).
@@ -136,13 +140,12 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 
 ### Planned
 
+- Worktree setup: copy untracked files such as `.env` and run setup commands for each new worktree ([#340](https://github.com/xionjames/xherd/issues/340)).
 - A runtime, model and effort per step.
 - Job actions declared by plugins and flow packs, and a Ports panel.
-- In Docker: port forwarding to a job's dev server.
-- A chat view for opencode and Codex.
 - Server and Kubernetes deployment, with a Helm chart.
 - Board cards and views declared by flow packs and profiles.
-- Your own spec-driven method under xherd, through your own flow pack or a few `xherd` calls ([draft guide](doc/extend/integrate-your-sdd.md)).
+- Your own spec-driven method under xherd, through a few `xherd` calls, without writing a flow pack ([draft guide](doc/extend/integrate-your-sdd.md)).
 
 ## Documentation
 
@@ -161,7 +164,7 @@ xherd borrows ideas from other projects. Thanks to their authors.
 
 - **[ai-parrot](https://github.com/phenobarbital/ai-parrot)**: its spec-driven tooling. One methodology rendered for several runtimes, an installer manifest with per-file hashes, an issue ledger and approvals tied to document hashes.
 - **[herdr](https://github.com/herdrdev/herdr)**: a terminal workspace for coding agents. The CLI as the plugin API, an install preview, a GitHub-topic catalogue and job status pushed with a sequence number.
-- **[Rex](https://www.superlogical.com/rex/docs/installation)**: files and ports through a remote terminal. Dropping a local file into the terminal puts it on the machine that runs the job ([#192](https://github.com/xionjames/xherd/issues/192)), and a `localhost` link in the terminal is forwarded to your browser (planned).
+- **[Rex](https://www.superlogical.com/rex/docs/installation)**: files and ports through a remote terminal. Dropping a local file into the terminal puts it on the machine that runs the job ([#192](https://github.com/xionjames/xherd/issues/192)), and in Docker a `localhost` link in the terminal opens the job's server in your browser.
 
 The full list of ideas adopted, deferred or dropped is in [design.md §14](doc/internal/design.md).
 

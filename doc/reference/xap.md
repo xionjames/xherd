@@ -170,7 +170,7 @@ The calls need a live job, work in a job with no workflow and are not flow work.
 
 ## 8. HTTP
 
-The CLI and MCP server call `POST /api/v1/xap` with `Authorization: Bearer $XHERD_JOB_TOKEN`:
+The CLI (and the planned MCP server) calls `POST /api/v1/xap` with `Authorization: Bearer $XHERD_JOB_TOKEN`:
 
 ```json
 { "id": "01J…", "jobId": "…", "cmd": "gate.open", "args": { "stage": "spec", "role": "spec", "docs": ["spec.md"] }, "at": 1762450000000 }

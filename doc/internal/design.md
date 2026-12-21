@@ -458,12 +458,12 @@ services:
       XHERD_GID: ${XHERD_GID}
       XHERD_SANDBOX: "1"
       XHERD_HEADLESS: "1"
-      SSH_AUTH_SOCK: /run/xherd/ssh-job.sock
+      SSH_AUTH_SOCK: /run/xherd/ssh-agent.sock
     ports: ["127.0.0.1:4740:4740"]
     volumes:
       - ${XHERD_WORKSPACE}:${XHERD_WORKSPACE}
       - xherd-home:/home/xherd
-      - ${XHERD_SSH_SOCK}:/run/host-ssh-job.sock
+      - ${XHERD_SSH_SOCK}:/run/host-ssh-agent.sock
 volumes:
   xherd-home: {}
 ```
@@ -474,7 +474,7 @@ The container starts as root under `tini` and runs `xherd init`, which:
 
 1. Creates the user with `XHERD_UID`/`XHERD_GID` (the host user; an existing user or group with those ids is reused), home `/home/xherd` on the `xherd-home` volume (given to that user when its owner differs, e.g. a new volume).
 2. Copies the image's version-manager seeds (`/opt/xherd/seed`: SDKMAN, nvm, rustup) into the home once; uv and Go are plain binaries in the image.
-3. Exposes the forwarded SSH job socket (`/run/host-ssh-job.sock`, root-owned on Docker Desktop) to the user through a `socat` proxy at `/run/xherd/ssh-job.sock`, owned by the user.
+3. Exposes the forwarded SSH agent socket (`/run/host-ssh-agent.sock`, root-owned on Docker Desktop) to the user through a `socat` proxy at `/run/xherd/ssh-agent.sock`, owned by the user.
 4. Writes SSH and git config for the user without replacing theirs: an `Include` of `~/.config/xherd/ssh_config` (pre-seeded `known_hosts` for GitHub, GitLab, Bitbucket, checked against their published fingerprints at image build) and an `[include]` of `~/.config/xherd/gitconfig`, the file Settings → Git access rewrites (credential helpers, URL rewrites only for hosts with `preferHttps`/`preferSsh`).
 5. Marks Claude Code's first-run screens done (`hasCompletedOnboarding`; the daemon trusts each job worktree itself, §4.1). The runtime login happens in the first job's terminal in the browser (`/login`).
 6. Passes the default gateway as `XHERD_LOCAL_PEERS` (the port published on the host's `127.0.0.1` arrives from it, so the daemon treats it as the local host), drops privileges and replaces itself with `xherd daemon` (bound to `0.0.0.0` inside the container through `XHERD_BIND`). The daemon installs the xherd commands at every start in the container.
@@ -675,35 +675,33 @@ Electron bundles one Chromium on every OS, so the UI behaves the same everywhere
 Cargo.toml                      workspace
 crates/xherd-cli/               binary `xherd`
 crates/xherd-core/              domain types, state machine, autonomy, tripwires
-crates/xherd-daemon/            actors, supervisor, scheduler, delivery, PR follow-up, guardrails, backups
+crates/xherd-daemon/            actors, supervisor, scheduler, PR follow-up, guardrails, backups
 crates/xherd-store/             SQLite schema and migrations
-crates/xherd-flow/              packs, dynamic flows, xherd parser, views, install manifest
-crates/xherd-plugin/            plugin loader, exec protocol, built-in plugins
+crates/xherd-flow/              packs, XAP validation, document parsers, install
+crates/xherd-plugin/            manifests, registry, command protocol, built-in runtimes and hosts
 crates/xherd-term/              tmux, PTY, screen rules
-crates/xherd-git/               git wrappers, pre-push guard, bundles
+crates/xherd-git/               git wrappers, bundles
 crates/xherd-api/               axum routes, websockets, auth
-packs/xherd/                   xherd-flow.yaml, commands/, jobs/, schemas/, FORMAT.md, fixtures/
+packs/xherd/                    xherd-flow.yaml, commands/, FORMAT.md
 plugins/                        manifests of built-in plugins
-examples/                       example packs (dynamic-flow snippets, ai-parrot sketch) and plugins
 ui/                             Svelte 5 + Vite app (built into ui/dist)
-desktop/                        Electron app (post-v1)
-deploy/docker/                  Dockerfile, init scripts
-deploy/compose/                 compose templates (local, Caddy for remote)
-deploy/helm/xherd/              Helm chart
-doc/                            spec.md, design.md, xap.md, integrate-your-sdd.md, adr/
+deploy/docker/                  Dockerfile
+deploy/compose/                 compose files (build from source, release)
+deploy/homebrew/, deploy/nfpm/  Homebrew formula, .deb/.rpm
+scripts/demo/                   mock API for screenshots
+skills/                         the xherd-operator skill
+doc/                            user/, reference/, extend/, dev/, internal/
 ```
 
 ## 16. Testing and CI
 
-- **Unit** (`xherd-core`, `xherd-flow`): state machine transitions (table-driven), autonomy table, tripwires, manifest parsing, `next` rules, dynamic flows, xherd parser on fixtures, template renderer (shared fixtures with the UI), argv templating.
-- **Actor tests**: fake clock, fake tmux driver (records sends and respawns), out-of-order and stale reports (sequence numbers), async results with stale generations, reports arriving during async work.
+- **Unit** (`xherd-core`, `xherd-flow`): state machine transitions, autonomy table, tripwires, manifest parsing, `next` rules, parsers, template renderer.
 - **Property tests** (`proptest`) for the state machine: no sequence of events produces an illegal state.
-- **Integration**: real git in temp dirs (worktrees, pre-push guard, bundles), real tmux where available, plugin exec with timeouts and process-tree kills.
-- **Conformance**: `xherd plugin test` on built-in plugins; `xherd flow test packs/xherd` with a fake runtime that replays XAP calls and file writes per flow.
-- **E2E**: Playwright against the built binary with the fake runtime in a temp data dir.
-- **Docker smoke**: compose up, create a job with the fake runtime, check the worktree from the host side and that host git resolves its `.git` pointer.
-- **Migration test**: open a database from the previous minor release and migrate.
-- **CI**: `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `cargo deny` (licences, advisories), UI build and tests, Helm lint.
+- **Actor and integration tests** (`xherd-daemon`, `xherd-cli`): real `git` in temp dirs, real `tmux` on a private socket, a fake driver, fake `gh`/`glab` and runtime scripts.
+- **UI**: `pnpm check` and `pnpm test` (vitest, pure helpers).
+- **CI** (`.github/workflows/ci.yml`): `cargo fmt --check`, `clippy -D warnings`, `cargo test`, UI check, test and build, and an image build.
+
+Not built: end-to-end browser tests, a Docker smoke test, migration tests from an older release, `cargo deny`.
 
 ## 17. Risks
 
@@ -722,116 +720,39 @@ doc/                            spec.md, design.md, xap.md, integrate-your-sdd.m
 
 ## 18. Milestones
 
-Tick an item when it is done (tests green on the milestone branch); tick the milestone when all its items are and it is merged to `main`.
+Tick an item when it is done (tests green on its branch). The per-feature detail lives in git history, the [user guide](../user/guide.md) and the reference pages; the [roadmap](../../ROADMAP.md) lists what is built but not yet run for real.
 
-- [x] **M0 skeleton**
-  - [x] Cargo workspace
-  - [x] Config and paths
-  - [x] Store and migrations
-  - [x] Supervisor and actors
-  - [x] Scheduler
-  - [x] Plugin loader
-  - [x] git/tmux wrappers
-  - [x] `xherd hook/report` with sequence numbers and the offline queue
-- [x] **M1 one job end to end**
-  - [x] xherd v0 (prompts and formats)
-  - [x] Worktree + `.xherd/`
-  - [x] Claude Code in tmux
-  - [x] XAP gates
-  - [x] Hash approvals from the CLI
-  - [x] Fresh sessions
-  - [x] Commit gates
-  - [x] Ship
-  - [x] Draft PR via GitHub
-- [x] **M2 UI**
-  - [x] Svelte UI on the panel registry: Overview, Job page, Settings, Setup checks, Welcome
-  - [x] Hash approvals from the UI
-  - [x] Websockets
-  - [x] Terminal
-  - [x] Diffs
-  - [x] Highlight what changed in gate documents (spec, design, tasks…) after a change request; no version history kept
-  - [x] Open questions answered inline: one text box per question
-  - [x] Open questions read from the gate documents and answered as inline comments on their list items (R-105a)
-- [x] **M3 Docker-first**
-  - [x] Image with version managers
-  - [x] `xherd init` (users, SSH proxy, git config)
-  - [x] `docker init/doctor/update`
-  - [x] Toolchain resolution
-  - [x] Open-in (URL schemes, Dev Containers; the companion was replaced by the terminal link handler in #129)
-  - [x] Git access setup and doctor
-  - [x] Settings → Open in: hide entries, user links, Open in terminal through the `xherd-term://` link handler (R-706, R-707)
-  - [x] Tool-permission mode per job, changeable live (R-002a)
+- [x] **M0 skeleton**: workspace, config and paths, store, supervisor and actors, scheduler, plugin loader, git/tmux wrappers, `xherd hook/report` with the offline queue
+- [x] **M1 one job end to end**: xherd v0, worktree and `.xherd/`, Claude Code in tmux, XAP gates, hash approvals, fresh sessions, commit gates, ship, draft PR
+- [x] **M2 UI**: Jobs, job page, Settings, Setup checks, Welcome; approvals, terminal, diffs, changed-block highlights, open questions (R-105a)
+- [x] **M3 Docker-first**: image, `xherd init`, `docker init/doctor/update`, toolchain resolution, Open in and the `xherd-term://` handler (R-706, R-707), git access and doctor, tool-permission mode per job (R-002a)
 - [ ] **M4 → v1.0**
-  - [x] Guardrails
-    - [x] "Viewed" marks per file in the Changes panel (`diff_viewed`, `/jobs/:id/viewed`) and a Setup check `runner` that pings the runner
-    - [x] Secret tripwire on commit proposals (R-117)
-    - [x] Pre-push guard per worktree (R-1204, `xherd guard pre-push`)
-    - [x] Daemon/agent user split (R-1203): runner, shared folders, two users in the container; checked on Colima, Linux and Docker Desktop
-    - [x] Code tripwires: sensitive paths and diff size as global settings `sensitivePaths` / `maxDiffLines` (R-115), scope fence (R-116, a hold; a sync of an edited approved `tasks.md` re-opens its gate)
-    - [x] Untrusted-text blocks (R-1201): `xherd_core::untrusted::wrap`, used for PR comments (`pr-comments.json`); fetched ticket text will use it too
-    - [x] Max session length (R-1206): `maxSessionMinutes`, pauses after a handoff note (R-026)
-    - [x] `xherd security check` (R-1210): network binding, shared user, external plugins, session limit, sensitive paths; token budgets are reported; autonomy and branch protection are listed as not reported yet and join when those exist
-    - [x] Token budgets (R-1205): `agentTokenBudget` / `dailyTokenBudget` (global until profiles), usage read from the runtime transcript after each stop, 80 % notification, pause at 100 %
-    - [x] Review→fix loop and `maxReviewLoops` (R-114 second half, R-120): `Task.source`, `Job.review_rounds`, review gate held for a human by open review tasks or too many rounds
-    - [x] Findings in `review.md` as Markdown (`### F01: title` + `- severity:` / `location:` / `fixed:` / `left:`), parsed by `xherd_flow::review`; the review gate is refused when malformed and held while major or blocker findings are not fixed (R-114); the UI lists them with a colour per severity
-    - [x] `maxAutoApprovalsInRow` (R-120): with autonomy
-  - [x] Backups (R-1401, R-1403, R-1404, R-1405): `xherd backup create|verify|restore`, `GET/POST /backups`, Settings → Backups, a backup before `xherd docker update`; no secrets or logins (no `age`); restore remaps the workspace for another machine. Not done: scheduled backups and the destination command (R-1402), restore inside the container, migration backups (R-1405 second half)
-  - [x] Autonomy `ask` / `important` (R-109…R-111): `xherd_core::autonomy` policy table, per-job level (`xherd new --autonomy`, `xherd autonomy`, job page), auto-approval when the job stops at a gate its class allows and no tripwire holds it; the `never` level exists in the table but is not selectable until v1.x
-  - [x] PR follow-up
-    - [x] Polling of a watching job's PR: status, checks, mergeable (R-303); CI and conflict notifications (R-305); merged or closed finishes the job (R-307); shown in the Pull request panel
-    - [x] Comments (R-304, R-1201): `pr-comments` host command, `pr-comments.json` with every body wrapped by `untrusted::wrap`, the job queued with `/xherd:pr-review` in a fresh session, stage `pr-review` (gate on `pr-review.md`) then `/xherd:pr-apply`; flow `none` is only notified
-    - [x] Decisions and replies (R-306): `xherd_flow::pr_review` parses `pr-review.md`; the user decides fix / reply / skip with a note per comment in the Pull request panel (`PUT /jobs/:id/pr-decisions`); approving the `pr-review` gate posts the `reply` answers through the host (`pr-reply`, marker appended, never twice) and writes `pr-decisions.json` for `pr-apply`. Separate `pr-triage` / `pr-replies` gates were not needed: one gate covers both
-    - [x] PR text sync (R-309): `pr-status` may carry `title` and `body`; while a job watches an open PR, `on_pr_poll` pulls host edits into `pr.md` (`xherd_flow::pr_doc`), keeps a sha256 baseline per field (`xherd_core::pr::TextSync`, `Job.pr_title_sync/pr_body_sync`) so a local edit is never overwritten, and notifies once, without text, when both changed
-    - [x] `pr-template` (R-153): `Host::pr_template` (built-in `github` reads the worktree's template files and folders, GitLab's too; no organisation defaults), looked up when the job enters the ship stage, written to `pr-templates.json` for the `ship` prompt
-    - `pr.merged` hooks (R-307) belong to the stage-hook engine (R-401…R-404), listed under v1.x: nothing declares hooks until profiles or pack `stageHooks` exist
-  - [x] Notifications: kinds on hub `Notify`, bell + browser notifications, ntfy (`ntfyServer`/`ntfyTopic`, live), per-kind filter (`mutedNotifications`), daemon-side desktop notifications (`desktopNotifications`); notifier plugins later
-  - [x] Live config: saving settings applies them at once (`SettingsHandle`) except port, bind, concurrency, workspace, tmux socket and plugin settings; plugins switched off apply live
-  - [x] Git access block (R-688): an auth failure blocks a live job with reason `git access` and the band shows the doctor's first failure and fix
-  - [x] Job names and optional tickets (#114, #115): `NewAgent.name`, `Job.ticket {key?, url?}`, `Job.branch`; `POST /tickets/resolve`
-  - [x] Ask sessions and Finish (#121), worktree removal (#123), auto-approval mark and Needs attention order (#120, #124, #127)
-  - [x] PR Check now (#131) and Resolve conflicts (#139: `UserAction::ResolveConflicts`, pack command `conflicts`, merge proposals always held)
-  - [x] Gate notices (#133) and no notices for automatic approvals (#135)
-  - [x] Job actions (#193, branch `193-dynamic-job-actions`; §5.1, R-609…R-613): `xherd action add|rm|ls|log`, one tmux session per action with approval by command hash, ports kept while an action runs, output logs, repo-profile actions and the Save card, job menu groups, action page, Herd and ⌘K marks, CLI `actions|run|stop|attach --action`, config `jobActions`/`maxActionsPerJob`. Not checked with a real runtime
-  - [x] Actions found without asking (branch `action-discovery`): commands detected in the repository's files at creation, a required action check in each flow's first step, and the job page's *Draft a profile* suggestion (§5.1). Not checked with a real runtime
-  - [x] File drop and paste (#192, §5.2, R-708): uploads to `.xherd/uploads/` through the runner, path links in the terminal download files
-  - [x] Job port proxy (#192, §8.5, R-614): host-routed `<port>-<job>.localhost` proxy in the container for HTTP and WebSocket, limited to a live job's port block and to local peers; links in the terminal and chat are rewritten (`lib/portLinks.ts`). Chrome; not tried in Safari
-  - [x] Keyboard shortcuts (#265): global key handler, shortcuts overlay, hint mode (`lib/shortcuts.ts`, `lib/hints.ts`, `components/Shortcuts.svelte`)
-  - [ ] Phones
-    - [x] Part 1 (#230, R-672): remote access behind a local HTTPS proxy: `trustedHosts`, proxied-request authentication (user token to a session cookie), failure limiter, session routes, sign-in screen, Settings field, `xherd user-token`, `doc/user/remote.md`
-    - [x] Part 2 (#230, R-672): device pairing (`xherd pair`, Settings → Devices, one-time codes, QR), steering rights for devices (`Steer`, `steer_only`), device list and revoke, websocket closing on revocation, user-token rotation, pairing screen and device UI, `doc/user/remote.md`
-    - [x] Part 3 (#230, R-672): installable app (`ui/public/` manifest, icons, `sw.js`; `ROOT_FILES` served without credentials), phone Inbox list (`phoneInbox`), start on the Inbox in a standalone window, a 360 px pass with safe-area padding. Checked in a 360 × 640 viewport and on a phone
-    - [x] Part 4 (#230, R-672): Web Push (`push.rs`, `push_subscriptions`, `GET /push/key`, `POST`/`DELETE /push/subscriptions` as steer routes, the `waiting` notice kind, the Bell's *Push to this device*, in-page notices skipped while push is on). Not tried against a real push service
-    - [x] Part 5 (#260, R-672): a device as a remote control: `/file` for Markdown and open docs-gate files, PR actions, check logs, `pick-flow`, `promote`, new jobs from the phone with a confirmation, `device_limit` for tool permission `all`, `created {by: device}` event, Markdown viewer for chat path links. Checked in a 360 px demo and on a phone
+  - [x] Guardrails: daemon/agent user split (R-1203), secret and code tripwires (R-115…R-117), pre-push guard (R-1204), untrusted-text blocks (R-1201), session limit (R-1206), token budgets (R-1205), review→fix loop (R-114, R-120), `security check` (R-1210)
+  - [x] Autonomy `ask` / `important` (R-109…R-111)
+  - [x] Backups (R-1401, R-1403…R-1405)
+  - [x] PR follow-up: polling, comments, decisions and replies, text sync, templates, Check now, Resolve conflicts, Fix failing checks (R-153, R-303…R-309)
+  - [x] Notifications (bell, browser, desktop, ntfy), live config, git access block (R-688)
+  - [x] Job names and tickets, Ask and Finish, worktree removal
+  - [x] Job actions and action discovery (§5.1, R-609…R-613), file drop and paste (§5.2, R-708), job port proxy (§8.5, R-614), keyboard shortcuts
+  - [x] Phones (R-672): remote access behind a proxy, device pairing, installable app, Web Push, a phone as remote control
+  - [ ] Scheduled backups and destination command (R-1402), restore inside the container, encrypted secrets
+  - [ ] Signatures, SBOMs, install script, Docker smoke and migration tests (R-1313)
 - [ ] **v1.x**
-  - [ ] Stage hooks (R-401…R-404): `pre.<role>`, `post.<role>`, `gate.<role>`, `pr.opened`, `pr.merged`, `job.created` declared by profiles and pack `stageHooks`; kinds command, job, builtin
-  - [x] Repo profiles, first slice (branch `m5-profiles`): `profiles` table, CRUD/import/export API, Settings → Repo profiles; matched by remote URL then path; base branch, autonomy, `sensitivePaths`, `maxDiffLines`, per-job token budget, test command tripwire (R-115) and repo instructions, each falling back to the global setting
-  - [ ] Profile fields still to build: commands, untracked-file copy (R-005a), `toolchain:`/`setup:` (R-654), runtime/model per step, plugin setting overrides, stage hooks, spec folder mode, colour, default flow/pack, ticket prefix, tool permissions, per-profile daily budget and cost estimate
-  - [x] Pre-approved MCP tools (#292): `mcpTools` on `AgentDef` and `Profile`, `data.terminal.mcpAllow`, written at each session start (`apply_mcp_allow`, sidecar `.xherd/mcp-allow.json`), `Job.mcp_warning`
-  - [x] opencode runtime (branch `runtime-opencode`; runtime chosen per job, profile, `defaultRuntime`)
-  - [x] Codex runtime (branch `runtime-codex`; skills, hooks, TOML trust; unit tests and hook/skill/resume behaviour checked against Codex 0.167 without model turns, not yet run end to end)
-  - [x] Pi runtime (prompt templates, `pi-extension` hook file with the permission modes in the extension, pinned standalone release; checked against Pi 1.5.2 docs and source without model turns, not yet run end to end)
-  - [x] To review (R-111, with Mark seen) and Work log (job and user time per day and ticket; per-ticket cycle time, review–fix rounds, rework; spec §16.4)
-  - [x] Token usage page (branch `better-token-stats`): `budgets` rows per job (`job:<name>`), `Daemon::usage_report`, `GET /usage` (user only), `#/usage` with the per-day chart against `dailyTokenBudget` and the top jobs and saved agents; checked in the demo (desktop and phone, light and dark)
-  - [x] Kanban: the Board with stages and tasks as work units (Pending / In progress / Done), TODOs and swimlanes (job, repository, workflow); the Herd's By stage layout with jobs in their flow's stage columns, one lane per workflow when several are shown (cards declared by packs and profiles, R-1101, come with profiles)
-  - [x] `bugfix` flow (#142, branch `142-bugfix-flow-plugin`): analysis (`spec.md` + `tasks.md`, one gate) → reproduce (failing test, its commit) → fix → review → ship → PR rounds; stage `label`, several commit stages, `tasks.md` gated by any stage; *Tasks in this commit* with evidence in the Changes panel
-  - [x] Model providers, phase 1 (#267; D27, R-1501…R-1513): kind `provider`, built-in `custom-provider` and `openrouter` for Claude Code and opencode, connections in `config.json` and `secrets.json`, env delivered by a sourced 0600 file at every spawn, `xherd provider add|ls|rm`, `/api/v1/providers`, Settings → Model providers and the agent form select
-  - [x] Model providers, phase 2 (#267; R-1514…R-1517): Codex through `-c` arguments, `bedrock` and `ollama` presets, opencode's provider config and `model_required`, `localhost` reaching the user's machine from the container. Not checked against the real services or in a real container
-  - [x] Model providers, phase 3 (#267; R-1518…R-1528): test a connection and list its models from the manifest's `data.api`, *Test connection*, model suggestions in the agent form, `xherd provider test|models`, `xherd doctor`, setup checks for connections. Not checked against the real services
-  - [x] Runtime fallback at a usage limit (#280; R-048, T01–T11): `limitFallback` and `limitRetryMinutes` config, `Job.limit_move`/`limit_wait`, manifest `limitPatterns`/`limitReset`, pure `xherd_core::limit`, banner scan and timed retry in the actor, switch through `Daemon::limit_switch`, `cancel-wait` route and command, job callout and Settings toggles
-  - [x] Agents on workflow stages (#141 second part; D26, T21–T26): agent record without repo/base/workflow (migration 4), `flow_assignments` (migration 5) with `resolve::stage_agent`, job snapshot of several agents, switch at session start, `fallbackRuntime`, Flows page, New job and stepper per stage, the stage's agent on Board cards, backups of assignments. Not checked in a browser or with real runtimes
-  - [x] Saved agents (#141, branch `141-rethink-agents`; D25): job rename, `agents`/`agent_versions`/`agent_memory` tables, resolver (request > agent > profile > settings), CRUD/export/import, jobs from agents, `maxLiveJobs`, CLI, UI (Agents, agent page, picker, grouping), time and budgets by agent, skills library and per-runtime skill install, agent memory and proposals, mark done and suggestions, backups of agents and skills. Not checked in a browser or with real runtimes
-  - [ ] Toolchain plugins and Welcome installer
-  - [x] Plugin install from a git URL (CLI and Settings → Plugins): shallow fetch into a scratch folder, preview and digest, install only the previewed digest, update with manifest diff, remove with `--forget`; source `url@sha` in the `plugins` table (no migration), audit events `plugin-install|update|remove`; restart by re-exec (`POST /admin/restart`, `xherd daemon restart`); `XHERD_PLUGIN_INSTALL=off`. No live reload, archives or `plugin new|test|link`
-  - [x] Plugin catalogue (R-541): `catalog` in `xherd-plugin` (pure: sources, URL normalisation, parsers, curl argv), `plugin_catalog` in the daemon (anonymous curl fetches, 24 h cache in `plugin-catalog.json`, 15 min retry of a failing source), `GET /api/v1/plugins/catalog`, `xherd plugin search`, the Add plugin dialog and Settings → Plugins → Catalogue sources (`pluginCatalogs`, `bad_catalog_url`)
-  - [x] Herd views as plugins (#108): kind `view`, sandboxed frame, protocol v1, view kit
-  - [x] Workflow plugins: kind `flow` carries a flow pack, saved agents (`<plugin>-<agent>`, `source`) and default assignments; packs from plugins load next to the built-in one (`pack_sources`), jobs choose one with `pack`, install/update/remove from a git URL (update and remove refused while a job uses the pack), pack files per runtime, Herd `agentLabel`/`label`. Not checked with real runtimes; pi packs use flat `<pack>-*.md` files (to confirm)
-  - [x] TODOs: reminders, once or repeating (`/todos`, 30 s tick, kind `todo`)
-  - [x] TODO condition checks (spec §16.2): a headless read-only run of the runtime (`data.terminal.check`) answering `XHERD_RESULT {met, summary}`; met or unclear needs you, not met is rescheduled, failure is an error
-  - [ ] Budgets per profile and a cost estimate (token budgets are global since M4)
+  - [ ] Stage hooks (R-401…R-404): `pre.<role>`, `post.<role>`, `gate.<role>`, `pr.opened`, `pr.merged`, `job.created`
+  - [x] Repo profiles, pre-approved MCP tools
+  - [ ] Profile fields: commands, untracked-file copy (R-005a), `toolchain:`/`setup:` (R-654), runtime/model per step, plugin setting overrides, stage hooks, spec folder mode, colour, default flow/pack, ticket prefix, tool permissions, daily budget and cost estimate
+  - [x] opencode, Codex and Pi runtimes; runtime fallback at a usage limit (R-048)
+  - [x] To review, Work log, token usage page, Board, TODOs and condition checks
+  - [x] `bugfix` and `quick` flows, flow triage
+  - [x] Model providers (D27, R-1501…R-1528)
+  - [x] Saved agents and agents on stages (D25, D26)
+  - [x] Toolchain plugins, plugin install from git, catalogue, Herd view plugins, workflow plugins
+  - [ ] Welcome toolchain step (R-653)
+  - [ ] Budgets per profile and a cost estimate
   - [ ] `never` autonomy
 - [ ] **Later**
-  - [x] ACP driver for opencode (#231, §4.1): `data.acp`, `Job.driver`, chat with permission cards, host only. Open: relay, take-over, generic ACP runtimes
-  - [x] Chat view (terminal driver, #202, §4.3): transcript follower, event log, `/ws/chat`, permission hook round trip, question cards, Appearance settings. Checked against a real Claude Code
+  - [x] Chat view (§4.3) and the ACP driver for opencode (§4.1)
+  - [ ] ACP: relay, take-over, generic runtimes, container support
   - [ ] Server/Kubernetes
   - [ ] Electron app
   - [ ] Panel plugins
@@ -890,7 +811,7 @@ A *model provider* is a plugin that only describes how a connection's values bec
 
 D19 holds: access is per hostname and has a doctor. What changes is that its provider-specific parts, now compiled into `xherd-daemon` (`git_access.rs`: `Credential::{Gh, Glab, Xherd, None}`, `gh`/`glab` login, the GitHub-only API checks on `x-oauth-scopes` and `x-github-sso`), move into the provider's manifest, so GitLab, Gitea, Bitbucket and a self-hosted host need no change to the daemon.
 
-- **Model.** Provider = `host` plugin (API and access specifics). Host = `{host, provider, protocols, credential, username, caFile, preferHttps, preferSsh}` in `config.json`. Transport stays in core: SSH job, known hosts, token storage, `managed_gitconfig`, the pre-push guard.
+- **Model.** Provider = `host` plugin (API and access specifics). Host = `{host, provider, protocols, credential, username, caFile, preferHttps, preferSsh}` in `config.json`. Transport stays in core: SSH agent, known hosts, token storage, `managed_gitconfig`, the pre-push guard.
 - **Manifest.** `data.git` (hostnames, credential helper and token username, login argv, doctor checks with fixes, token scopes) and `requires` / `install` / `instructions` for the provider's CLI (R-690, R-691). The `credential` enum becomes a provider reference; existing values migrate (R-693).
 - **Install.** Container only, from the UI, in the same terminal session as plugin logins; native shows instructions (R-653 applies). The image already carries `gh` and `glab`, so GitHub and GitLab need no install there.
 - **Security.** Provider argv is data: fixed argv, values as whole arguments (the toolchain `"$1"` rule); the credential helper runs inside git, so an external provider's helper is shown and confirmed at install (R-692, D16).

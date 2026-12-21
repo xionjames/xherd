@@ -751,7 +751,7 @@ button.glabel:hover { color: var(--ink); }
   .scrim .dlg, .pop { margin-bottom: env(safe-area-inset-bottom); }
 }
 
-/* ---- layout polish (ui-review.md) ---- */
+/* ---- layout polish (doc/dev/development.md, UI standards) ---- */
 /* Jobs: the group switch lives in the table's own toolbar, not in a floating row above it */
 .jtool { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--fence-soft); font-size: 12px; }
 /* One-line page subtitle on wide screens: every page head has the same height */
