@@ -37,9 +37,9 @@ I got overwhelmed running several coding tasks at once: terminals piled up and a
 
 ## What is xherd?
 
-https://github.com/user-attachments/assets/2469045a-aa1d-4d9a-b32f-44315519b1ac
+https://github.com/user-attachments/assets/c1e55eeb-bf7e-4715-82fa-443bf97d9e96
 
-*A short tour with mocked data: a team of agents, the Jobs page with a pill per stage, the Team and its flows, the Inbox, a job as a chat or a live terminal, a screenshot dropped on the terminal, a design with a diagram, comments on diff lines, approving a commit, resolving merge conflicts, fixing failing checks, a paired phone answering a job, and keyboard shortcuts. More screens and the CLI: [the tour](doc/user/tour.md).*
+*A short tour with mocked data: a team of agents, the Jobs page with a pill per stage, the Team and its flows, triage picking the flow, the Inbox, a job as a chat or a live terminal, a screenshot dropped on the terminal, a design with a diagram, comments on diff lines, approving a commit, resolving merge conflicts, fixing failing checks, opening a job's dev server, model providers, a usage limit, token usage, a paired phone answering a job, and keyboard shortcuts. More screens and the CLI: [the tour](doc/user/tour.md).*
 
 You give xherd work: a sentence describing a change, or a ticket from your tracker. Each piece of work becomes a **job** in its own sandbox, and your agents take it through a flow, stopping where you need to decide. All the jobs are on one screen.
 

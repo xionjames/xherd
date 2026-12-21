@@ -149,6 +149,22 @@ export const terminal = [
 ].join('\r\n');
 
 // Output of the demo build action.
+// What the Dev server action of search-filters shows (port links, #192).
+export const devServer = [
+  '\x1b[2m$ npm run dev -- --port 4400\x1b[0m',
+  '',
+  '> web-store@1.4.0 dev',
+  '> vite --port 4400',
+  '',
+  '  \x1b[32m\x1b[1mVITE\x1b[0m\x1b[32m v5.4.0\x1b[0m  ready in \x1b[1m412\x1b[0m ms',
+  '',
+  '  \x1b[32m➜\x1b[0m  \x1b[1mLocal\x1b[0m:   \x1b[36mhttp://localhost:4400/\x1b[0m',
+  '  \x1b[2m➜  Network: use --host to expose\x1b[0m',
+  '',
+  '\x1b[2m11:42:07\x1b[0m \x1b[36m[vite]\x1b[0m hmr update \x1b[2m/src/search/FilterChips.tsx\x1b[0m',
+  '',
+].join('\r\n');
+
 export const actionLog = [
   '> web-store@1.4.0 build',
   '> vite build',

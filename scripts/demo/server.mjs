@@ -20,8 +20,10 @@ const FLOWS = {
   refactor: [st('analysis', 'spec'), st('plan', 'tasks'), st('implement', 'implement'), st('review', 'review'), st('ship', 'ship'), st('pr', 'pr')],
   docs: [st('outline', 'spec'), st('write', 'implement', 'Write'), st('review', 'review'), st('publish', 'ship', 'Publish')],
   hotfix: [st('reproduce', 'implement'), st('fix', 'implement', 'Fix'), st('ship', 'ship')],
+  auto: [st('triage', 'explore', 'Triage')],
 };
-const flows = Object.entries(FLOWS).map(([flow, stages]) => ({ pack: 'xherd', flow, stages }));
+const DESC = { feature: 'New behaviour that needs a spec and a design', bugfix: 'Something broken that a failing test can show', refactor: 'Change the structure, keep the behaviour', docs: 'Write or update documentation', hotfix: 'An urgent fix, straight to a commit' };
+const flows = Object.entries(FLOWS).map(([flow, stages]) => ({ pack: 'xherd', flow, stages, ...(DESC[flow] ? { description: DESC[flow] } : {}) }));
 
 // ---- agents (generic personas) ----
 const AG = [
@@ -41,6 +43,7 @@ const ASSIGN = {
   refactor: ['planner', 'planner', 'builder', 'reviewer', 'shipper', 'shipper'],
   docs: ['planner', 'docs-writer', 'reviewer', 'shipper'],
   hotfix: ['triager', 'builder', 'shipper'],
+  auto: ['triager'],
 };
 
 // ---- jobs ----
@@ -77,9 +80,13 @@ const JOBS = [
   job({ name: 'push-prefs', ticket: 'APP-203', repo: 'mobile-app', flow: 'feature', stage: 'tasks', status: 'running', ago: 12, last: 0 }),
   job({ name: 'login-crash', ticket: 'APP-207', repo: 'mobile-app', flow: 'hotfix', stage: 'fix', status: 'waiting-input', ago: 8, extra: { gate: { kind: 'question', text: 'The crash only happens on Android 9. Should the fix target all versions or only 9?' } } }),
   job({ name: 'offline-sync', ticket: 'APP-198', repo: 'mobile-app', flow: 'feature', stage: 'implement', status: 'paused', ago: 130, tasks: [T('T01', 'Local queue', 'done'), T('T02', 'Retry with backoff', 'doing')] }),
+  job({ name: 'refund-emails', ticket: 'BIL-92', repo: 'billing-api', flow: 'auto', stage: 'triage', status: 'waiting-input', ago: 3, extra: { gate: { kind: 'flow-pick', pack: 'xherd', flow: 'bugfix', reason: 'Refund emails go out twice when a webhook is retried: a defect a failing test can show.' }, lastMessage: 'Triage picked bugfix' } }),
   job({ name: 'onboarding-tour', ticket: 'APP-210', repo: 'mobile-app', flow: 'feature', stage: 'spec', status: 'queued', ago: 2 }),
 ];
 const jobById = Object.fromEntries(JOBS.map((j) => [j.name, j]));
+// A runtime usage limit (#280): offline-sync waits for the reset; api-docs-refresh moved to its fallback.
+jobById['offline-sync'].limitWait = { runtime: 'claude-code', retryAt: now + 42 * 60000, resetFromBanner: true };
+jobById['api-docs-refresh'].limitMove = { from: 'claude-code', to: 'opencode', at: ago(20) };
 
 // ---- actions: services and tasks a job runs next to the agent ----
 const act = (id, label, kind, run, o = {}) => ({ def: { id, label, description: o.description ?? '', run, cwd: o.cwd ?? '', kind, icon: '' }, source: o.source ?? 'job', ...(o.approved === false ? {} : { approved: 'a'.repeat(64) }), ...(o.last ? { last: o.last } : {}), succeeded: o.succeeded ?? false });
@@ -437,7 +444,7 @@ srv.on('upgrade', (q, s) => {
   s.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + k + '\r\n\r\n');
   s.on('error', () => {});
   if (q.url.includes('/ws/term/')) {
-    let b = Buffer.from(C.terminal); while (b.length) { s.write(frame(b.subarray(0, 4000))); b = b.subarray(4000); }
+    let b = Buffer.from(q.url.includes('session=act-dev') ? C.devServer : C.terminal); while (b.length) { s.write(frame(b.subarray(0, 4000))); b = b.subarray(4000); }
     // Echo what is typed (or pasted, such as uploaded paths) so the fake session shows it.
     s.on('data', (d) => { for (const p of unmask(d)) if (p[0] !== 0x7b) s.write(frame(p)); });
   }
