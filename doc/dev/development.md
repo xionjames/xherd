@@ -1,6 +1,6 @@
 # Development
 
-For people changing xherd itself. Read [Architecture](architecture.md) first; [Running from source](from-source.md) covers building and running the image or the binary. `AGENTS.md` at the repository root is the working guide for coding agents and records the current status and gotchas; keep it current when you change behaviour.
+For people changing xherd itself. Read [Architecture](architecture.md) first; [Running from source](from-source.md) covers building and running the image or the binary. `AGENTS.md` at the repository root is the working guide for coding agents and records the conventions and gotchas; keep it current when you change behaviour.
 
 ## Prerequisites
 
@@ -16,7 +16,7 @@ For people changing xherd itself. Read [Architecture](architecture.md) first; [R
 | `crates/` | The Rust workspace (see [Architecture](architecture.md#crates)) |
 | `ui/` | Web UI: Svelte 5, Vite, TypeScript, pnpm |
 | `packs/xherd/` | The built-in flow pack: `xherd-flow.yaml`, `FORMAT.md` (document formats), `commands/*.md` (job prompts) |
-| `plugins/` | Built-in plugin manifests: runtimes `claude-code`, `opencode`, `codex`, `pi`; hosts `github`, `gitlab`, `bitbucket`; trackers `jira`, `github-issues`, `gitlab-issues`; toolchains `sdkman`, `nvm`, `uv`, `go`, `rustup` |
+| `plugins/` | Built-in plugin manifests: runtimes `claude-code`, `opencode`, `codex`, `pi`; hosts `github`, `gitlab`, `bitbucket`; trackers `jira`, `github-issues`, `gitlab-issues`; toolchains `sdkman`, `nvm`, `uv`, `go`, `rustup`; model providers `openrouter`, `bedrock`, `ollama`, `custom-provider`; view `herd-tiles` |
 | `deploy/docker`, `deploy/compose`, `deploy/nfpm` | Dockerfile, the compose files (build from source, and the release one), `.deb`/`.rpm` packaging |
 | `scripts/` | `demo/server.mjs` (mock API for screenshots and videos); `demo.sh` and its seed data (older, needs updating) |
 | `doc/` | This documentation ([index](../README.md)) |
@@ -72,6 +72,19 @@ xherd marks each new worktree trusted in Claude Code's config, so no trust step 
 - UI: tokens and component classes live in `ui/src/app.css`. `--gate` (ember orange) means "needs a human" and nothing else. Status is never colour alone. Job-written Markdown goes through `lib/markdown.ts` (marked + DOMPurify), never raw. UI panels key effects on `const id = $derived(job.id)`, not `job.id`.
 - Dependencies: `rusqlite` is pinned to the version `rusqlite_migration` uses; bump both together.
 
+## UI standards
+
+1. **Text colour.** `--ink` body, `--ink-2` secondary, `--ink-3` muted (the floor for any text), `--ink-4` placeholders and non-text marks only, never on `--pen-2`. A new pair needs a contrast number in the PR; AA is 4.5:1 for text under 18px.
+2. **One mark for "needs a human".** `<Icon name="handSolid" solid />` in `--gate`. No emoji in markup; where only a string fits, write "needs you".
+3. **No native chrome.** Selects, checkboxes and radios take their look from `.x` rules; a new control type goes into `app.css` first.
+4. **Page shell.** `PageHead` + `.stack` (`mid` or `narrow`) or `.body`: `narrow` for forms, `mid` for charts and lists (Time, Usage, TODOs, Agent), full width for tables and boards.
+5. **Header rhythm.** One-line `sub`, tabs below it, actions top right.
+6. **Empty and loading.** Every list has an `.empty` that says what it is and, when the user can fix it, the button that does. Loading is a quiet line, never a spinner over content.
+7. **Dividers** are borders or gaps, never characters.
+8. **Scrolling strips** (`overflow-x`) get an edge fade.
+9. **Mobile first screen.** At 390px a job's first screen shows the decision band and the start of the content.
+10. **Check visually** before and after: `node scripts/demo/server.mjs 4811`, then look at both themes at 1440px and 390px.
+
 ## Common changes
 
 **Add a XAP command** — add the wire type in `xherd-core::xap`, validation in `xherd_flow::xap::apply`, observation in `Actor::on_xap`, the CLI subcommand in `xherd-cli/src/xap.rs`, the prompt text where jobs learn it, and document it in [xap.md](../reference/xap.md). Calls are de-duplicated by call id.
@@ -121,7 +134,7 @@ One commit per working piece, on a branch per piece of work; tests and clippy pa
 | `doc/dev/` | People changing xherd | Running from source, this page, architecture |
 | `doc/internal/` | Working documents | The product spec and the design (requirement ids `R-xxx`, decisions); to be retired as the docs above cover them |
 
-Write for the reader of that folder: user docs name screens and commands, not types. Say what is not built rather than leaving it out. Images go in `doc/assets/` (`scripts/demo.sh` for screenshots with mocked data). Diagrams are Mermaid, which GitHub renders.
+Write for the reader of that folder: user docs name screens and commands, not types. Say what is not built rather than leaving it out. Images go in `doc/assets/` (`node scripts/demo/server.mjs` for screenshots with mocked data). Diagrams are Mermaid, which GitHub renders.
 
 ## Further reading
 

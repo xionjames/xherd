@@ -68,7 +68,7 @@ The `.env` values:
 - `XHERD_PORT` (optional, default 4740) changes the port on your machine.
 - `XHERD_IMAGE` (optional, default `ghcr.io/xionjames/xherd:latest`) stays on one version, for example `ghcr.io/xionjames/xherd:0.1.0`.
 
-To forward your SSH job (Docker Desktop, OrbStack), uncomment the marked line in `compose.yaml`.
+To forward your SSH agent (Docker Desktop, OrbStack), uncomment the marked line in `compose.yaml`.
 
 ### 2. Start it
 
