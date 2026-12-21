@@ -1,9 +1,9 @@
 #!/bin/sh
-# Run a throwaway xherd daemon with fake agents, for screenshots.
+# Run a throwaway xherd daemon with fake jobs, for screenshots.
 #   scripts/demo.sh [dir]     (default /tmp/xherd-demo; UI at http://127.0.0.1:4741/)
 # Uses its own data root, workspace and HOME, and stub `claude`/`gh` commands, so
 # nothing of yours is touched. Needs a built daemon (cargo build) and ui/dist.
-# Ctrl-C stops it. Agents are all parked/paused/watching/done: a "running" one
+# Ctrl-C stops it. Jobs are all parked/paused/watching/done: a "running" one
 # without a live tmux session would be failed at start.
 set -eu
 dir=$(cd "$(dirname "${1:-/tmp/xherd-demo}")" 2>/dev/null && pwd)/$(basename "${1:-/tmp/xherd-demo}")
