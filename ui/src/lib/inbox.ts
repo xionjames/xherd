@@ -1,9 +1,7 @@
-// What a job waiting for the user shows in the Inbox and on the Needs-you
-// cards: the tab that holds its decision, the button's word, a line of facts.
+// What the Inbox says about a job waiting for the user, where its decision
+// is, and the order of the list.
 import type { Job } from './types';
 import { prGate } from './flow';
-import { repoName } from './format';
-import { jobGroup } from './jobs';
 import type { Todo } from './attention.svelte';
 
 /** The tab that holds the decision for a waiting job. */
@@ -11,48 +9,67 @@ export function decisionTab(a: Job): string {
   const g = a.gate;
   if (!g) return 'terminal';
   if (g.kind === 'commit') return 'changes';
-  if (g.kind === 'question') return 'terminal';
+  if (g.kind === 'question' || g.kind === 'flow-pick') return 'terminal';
   if (prGate(g)) return 'pr';
   if (g.kind === 'docs') return 'spec';
   return 'pr';
 }
 
-export function actionLabel(a: Job): string {
+const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+/** What the job wants, as the rest of a sentence that starts with its name. */
+export function waitSays(a: Job): string {
+  if (a.waiting?.length) return a.waiting.some((w) => w.kind === 'permission') ? 'asks for your permission' : 'asks you a question';
   const g = a.gate;
-  if (!g || g.kind === 'question') return 'Answer';
-  if (g.kind === 'commit') return 'Review changes';
-  if (prGate(g)) return 'Decide';
-  if (g.kind === 'docs') return 'Review';
-  return 'Decide';
+  if (!g) return a.status === 'blocked' ? 'is blocked' : 'waits for your answer';
+  switch (g.kind) {
+    case 'commit': return `wants you to review commit ${g.id}`;
+    case 'question': return 'asks you a question';
+    case 'flow-pick': return `picked the ${g.flow} flow: confirm or change it`;
+    case 'pr-triage': return `has ${plural(g.count, 'new PR comment')} to decide on`;
+    case 'pr-replies': return `has ${g.count} PR ${g.count === 1 ? 'reply' : 'replies'} to approve`;
+    case 'docs':
+      if (prGate(g)) return 'wants you to decide on PR comments';
+      return g.role === 'review' ? 'has its review ready for your decision' : `wants you to approve the ${g.stage}`;
+  }
 }
 
-/** The headline: "Approve spec", "Review C03"… */
-export function waitTitle(a: Job): string {
+/** The facts under the sentence; empty when there is nothing to add. */
+export function waitDetail(a: Job): string {
   const g = a.gate;
-  if (!g) return a.status === 'blocked' ? 'Blocked' : 'Answer needed';
-  if (g.kind === 'commit') return `Review commit ${g.id}`;
-  if (g.kind === 'question') return 'Answer a question';
-  if (prGate(g)) return 'Decide on PR comments';
-  if (g.kind === 'docs') return g.role === 'review' ? 'Decide the review' : `Approve ${g.stage}`;
-  return 'Decision needed';
-}
-
-export function waitMeta(a: Job): string {
-  const g = a.gate;
-  const parts = [repoName(a)];
-  if (g?.kind === 'commit') parts.push(`${g.files.length} files`);
-  const nq = g?.kind === 'docs' ? (g.questions?.length ?? 0) + (g.asked?.length ?? 0) : 0;
-  if (nq) parts.push(`${nq} open question${nq === 1 ? '' : 's'}`);
-  if (g && 'needsHuman' in g && g.needsHuman) parts.push(`held: ${g.needsHuman}`);
-  if (!g) parts.push('asked in the terminal');
+  if (!g) return a.status === 'blocked' && !a.waiting?.length ? (a.blockReason ?? '') : '';
+  const parts: string[] = [];
+  if (g.kind === 'commit') parts.push(g.subject, plural(g.files.length, 'file'));
+  if (g.kind === 'question') parts.push(g.text);
+  if (g.kind === 'flow-pick') parts.push(g.reason);
+  if (g.kind === 'docs') {
+    const n = (g.questions?.length ?? 0) + (g.asked?.length ?? 0);
+    if (n) parts.push(plural(n, 'open question'));
+  }
+  if ('needsHuman' in g && g.needsHuman) parts.push(`held: ${g.needsHuman}`);
   return parts.join(' · ');
 }
 
-/** The phone Inbox lists: what needs you (oldest first), due TODOs (earliest
- *  first), then the other live jobs by name. Returns new lists. */
-export function phoneInbox(waitingJobs: Job[], dueTodos: Todo[], jobs: Job[]): { needs: Job[]; todos: Todo[]; live: Job[] } {
-  const needs = [...waitingJobs].sort((a, b) => a.statusSince - b.statusSince || a.name.localeCompare(b.name));
-  const ids = new Set(needs.map((j) => j.id));
-  const live = jobs.filter((j) => !ids.has(j.id) && jobGroup(j) !== 'done').sort((a, b) => a.name.localeCompare(b.name));
-  return { needs, todos: [...dueTodos].sort((a, b) => a.due - b.due), live };
+export type Order = 'newest' | 'oldest';
+export type Need = { id: string; at: number } & ({ kind: 'job'; job: Job } | { kind: 'todo'; todo: Todo });
+
+/** A new list by time. */
+export const byTime = <T extends { at: number }>(list: T[], order: Order): T[] =>
+  [...list].sort((a, b) => (order === 'newest' ? b.at - a.at : a.at - b.at));
+
+/** Waiting jobs and due TODOs as one list. The ids are the `?item=` of a push link. */
+export const needs = (jobs: Job[], todos: Todo[], order: Order): Need[] => byTime<Need>([
+  ...jobs.map((job) => ({ id: `j:${job.name}`, at: job.statusSince, kind: 'job' as const, job })),
+  ...todos.map((todo) => ({ id: `t:${todo.id}`, at: todo.due, kind: 'todo' as const, todo })),
+], order);
+
+const KEY = 'xherd.inbox.order';
+
+/** The order chosen in this browser; newest first until one is chosen. */
+export function savedOrder(): Order {
+  try { return localStorage.getItem(KEY) === 'oldest' ? 'oldest' : 'newest'; } catch { return 'newest'; }
+}
+
+export function saveOrder(o: Order): void {
+  try { localStorage.setItem(KEY, o); } catch { /* storage blocked */ }
 }

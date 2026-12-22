@@ -25,6 +25,11 @@ describe('attentionCount (R1)', () => {
     attention.reviews = [item('design', ['design.md']), item('commit C01')];
     expect(attentionCount()).toBe(3);
   });
+  it('counts a running job with a question waiting', () => {
+    fake.app.state.jobs = [{ id: 'q', name: 'q', status: 'running', statusSince: 0, waiting: [{ kind: 'question' }] }];
+    attention.todos = [];
+    expect(attentionCount()).toBe(1);
+  });
   it('is zero when only approvals are unseen', () => {
     fake.app.state.jobs = [];
     attention.todos = [];
