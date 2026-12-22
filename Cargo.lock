@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "xherd-api"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "axum",
  "futures-util",
@@ -2626,7 +2626,7 @@ dependencies = [
 
 [[package]]
 name = "xherd-cli"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "clap",
  "fd-lock",
@@ -2649,7 +2649,7 @@ dependencies = [
 
 [[package]]
 name = "xherd-core"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "fd-lock",
  "hex",
@@ -2668,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "xherd-daemon"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2696,7 +2696,7 @@ dependencies = [
 
 [[package]]
 name = "xherd-flow"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -2707,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "xherd-git"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -2718,7 +2718,7 @@ dependencies = [
 
 [[package]]
 name = "xherd-plugin"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "regex",
  "serde",
@@ -2733,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "xherd-store"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "rusqlite",
  "rusqlite_migration",
@@ -2747,7 +2747,7 @@ dependencies = [
 
 [[package]]
 name = "xherd-term"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "portable-pty",
  "regex",
