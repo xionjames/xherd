@@ -1,7 +1,7 @@
 {
   "name": "bedrock",
   "kind": "provider",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "label": "Amazon Bedrock",
   "description": "Run an agent on models served by Amazon Bedrock, with a region and a Bedrock API key.",
   "data": {

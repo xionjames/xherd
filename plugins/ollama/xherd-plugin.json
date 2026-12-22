@@ -1,7 +1,7 @@
 {
   "name": "ollama",
   "kind": "provider",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "label": "Ollama",
   "description": "Run an agent on models served by an Ollama server, with no API key.",
   "data": {

@@ -27,7 +27,8 @@ pub mod view;
 pub use manifest::{Check, Kind, MANIFEST_FILE, Manifest, Setting};
 pub use source::PluginSource;
 
-/// Built-in plugins compiled into the binary (R-504), from `plugins/`.
+/// Built-in plugins compiled into the binary (R-504), from `plugins/`. They
+/// ship with xherd, so they carry its version, not the `0.0.0` in their files.
 pub fn builtins() -> Vec<Manifest> {
     [
         include_str!("../../../plugins/claude-code/xherd-plugin.json"),
@@ -52,7 +53,10 @@ pub fn builtins() -> Vec<Manifest> {
         include_str!("../../../plugins/ollama/xherd-plugin.json"),
     ]
     .into_iter()
-    .map(|json| Manifest::parse(json).expect("built-in plugin manifest is valid (tested)"))
+    .map(|json| Manifest {
+        version: xherd_core::VERSION.to_string(),
+        ..Manifest::parse(json).expect("built-in plugin manifest is valid (tested)")
+    })
     .collect()
 }
 

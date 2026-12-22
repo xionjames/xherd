@@ -1,7 +1,7 @@
 # xherd, the built-in flow pack (spec §7, design §6.2).
 # Flows: auto (triage), feature, quick and bugfix.
 name: xherd
-version: 0.1.0
+version: 0.0.0 # replaced by xherd's own version when loaded
 protocol: 1
 specDir: private
 requiresCommitted: false
