@@ -1,7 +1,7 @@
 {
   "name": "nvm",
   "kind": "toolchain",
-  "version": "0.2.0",
+  "version": "0.0.0",
   "label": "nvm",
   "description": "Node.js from .nvmrc or .node-version (with its npm); pnpm, yarn and bun from package.json's packageManager; TypeScript; or a default for each.",
   "data": {

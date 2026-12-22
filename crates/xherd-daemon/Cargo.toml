@@ -19,12 +19,12 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync", "rt", "time", "macros", "process", "io-util"] }
 tracing = "0.1.44"
 ureq = "3.5.1"
-xherd-core = { version = "0.1.0", path = "../xherd-core" }
-xherd-flow = { version = "0.1.0", path = "../xherd-flow" }
-xherd-git = { version = "0.1.0", path = "../xherd-git" }
-xherd-plugin = { version = "0.1.0", path = "../xherd-plugin" }
-xherd-store = { version = "0.1.0", path = "../xherd-store" }
-xherd-term = { version = "0.1.0", path = "../xherd-term" }
+xherd-core = { path = "../xherd-core" }
+xherd-flow = { path = "../xherd-flow" }
+xherd-git = { path = "../xherd-git" }
+xherd-plugin = { path = "../xherd-plugin" }
+xherd-store = { path = "../xherd-store" }
+xherd-term = { path = "../xherd-term" }
 zstd = "0.14.3"
 
 [lints]

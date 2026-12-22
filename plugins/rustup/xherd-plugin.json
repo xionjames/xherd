@@ -1,7 +1,7 @@
 {
   "name": "rustup",
   "kind": "toolchain",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "label": "rustup",
   "description": "Rust toolchains from rust-toolchain.toml or rust-toolchain.",
   "data": {

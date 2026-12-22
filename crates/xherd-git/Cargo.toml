@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 thiserror = "2.0.21"
 tracing = "0.1.44"
-xherd-core = { version = "0.1.0", path = "../xherd-core" }
+xherd-core = { path = "../xherd-core" }
 
 [lints]
 workspace = true

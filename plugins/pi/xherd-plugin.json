@@ -1,7 +1,7 @@
 {
   "name": "pi",
   "kind": "runtime",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "label": "Pi",
   "description": "The Pi coding agent in a tmux session (terminal driver).",
   "data": {

@@ -15,11 +15,11 @@ tokio = { version = "1.54.1", features = ["net", "rt", "macros", "fs", "io-util"
 tokio-util = { version = "0.7.20", features = ["io"] }
 tower-http = { version = "0.7.1", features = ["trace", "limit"] }
 tracing = "0.1.44"
-xherd-core = { version = "0.1.0", path = "../xherd-core" }
-xherd-daemon = { version = "0.1.0", path = "../xherd-daemon" }
-xherd-plugin = { version = "0.1.0", path = "../xherd-plugin" }
-xherd-store = { version = "0.1.0", path = "../xherd-store" }
-xherd-term = { version = "0.1.0", path = "../xherd-term" }
+xherd-core = { path = "../xherd-core" }
+xherd-daemon = { path = "../xherd-daemon" }
+xherd-plugin = { path = "../xherd-plugin" }
+xherd-store = { path = "../xherd-store" }
+xherd-term = { path = "../xherd-term" }
 
 [lints]
 workspace = true

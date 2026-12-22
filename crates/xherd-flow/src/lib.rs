@@ -26,8 +26,11 @@ pub const XAP_PROTOCOL: u32 = 1;
 /// Name of the built-in pack.
 pub const BUILTIN: &str = "xherd";
 
-/// The built-in xherd pack (spec §7).
+/// The built-in xherd pack (spec §7), with xherd's own version.
 pub fn builtin() -> Pack {
-    Pack::parse(include_str!("../../../packs/xherd/xherd-flow.yaml"))
-        .expect("built-in xherd manifest is valid (tested)")
+    Pack {
+        version: xherd_core::VERSION.to_string(),
+        ..Pack::parse(include_str!("../../../packs/xherd/xherd-flow.yaml"))
+            .expect("built-in xherd manifest is valid (tested)")
+    }
 }
