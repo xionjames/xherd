@@ -1,4 +1,4 @@
-// What needs your attention, for the Needs attention page and the ✋ in the
+// What needs your attention, for the Inbox and the count in the
 // bar: agents waiting for you (from /state), TODOs that are due or whose check
 // failed, and auto-approvals not yet marked seen (R-111). The last two are
 // fetched every 30 s and after any change the page makes (`refresh`).
@@ -28,7 +28,8 @@ export function watchAttention(): void {
   setInterval(refresh, 30000);
 }
 
-export const waitingAgents = () => (app.state?.jobs ?? []).filter(needsYou).sort((a, b) => a.statusSince - b.statusSince);
+/** A question does not block its job, so a running job with one waiting counts too. */
+export const waitingAgents = () => (app.state?.jobs ?? []).filter((j) => needsYou(j) || !!j.waiting?.length).sort((a, b) => a.statusSince - b.statusSince);
 export const dueTodos = () => attention.todos.filter((t) => t.status === 'due' || t.status === 'error').sort((a, b) => a.due - b.due);
 export const unseenApprovals = () => (attention.reviews ?? []).filter((i) => !i.seen);
 /** The bar's count: agents waiting for you and due TODOs, not approvals (R1). */

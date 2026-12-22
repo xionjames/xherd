@@ -100,7 +100,7 @@ xherd is an installable web app (`/manifest.webmanifest`, icons and a service wo
 - **iPhone / iPad (iOS 16.4 or later):** Share → **Add to Home Screen**, then open xherd from the home-screen icon. Safari only allows push to an installed app, so do this before turning push on.
 - **Android (Chrome):** menu → **Install app** (or *Add to Home screen*).
 
-The installed app opens on the Inbox, keeps the bar and sheets out of the notch and home bar, and lays out for a phone under 760 px: the Inbox is a list of what needs you (open cards with their waiting cards and a decision button), then due TODOs, then the other live jobs.
+The installed app opens on the Inbox, keeps the bar and sheets out of the notch and home bar, and lays out for a phone under 760 px: the Inbox is the same list as on a desktop, with full-width answer buttons.
 
 ## Push notifications on the phone
 
