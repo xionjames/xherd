@@ -16,6 +16,7 @@
   import { agentFor } from '../lib/agents';
   import { offersCommitFirst } from '../lib/changes';
   import CommitFirst from './CommitFirst.svelte';
+  import TextChoices from './TextChoices.svelte';
   import { pendingOf, clearPending, pending } from '../lib/pending.svelte';
   import { pendingCount, bandButton, changeRequest } from '../lib/pending';
 
@@ -235,6 +236,7 @@
     {#if g?.kind === 'commit' && !reviewing}<p><b>{g.subject}</b></p>{/if}
     {#if g?.kind === 'flow-pick'}<p class="glong"><b>Why:</b> {g.reason}</p>{/if}
     {#if answering && question}<p class="gask glong">{question}</p>{/if}
+    {#if answering && agent.choices?.length}<TextChoices jobId={agent.id} choices={agent.choices} />{/if}
     {#if g?.kind === 'docs' && !prRound && g.files.length}
       <p>{who ?? 'The agent'} wrote {#each g.files as f, i (f.path)}{i ? (i === g.files.length - 1 ? ' and ' : ', ') : ''}<code title={f.path}>{f.path.split('/').pop()}</code>{/each}. {line}</p>
     {:else if line}<p>{line}</p>{/if}

@@ -14,6 +14,7 @@
   import PageHead from '../components/PageHead.svelte';
   import Seg from '../components/Seg.svelte';
   import WaitingCard from '../components/WaitingCard.svelte';
+  import TextChoices from '../components/TextChoices.svelte';
 
   $effect(() => { refresh(); });
 
@@ -64,6 +65,10 @@
               <a href={href(`/jobs/${n.job.name}`, { s: decisionTab(n.job) })}>{@render body(n.job.name, n.at, waitSays(n.job), waitDetail(n.job))}</a>
               {#if n.job.waiting?.length}
                 <div class="cards">{#each n.job.waiting as w (w.id)}<WaitingCard jobId={n.job.id} card={cardFromWaiting(w)} from="inbox" />{/each}</div>
+              {/if}
+              {#if n.job.choices?.length}
+                <div class="cards"><TextChoices jobId={n.job.id} choices={n.job.choices}
+                  full={n.job.gate?.kind === 'question' ? n.job.gate.text : n.job.lastMessage} /></div>
               {/if}
             {:else}
               <a href={href('/todos')}>{@render body(n.todo.title, n.at, n.todo.status === 'error' ? 'TODO: its check failed' : 'TODO: it is due', '')}</a>

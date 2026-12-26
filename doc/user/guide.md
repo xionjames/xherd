@@ -168,6 +168,8 @@ A gate can be **held** for you whatever the autonomy level: a secret in the diff
 
 If the coding agent asks a question (`xherd ask`), the band shows it with an answer box; your answer is typed into its session.
 
+When the question, or the agent's last message, offers a numbered or lettered list of choices, each choice is also a button, on the job page and in the Inbox. A click sends one message naming the choice (`B) Memory`); when there are several questions, pick one option for each and press **Send choices**. The answer box stays for anything else. Only lists the text asks you to choose from become buttons: a plan or a summary followed by "Should I proceed?" does not.
+
 ### Your changes
 
 Files you edit in the worktree yourself (in a design tool, a document editor) can be committed without the coding agent. When such files exist, the job's page says *N files changed outside xherd*, linking to **Changes → Your changes**. It does not say so while the agent may still be working: the job is running, queued or blocked, or its last stop left background tasks running (a subagent, a background shell command, a monitor or a dev server, until a later stop no longer lists it or the session ends; only for runtimes that report them). The files stay listed in **Your changes**. The list is read from git when you open the page, when the job stops and when you come back to the window: every uncommitted file (a rename shows as a deletion and an addition), except the files of a proposed commit that is not made yet, the files of a task the agent has started and no commit holds yet (they are the agent's), and the root `AGENTS.md` and `CLAUDE.md`. Only `.gitignore` hides anything else. A file written after the agent last stopped is marked *new*.
