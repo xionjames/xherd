@@ -49,6 +49,7 @@ struct Item<'a> {
 
 /// The lines outside fenced code blocks.
 fn without_code(text: &str) -> Vec<&str> {
+    // The run that opened the block: only one at least as long closes it.
     let mut fence: Option<&str> = None;
     let mut lines = Vec::new();
     for line in text.lines() {
@@ -59,8 +60,10 @@ fn without_code(text: &str) -> Vec<&str> {
                     fence = None;
                 }
             }
-            None if start.starts_with("```") => fence = Some("```"),
-            None if start.starts_with("~~~") => fence = Some("~~~"),
+            None if start.starts_with("```") || start.starts_with("~~~") => {
+                let run = start.len() - start.trim_start_matches(&start[..1]).len();
+                fence = Some(&start[..run]);
+            }
             None => lines.push(line),
         }
     }
@@ -134,13 +137,19 @@ fn walk(lines: &[&str], lead: Option<&str>, found: &mut Vec<TextQuestion>) {
         }
         if found.len() == outer && items.len() >= 2 {
             let after = paragraph(&lines[end..]);
-            let numbered = first.style == Style::Number;
+            // A numbered list is more often a plan or a summary, so there the
+            // sentence must also name the choice. What follows a lettered
+            // list may be about something else, so it needs a cue.
+            let (lead_in, follow_up): (Cue, Cue) = match first.style {
+                Style::Number => (names_choice, names_choice),
+                _ => (|_| true, points_at_items),
+            };
             let sentence = before
-                .and_then(|line| choice_sentence(line, numbered))
+                .and_then(|line| choice_sentence(line, lead_in))
                 .or_else(|| {
                     after
                         .iter()
-                        .find_map(|line| choice_sentence(line, numbered))
+                        .find_map(|line| choice_sentence(line, follow_up))
                 });
             if let Some(question) = sentence {
                 found.push(TextQuestion {
@@ -190,8 +199,17 @@ fn option(item: &Item<'_>) -> TextOption {
         .join(" ");
     TextOption {
         marker: item.marker.to_string(),
-        text: text.replace("**", "").trim().to_string(),
+        text: clean(&text),
     }
+}
+
+/// Without bold, and without control characters: the text is typed into a
+/// terminal, where they are keys.
+fn clean(text: &str) -> String {
+    text.replace("**", "")
+        .replace(char::is_control, " ")
+        .trim()
+        .to_string()
 }
 
 /// The first paragraph of `lines`. Its last line is left out when it
@@ -209,16 +227,15 @@ fn paragraph<'a>(lines: &[&'a str]) -> Vec<&'a str> {
     out
 }
 
-/// The sentence of `line` that asks to choose. A numbered list is more often
-/// a plan or a summary, so there the sentence must also name the choice.
-fn choice_sentence(line: &str, numbered: bool) -> Option<String> {
+/// What a sentence must also say, given its words, to own a list.
+type Cue = fn(&str) -> bool;
+
+/// The sentence of `line` that asks to choose.
+fn choice_sentence(line: &str, cue: Cue) -> Option<String> {
     let line = marker(line).map_or(line, |m| m.rest);
-    let line = line
-        .trim()
-        .trim_start_matches(['#', '>', '-'])
-        .replace("**", "");
+    let line = clean(line.trim().trim_start_matches(['#', '>', '-']));
     sentences(&line)
-        .find(|s| asks_to_choose(s) && (!numbered || names_choice(s)))
+        .find(|s| asks_to_choose(s) && cue(&words(s)))
         .map(str::to_string)
 }
 
@@ -257,7 +274,9 @@ fn has_any(words: &str, phrases: &[&str]) -> bool {
 
 fn asks_to_choose(sentence: &str) -> bool {
     let words = words(sentence);
-    // "Should I proceed?" asks for a yes or a no, not for one of the items.
+    let which = has_any(&words, &["which"]);
+    // "Should I proceed?" and "Want me to open it?" ask for a yes or a no, not
+    // for one of the items.
     let confirms = has_any(
         &words,
         &[
@@ -270,18 +289,47 @@ fn asks_to_choose(sentence: &str) -> bool {
             "sounds good",
         ],
     );
-    if confirms && !has_any(&words, &["which"]) {
+    let yes_or_no = starts_with_any(
+        &words,
+        &[
+            "should i",
+            "shall i",
+            "want me to",
+            "do you want",
+            "would you like",
+            "would you prefer",
+            "can i",
+            "ready to",
+        ],
+    ) && !has_any(&words, &["or"]);
+    if (confirms || yes_or_no) && !which || starts_with_any(&words, &["why"]) {
         return false;
     }
     sentence
         .trim_end_matches([')', '"', '\'', '_', '*'])
         .ends_with('?')
-        || has_any(&words, &["pick", "choose", "let me know which"])
+        || has_any(
+            &words,
+            &["let me know which", "please pick", "please choose"],
+        )
+        || starts_with_any(&words, &["pick", "choose"])
 }
 
-fn names_choice(sentence: &str) -> bool {
+fn starts_with_any(words: &str, phrases: &[&str]) -> bool {
+    let mut words = words;
+    for filler in [" also", " and", " so", " now"] {
+        words = words.strip_prefix(filler).unwrap_or(words);
+    }
+    phrases.iter().any(|p| words.starts_with(&format!(" {p} ")))
+}
+
+fn points_at_items(words: &str) -> bool {
+    has_any(words, &["which", "pick", "choose", "prefer", "or"])
+}
+
+fn names_choice(words: &str) -> bool {
     has_any(
-        &words(sentence),
+        words,
         &[
             "which one",
             "which option",
@@ -378,9 +426,24 @@ mod tests {
             "Which one?\nB) x\nC) y",
             "Which one?\n- x\n- y",
             "I picked these:\n1. a\n2. b",
+            "Done:\nA) build\nB) test\n\nWant me to open the PR?",
+            "Why did it fail?\nA) the lock\nB) the timeout\nBoth are fixed now.",
+            "I changed:\n1. the store\n2. the API\n\nWould you prefer I also update the docs?",
+            "Plan:\n1. a\n2. b\n\nDo you want any other options?",
+            "What I did:\n1. a\n2. b\n\nThe CLI will now pick the value from the env.",
+            "Steps:\nA) build\nB) test\n\nAnything else?",
+            "Which one?\n````md\n```\nA) x\nB) y\n```\n````",
         ] {
             assert_eq!(shown(text), Vec::<String>::new(), "{text}");
         }
+    }
+
+    #[test]
+    fn options_carry_no_control_characters() {
+        assert_eq!(
+            shown("Which one?\nA) x\u{1b}\ry\nB) z"),
+            ["Which one?: A) x  y | B) z"]
+        );
     }
 
     proptest! {
