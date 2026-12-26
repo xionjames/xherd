@@ -9,7 +9,11 @@ describe('choiceMessage', () => {
     expect(choiceMessage([store], { 0: 1 })).toBe('B) Memory');
   });
   it('names each question when there are several', () => {
-    expect(choiceMessage([store, targets], { 0: 1, 1: 0 })).toBe('Which store? → B) Memory; Which targets? → 1. Linux');
+    expect(choiceMessage([store, targets], { 0: 1, 1: 0 })).toBe('My choices: Which store? → B) Memory; Which targets? → 1. Linux');
+  });
+  it('never starts with the text of a question', () => {
+    const shell = { ...store, question: '!rm -rf build, or which?' };
+    expect(choiceMessage([shell, targets], { 0: 0, 1: 0 })).toMatch(/^My choices: /);
   });
   it('is null until every question has a pick', () => {
     expect(choiceMessage([store, targets], { 1: 0 })).toBeNull();
