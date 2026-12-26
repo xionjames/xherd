@@ -302,7 +302,10 @@ fn asks_to_choose(sentence: &str) -> bool {
             "ready to",
         ],
     ) && !has_any(&words, &["or"]);
-    if (confirms || yes_or_no) && !which || starts_with_any(&words, &["why"]) {
+    // "Shall I commit, or would you rather review?" offers something that is
+    // not one of the items.
+    let or_else = has_any(&words, &["or would you", "or do you"]);
+    if (confirms || yes_or_no || or_else) && !which || starts_with_any(&words, &["why"]) {
         return false;
     }
     sentence
@@ -432,6 +435,8 @@ mod tests {
             "Plan:\n1. a\n2. b\n\nDo you want any other options?",
             "What I did:\n1. a\n2. b\n\nThe CLI will now pick the value from the env.",
             "Steps:\nA) build\nB) test\n\nAnything else?",
+            "I fixed these:\nA) the lock\nB) the timeout\n\nShall I commit this or would you rather review it first?",
+            "Summary:\n1. a\n2. b\n\nDoes this plan work, or do you prefer changes?",
             "Which one?\n````md\n```\nA) x\nB) y\n```\n````",
         ] {
             assert_eq!(shown(text), Vec::<String>::new(), "{text}");
