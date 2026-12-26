@@ -133,6 +133,8 @@ async fn a_prompt_gives_reports_updates_and_a_stop() {
     assert!(ev.contains(&ReportEvent::PostToolUse));
     let stop = t.host.reports.lock().unwrap().last().unwrap().clone();
     assert_eq!(stop.payload["stop_reason"], "end_turn");
+    // Nothing was said after the tool call: the text before it is the last.
+    assert_eq!(stop.payload["message"], "Hello world");
     // Sequence numbers only grow.
     let seqs: Vec<u64> = t
         .host
@@ -287,6 +289,13 @@ mod job {
 
     /// A daemon whose opencode runtime speaks ACP to the fake agent script.
     async fn setup() -> J {
+        // A prompt is never answered, so a job stays Running: an agent that
+        // answers at once makes Idle a legitimate state at any poll.
+        setup_with("FAKE_ACP_HOLD", "1").await
+    }
+
+    /// `setup` with the fake agent's own variable for prompts.
+    async fn setup_with(key: &str, value: &str) -> J {
         let home = tempfile::tempdir().unwrap();
         let ws = tempfile::tempdir().unwrap();
         let repo = tempfile::tempdir().unwrap();
@@ -325,9 +334,7 @@ mod job {
             .values_mut()
         {
             mode["env"]["FAKE_ACP_LOAD"] = "1".into();
-            // A prompt is never answered, so a job stays Running: an agent
-            // that answers at once makes Idle a legitimate state at any poll.
-            mode["env"]["FAKE_ACP_HOLD"] = "1".into();
+            mode["env"][key] = value.into();
             mode["env"]["FAKE_ACP_LOG"] = log.to_string_lossy().into();
         }
         let d = Daemon::start(paths, o).await.unwrap();
@@ -414,6 +421,33 @@ mod job {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         assert_eq!(job(&j, "acp-1").await.session.as_deref(), Some("fake-1"));
+    }
+
+    #[tokio::test]
+    async fn an_acp_turn_that_ends_with_choices_waits_for_an_answer() {
+        let j = setup_with(
+            "FAKE_ACP_TEXT",
+            r"Which one do you prefer?\n\nA) SQLite\nB) Memory",
+        )
+        .await;
+        j.d.new_job(req(&j, "acp-ask", "opencode", Some(Kind::Acp)))
+            .await
+            .unwrap();
+        for _ in 0..200 {
+            if job(&j, "acp-ask").await.status == Status::WaitingInput {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let a = job(&j, "acp-ask").await;
+        assert_eq!(a.status, Status::WaitingInput);
+        // Only the text after the tool call.
+        assert_eq!(
+            a.last_message.as_deref(),
+            Some("Which one do you prefer?\n\nA) SQLite\nB) Memory")
+        );
+        assert_eq!(a.choices.len(), 1);
+        assert_eq!(a.choices[0].options.len(), 2);
     }
 
     #[tokio::test]

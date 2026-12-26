@@ -4,6 +4,7 @@
 #   FAKE_ACP_LOAD=1        advertises loadSession
 #   FAKE_ACP_PERMISSION=1  asks for a permission before answering a prompt
 #   FAKE_ACP_FS=1          sends an fs/read_text_file request after initialize
+#   FAKE_ACP_TEXT=…        a last message after the tool call (JSON-escaped text)
 log="${FAKE_ACP_LOG:-/dev/null}"
 out() { printf '%s\n' "$1"; }
 upd() { out "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"fake-1\",\"update\":$1}}"; }
@@ -12,6 +13,7 @@ finish() {
   upd '{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"world"}}'
   upd '{"sessionUpdate":"tool_call","toolCallId":"t1","title":"ls","kind":"execute","status":"in_progress"}'
   upd '{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}'
+  [ -n "$FAKE_ACP_TEXT" ] && upd "{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"$FAKE_ACP_TEXT\"}}"
   out "{\"id\":$1,\"jsonrpc\":\"2.0\",\"result\":{\"stopReason\":\"end_turn\"}}"
 }
 prompt=""

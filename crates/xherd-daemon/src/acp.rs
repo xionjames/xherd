@@ -71,6 +71,33 @@ struct Session {
     loading: AtomicBool,
     /// Set by `stop`: a prompt that ends later belongs to a dead session.
     ended: AtomicBool,
+    /// The agent's text in the running turn, sent with its `stop` report.
+    turn: Mutex<TurnText>,
+}
+
+/// The last message of a turn: text after a tool call replaces what came
+/// before it.
+#[derive(Default)]
+struct TurnText {
+    text: String,
+    after_tool: bool,
+}
+
+impl TurnText {
+    fn add(&mut self, update: &Value) {
+        match update["sessionUpdate"].as_str() {
+            Some("tool_call") => self.after_tool = true,
+            Some("agent_message_chunk") => {
+                if let Some(t) = update["content"]["text"].as_str() {
+                    if std::mem::take(&mut self.after_tool) {
+                        self.text.clear();
+                    }
+                    self.text.push_str(t);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl AcpDriver {
@@ -229,6 +256,7 @@ async fn read_loop(
                     continue;
                 }
                 let update = &msg["params"]["update"];
+                s.turn.lock().unwrap().add(update);
                 host.update(&s.job_id, AcpEvent::Update(update.to_string()));
                 if update["sessionUpdate"] == "tool_call_update" && update["status"] == "completed"
                 {
@@ -372,6 +400,7 @@ impl Driver for Arc<AcpDriver> {
             session_id: OnceLock::new(),
             loading: AtomicBool::new(false),
             ended: AtomicBool::new(false),
+            turn: Mutex::default(),
         });
         self.procs.lock().unwrap().insert(a.name.clone(), s.clone());
         // Reap the child when it ends; the read loop sees its output close.
@@ -408,6 +437,7 @@ impl Driver for Arc<AcpDriver> {
         tokio::spawn(async move {
             host.report(s.report(ReportEvent::UserPromptSubmit, json!({})))
                 .await;
+            *s.turn.lock().unwrap() = TurnText::default();
             let r = s
                 .call(
                     "session/prompt",
@@ -420,7 +450,11 @@ impl Driver for Arc<AcpDriver> {
             }
             host.update(&s.job_id, AcpEvent::PromptEnd);
             let payload = match &r {
-                Ok(v) => json!({"stop_reason": v["stopReason"]}),
+                // The text lets the stop see a question (R-518).
+                Ok(v) => json!({
+                    "stop_reason": v["stopReason"],
+                    "message": std::mem::take(&mut s.turn.lock().unwrap().text),
+                }),
                 Err(e) => json!({"error": e}),
             };
             host.report(s.report(ReportEvent::Stop, payload)).await;
