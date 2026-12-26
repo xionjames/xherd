@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::choices;
 use crate::job::{Job, Millis};
 use crate::status::{Status, Trigger};
 
@@ -115,9 +116,10 @@ fn str_field<'a>(payload: &'a Value, keys: &[&str]) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-/// True when the agent's last message asks the user something.
+/// True when the agent's last message asks the user something, or offers
+/// choices to pick from (R-518).
 pub fn asks_question(message: &str) -> bool {
-    message.trim_end().ends_with('?')
+    message.trim_end().ends_with('?') || !choices::parse(message).is_empty()
 }
 
 /// Background tasks still running at a stop (R-024): Claude Code lists them
@@ -452,6 +454,19 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn stop_with_a_choice_and_no_question_mark_waits_for_input() {
+        let mut a = running();
+        let message = "Pick one:\n\nA) SQLite\nB) Memory";
+        apply_report(
+            &mut a,
+            &rep(ReportEvent::Stop, 1, json!({"message": message})),
+            Origin::Job,
+            1,
+        );
+        assert_eq!(a.status, Status::WaitingInput);
     }
 
     #[test]
