@@ -224,8 +224,13 @@ pub fn apply_report(agent: &mut Job, r: &Report, origin: Origin, now: Millis) ->
             }
         }
         E::Stop | E::Idle => {
-            if let Some(m) = str_field(&r.payload, &["message", "last_assistant_message"]) {
-                agent.last_message = Some(m.to_string());
+            // An empty message is a turn that said nothing: the earlier one,
+            // and its choices, are gone. No message at all keeps it.
+            if let Some(m) = ["message", "last_assistant_message"]
+                .iter()
+                .find_map(|k| r.payload.get(*k).and_then(Value::as_str))
+            {
+                agent.last_message = Some(m.to_string()).filter(|m| !m.is_empty());
             }
             let question = agent.last_message.as_deref().is_some_and(asks_question);
             let trigger = if agent.gate.is_some() || question {
@@ -263,6 +268,28 @@ mod tests {
         assert_eq!(background_running(&json!({"background_tasks": []})), 0);
         assert_eq!(background_running(&json!({})), 0);
         assert_eq!(background_running(&json!({"background_tasks": "odd"})), 0);
+    }
+
+    #[test]
+    fn a_stop_with_empty_text_drops_the_last_message() {
+        let stop = |a: &mut Job, seq, payload| {
+            let r = Report {
+                id: format!("r{seq}"),
+                job_id: a.id.clone(),
+                event: ReportEvent::Stop,
+                payload,
+                seq,
+                at: 1,
+            };
+            apply_report(a, &r, Origin::Job, 1);
+            a.fire(Trigger::Working, 1);
+        };
+        let mut a = running();
+        stop(&mut a, 1, json!({"message": "Which one?"}));
+        stop(&mut a, 2, json!({}));
+        assert_eq!(a.last_message.as_deref(), Some("Which one?"));
+        stop(&mut a, 3, json!({"message": ""}));
+        assert_eq!(a.last_message, None);
     }
 
     fn running() -> Job {

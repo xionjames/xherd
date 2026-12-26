@@ -455,7 +455,8 @@ impl Driver for Arc<AcpDriver> {
                     "stop_reason": v["stopReason"],
                     "message": std::mem::take(&mut s.turn.lock().unwrap().text),
                 }),
-                Err(e) => json!({"error": e}),
+                // A failed turn said nothing: earlier choices must go.
+                Err(e) => json!({"error": e, "message": ""}),
             };
             host.report(s.report(ReportEvent::Stop, payload)).await;
         });

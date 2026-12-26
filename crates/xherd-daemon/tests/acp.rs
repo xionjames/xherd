@@ -119,6 +119,18 @@ impl T {
 }
 
 #[tokio::test]
+async fn a_failed_turn_stops_with_an_empty_message() {
+    let t = setup(&[("FAKE_ACP_ERROR", "1")], None);
+    t.start().await;
+    t.drv.send(&t.ctx, "do it", 1).await.unwrap();
+    until("stop", || t.host.events().contains(&ReportEvent::Stop)).await;
+    let stop = t.host.reports.lock().unwrap().last().unwrap().clone();
+    assert_eq!(stop.payload["message"], "");
+    assert!(stop.payload["error"].to_string().contains("boom"));
+    t.drv.stop(&t.ctx).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_prompt_gives_reports_updates_and_a_stop() {
     let t = setup(&[], None);
     t.start().await;
