@@ -315,6 +315,66 @@ async fn a_question_card_does_not_outlive_the_job() {
     cards(&t, 0).await;
 }
 
+#[tokio::test]
+async fn a_stopped_job_carries_the_choices_of_its_question() {
+    let t = running().await;
+    let said = "Which store?\n\nA) SQLite\nB) Memory";
+    t.d.report(report(
+        &t.job,
+        "r2",
+        ReportEvent::Stop,
+        2,
+        json!({"last_assistant_message": said}),
+    ))
+    .await;
+    wait_status(&t.d, "SC-1", Status::WaitingInput).await;
+    let c = job(&t).await.choices;
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].question, "Which store?");
+    assert_eq!(c[0].options[1].marker, "B)");
+    assert_eq!(c[0].options[1].text, "Memory");
+
+    // The next turn clears them.
+    t.d.report(report(
+        &t.job,
+        "r3",
+        ReportEvent::UserPromptSubmit,
+        3,
+        json!({"prompt": "B) Memory"}),
+    ))
+    .await;
+    wait_status(&t.d, "SC-1", Status::Running).await;
+    assert!(job(&t).await.choices.is_empty());
+}
+
+#[tokio::test]
+async fn an_asked_question_carries_its_choices_until_answered() {
+    let t = running().await;
+    let text = "Which one should I build?\n1. Linux\n2. macOS";
+    let call = serde_json::from_value(json!({"id": "c1", "jobId": t.job.id, "cmd": "ask",
+        "args": {"text": text}, "at": 1}))
+    .unwrap();
+    t.d.xap(call).await.unwrap();
+    // The agent still runs: nothing to click yet.
+    assert!(job(&t).await.choices.is_empty());
+    t.d.report(report(&t.job, "r2", ReportEvent::Stop, 2, json!({})))
+        .await;
+    wait_status(&t.d, "SC-1", Status::WaitingInput).await;
+    assert_eq!(job(&t).await.choices[0].options.len(), 2);
+
+    let j =
+        t.d.action(
+            "SC-1",
+            UserAction::Send {
+                text: "1. Linux".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(j.gate.is_none());
+    assert!(j.choices.is_empty());
+}
+
 /// The `waiting` notices on the hub so far.
 fn waiting_notices(
     rx: &mut tokio::sync::broadcast::Receiver<xherd_daemon::support::Change>,

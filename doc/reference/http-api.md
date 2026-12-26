@@ -252,6 +252,8 @@ Creating or editing an agent that lists a skill the library does not have is ref
 
 A job waits for an answer in `Job.waiting` (omitted when empty): `{id, kind: "permission"|"question", since, tool?, summary, options?, questions?, answerable}`. A waiting permission request blocks the job until it is answered; a question does not.
 
+A job that waits on a question written as text has `Job.choices` (omitted when empty): `[{question, options: [{marker, text}]}]`, one entry per numbered or lettered list the text asks to choose from. The text is the open `xherd ask` question, else the last message of a stopped job; it is set only while the job is `waiting-input`, `idle` or `parked` with nothing in `waiting`. A choice is answered with the ordinary `send` action.
+
 | Method and path | Does |
 |---|---|
 | `POST /jobs/{id}/permissions/{pid}` | Body `{answer: "allow"\|"allow-always"\|"deny", from: "chat"\|"inbox"\|"terminal"}`. The first answer wins. Answers `{job}`. Refusals: 400 `bad_answer`, 409 `already_answered` (it is not waiting any more), 409 `not_offered` (the runtime did not offer that answer) |

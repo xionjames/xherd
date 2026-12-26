@@ -1384,6 +1384,21 @@ impl Actor {
         // user while the agent still runs.
         self.job.auto_approve_pending = self.job.status == Status::Running
             && matches!(self.auto_check(), AutoCheck::Approve { .. });
+        // R-518: choices are offered only while the job waits for a typed
+        // answer; a waiting card has its own buttons.
+        let asked = match &self.job.gate {
+            Some(Gate::Question { text }) => Some(text.as_str()),
+            Some(_) => None,
+            None => self.job.last_message.as_deref(),
+        };
+        let typed = matches!(
+            self.job.status,
+            Status::WaitingInput | Status::Idle | Status::Parked
+        ) && self.job.waiting.is_empty();
+        self.job.choices = asked
+            .filter(|_| typed)
+            .map(xherd_core::choices::parse)
+            .unwrap_or_default();
         if self.job.gate.is_none() {
             self.notified_gate = None;
         }
