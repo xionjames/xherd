@@ -258,6 +258,9 @@ pub struct FakeDriver {
     pub calls: std::sync::Mutex<Vec<String>>,
     pub alive: std::sync::Mutex<std::collections::BTreeSet<String>>,
     pub screen: std::sync::Mutex<String>,
+    /// Redraws: once `send_keys` gets the front entry's key, its text becomes
+    /// `screen`.
+    pub redraws: std::sync::Mutex<std::collections::VecDeque<(String, String)>>,
     pub fail_start: std::sync::atomic::AtomicBool,
     /// Action sessions: pane state and scrollback, set by tests to simulate
     /// an exit (`start_action` inserts a running pane with no history).
@@ -299,6 +302,10 @@ impl Driver for FakeDriver {
     }
     async fn send_keys(&self, a: &JobCtx, keys: &[String]) -> Result<()> {
         self.log(format!("send-keys {} {}", a.name, keys.join(" ")));
+        let mut redraws = self.redraws.lock().unwrap();
+        if redraws.front().is_some_and(|(key, _)| keys.contains(key)) {
+            *self.screen.lock().unwrap() = redraws.pop_front().unwrap().1;
+        }
         Ok(())
     }
     async fn stop(&self, a: &JobCtx) -> Result<()> {

@@ -17,7 +17,7 @@
     try {
       await post(
         card.kind === 'permission' ? `/jobs/${jobId}/permissions/${card.id}` : `/jobs/${jobId}/questions/${card.id}`,
-        card.kind === 'permission' ? { answer: value, from } : { option: value, from },
+        card.kind === 'permission' ? { answer: value, from } : { answers: [[value]], from },
       );
     } catch (e) { showError('Could not send the answer', e); }
     finally { busy = false; }

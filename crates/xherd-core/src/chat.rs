@@ -289,13 +289,29 @@ pub fn summary(tool: &str, input: &Value) -> String {
     cut(&line.replace('\n', " "), SUMMARY_MAX)
 }
 
+/// The part of the screen the dialog is drawn in: below the last `───` rule,
+/// so text in the scrollback cannot pass for a question. All of it when there
+/// is no rule.
+fn dialog(screen: &str) -> &str {
+    let mut from = 0;
+    let mut at = 0;
+    for line in screen.split_inclusive('\n') {
+        at += line.len();
+        let l = line.trim();
+        if l.starts_with("───") && l.chars().all(|c| c == '─') {
+            from = at;
+        }
+    }
+    &screen[from..]
+}
+
 /// Whether the terminal screen shows the question `q`: its text (first 60
-/// characters) and every option label, whitespace folded (R22). The check
-/// before answering with keys; it depends on the TUI, so it lives here with
-/// [`question_keys`].
+/// characters) and every option label, whitespace folded (R22). This and the
+/// checks below come before answering with keys (R-518); they depend on the
+/// TUI, so they live here with [`question_keys`].
 pub fn question_on_screen(screen: &str, q: &Question) -> bool {
     let fold = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let screen = fold(screen);
+    let screen = fold(dialog(screen));
     let text = fold(&q.question);
     let text: String = text.chars().take(60).collect();
     !text.is_empty()
@@ -303,14 +319,51 @@ pub fn question_on_screen(screen: &str, q: &Question) -> bool {
         && q.options.iter().all(|o| screen.contains(&fold(&o.label)))
 }
 
-/// The keys that pick option `index` (0-based) of a question: its number,
-/// `"1"`…`"9"`; none past the ninth.
-pub fn question_keys(index: usize) -> Vec<String> {
-    if index < 9 {
-        vec![(index + 1).to_string()]
-    } else {
-        Vec::new()
+/// Whether the dialog's page is as it opens: the cursor on option 1 and no
+/// box ticked, so the keys of [`question_keys`] do what they say.
+pub fn question_untouched(screen: &str) -> bool {
+    let d = dialog(screen);
+    d.lines().any(|l| l.trim_start().starts_with("❯ 1. ")) && !d.contains("[✔]")
+}
+
+/// Whether the screen shows the dialog's last page (several questions), with
+/// the cursor on `Submit answers`.
+pub fn question_submit_on_screen(screen: &str) -> bool {
+    dialog(screen)
+        .lines()
+        .any(|l| l.trim() == "❯ 1. Submit answers")
+}
+
+/// The keys that answer `q`'s page with the options `picks` (0-based); the
+/// dialog has `several` questions or just this one. Empty when the question
+/// does not take those picks: none, two on a single-select, one twice, or one
+/// past the ninth.
+///
+/// A single-select takes the option's number. A multi-select takes the numbers
+/// (they toggle), then `Right` to the next page, or for a lone question `Down`
+/// to the `Submit` row (past the options and "Type something else") and
+/// `Enter`.
+pub fn question_keys(q: &Question, picks: &[usize], several: bool) -> Vec<String> {
+    let n = q.options.len();
+    let offered = !picks.is_empty()
+        && (q.multi_select || picks.len() == 1)
+        && picks
+            .iter()
+            .enumerate()
+            .all(|(i, p)| *p < n.min(9) && !picks[..i].contains(p));
+    if !offered {
+        return Vec::new();
     }
+    let mut keys: Vec<String> = picks.iter().map(|p| (p + 1).to_string()).collect();
+    if q.multi_select {
+        if several {
+            keys.push("Right".into());
+        } else {
+            keys.extend(std::iter::repeat_n("Down".to_string(), n + 1));
+            keys.push("Enter".into());
+        }
+    }
+    keys
 }
 
 /// The first `max` bytes of `s`, cut at a character boundary.
@@ -571,9 +624,9 @@ mod claude {
             .unwrap_or_default()
     }
 
-    /// Only one single-choice question can be answered with a key press.
+    /// Keys reach options 1-9, and one of those is "Type something else".
     fn answerable(questions: &[Question]) -> bool {
-        matches!(questions, [q] if !q.multi_select)
+        !questions.is_empty() && questions.iter().all(|q| (1..=8).contains(&q.options.len()))
     }
 }
 
@@ -983,11 +1036,103 @@ mod tests {
         assert!(!question_on_screen(QUESTION_SCREEN, &empty));
     }
 
+    fn question(options: usize, multi_select: bool) -> Question {
+        Question {
+            multi_select,
+            options: (0..options)
+                .map(|i| QuestionOption {
+                    label: format!("o{i}"),
+                    description: String::new(),
+                })
+                .collect(),
+            ..store_question()
+        }
+    }
+
     #[test]
-    fn keys_are_the_option_number() {
-        assert_eq!(question_keys(0), ["1"]);
-        assert_eq!(question_keys(8), ["9"]);
-        assert!(question_keys(9).is_empty());
+    fn keys_of_each_page() {
+        let single = question(2, false);
+        assert_eq!(question_keys(&single, &[1], false), ["2"]);
+        assert_eq!(question_keys(&single, &[0], true), ["1"]);
+        let multi = question(3, true);
+        assert_eq!(question_keys(&multi, &[0, 2], true), ["1", "3", "Right"]);
+        assert_eq!(
+            question_keys(&multi, &[2], false),
+            ["3", "Down", "Down", "Down", "Down", "Enter"]
+        );
+    }
+
+    #[test]
+    fn picks_a_question_does_not_take_give_no_keys() {
+        let single = question(2, false);
+        assert!(question_keys(&single, &[], false).is_empty());
+        assert!(question_keys(&single, &[0, 1], false).is_empty());
+        assert!(question_keys(&single, &[2], false).is_empty());
+        assert!(question_keys(&question(3, true), &[1, 1], false).is_empty());
+        assert!(question_keys(&question(12, false), &[9], false).is_empty());
+    }
+
+    // The dialog's pages as Claude Code 2.1.358 draws them.
+    const MULTI_PAGE: &str = "\
+❯ Which targets should it build?
+────────────────────────
+  Ask  Store ✔   Targets   Submit
+
+  Which targets should it build?
+  ❯ 1. [ ] Linux
+           Build for Linux.
+    2. [ ] macOS
+    3. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel
+";
+    const SUBMIT_PAGE: &str = "\
+────────────────────────
+  Ask  Store ✔   Targets ✔   Submit
+
+  Store:    SQLite
+  Targets:  Linux
+
+  ❯ 1. Submit answers
+    2. Cancel
+";
+
+    fn targets() -> Question {
+        let mut q = question(2, true);
+        q.question = "Which targets should it build?".into();
+        q.options[0].label = "Linux".into();
+        q.options[1].label = "macOS".into();
+        q
+    }
+
+    #[test]
+    fn only_the_dialog_under_the_last_rule_counts() {
+        let q = targets();
+        assert!(question_on_screen(MULTI_PAGE, &q));
+        // The same words in the scrollback, another page below.
+        let scrollback = format!("{MULTI_PAGE}{SUBMIT_PAGE}");
+        assert!(!question_on_screen(&scrollback, &q));
+    }
+
+    #[test]
+    fn a_page_is_untouched_until_the_cursor_moves_or_a_box_is_ticked() {
+        assert!(question_untouched(MULTI_PAGE));
+        assert!(!question_untouched(
+            &MULTI_PAGE.replace("[ ] Linux", "[✔] Linux")
+        ));
+        assert!(!question_untouched(
+            &MULTI_PAGE.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")
+        ));
+    }
+
+    #[test]
+    fn the_submit_page_is_recognised() {
+        assert!(question_submit_on_screen(SUBMIT_PAGE));
+        assert!(!question_submit_on_screen(MULTI_PAGE));
+        assert!(!question_submit_on_screen(
+            &SUBMIT_PAGE.replace("❯ 1.", "  1.")
+        ));
     }
 
     fn run(prefix: Option<&str>, text: &str) -> Vec<ChatBody> {
@@ -1138,7 +1283,7 @@ mod tests {
     }
 
     #[test]
-    fn only_one_single_choice_question_is_answerable() {
+    fn questions_with_up_to_eight_options_are_answerable() {
         let ask = |qs: Value| {
             json!({"type":"assistant","message":{"content":[
                 {"type":"tool_use","id":"q","name":QUESTION_TOOL,"input":{"questions":qs}}]}})
@@ -1154,8 +1299,12 @@ mod tests {
             answerable
         };
         assert!(answerable(json!([one.clone()])));
-        assert!(!answerable(json!([multi])));
-        assert!(!answerable(json!([one.clone(), one])));
+        assert!(answerable(json!([multi.clone()])));
+        assert!(answerable(json!([one, multi])));
+        let nine = json!({"question":"c?","options":vec![json!({"label":"x"}); 9]});
+        assert!(!answerable(json!([nine])));
+        assert!(!answerable(json!([{"question":"d?","options":[]}])));
+        assert!(!answerable(json!([])));
     }
 
     #[test]
