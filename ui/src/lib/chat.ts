@@ -161,7 +161,7 @@ export interface Card {
   text: string;
   options: PermOption[];
   questions: ChatQuestion[];
-  /** A question with buttons: one single-select question (R21). */
+  /** Whether it can be answered here: buttons, or the form of `cardForm`. */
   answerable: boolean;
   res: Resolution;
 }
@@ -192,7 +192,29 @@ export const PERM_LABEL: Record<PermOption, string> = { allow: 'Allow', 'allow-a
 export function cardButtons(c: Card): { label: string; value: PermOption | number }[] {
   if (c.res.state !== 'waiting' || !c.answerable) return [];
   if (c.kind === 'permission') return c.options.map((o) => ({ label: PERM_LABEL[o], value: o }));
+  if (cardForm(c)) return [];
   return (c.questions[0]?.options ?? []).map((o, i) => ({ label: o.label, value: i }));
+}
+
+/** The questions of a waiting card that takes toggles and one Send button:
+ * several questions, or a multi-select. Else null: a lone single-select keeps
+ * one click. */
+export function cardForm(c: Card): ChatQuestion[] | null {
+  if (c.res.state !== 'waiting' || !c.answerable || c.kind !== 'question') return null;
+  return c.questions.length > 1 || c.questions[0]?.multiSelect ? c.questions : null;
+}
+
+/** `picks` (chosen options per question) after a click on option `o` of question `q`. */
+export function togglePick(picks: number[][], questions: ChatQuestion[], q: number, o: number): number[][] {
+  const next = questions.map((_, i) => picks[i] ?? []);
+  if (!questions[q].multiSelect) next[q] = [o];
+  else next[q] = next[q].includes(o) ? next[q].filter((p) => p !== o) : [...next[q], o].sort((a, b) => a - b);
+  return next;
+}
+
+/** The route's `answers`; null while a question has no option chosen. */
+export function formAnswers(picks: number[][], questions: ChatQuestion[]): number[][] | null {
+  return questions.every((_, i) => picks[i]?.length) ? questions.map((_, i) => picks[i]) : null;
 }
 
 /** The line under a waiting card that cannot be answered here. */
