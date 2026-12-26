@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // A mock xherd API for screenshots and videos: serves ui/dist and fake data (generic agents,
-// five flows, sixteen jobs in three repositories). No daemon, no tmux, nothing real.
+// five flows, eighteen jobs in three repositories). No daemon, no tmux, nothing real.
 //   pnpm -C ui build && node scripts/demo/server.mjs [port]      (default 4811)
 // The chat of search-filters streams once per start (restart for a new take); a cookie `xherd_device=1`
-// makes the browser a paired phone; cart-rounding has a failing check with a log.
+// makes the browser a paired phone; cart-rounding has a failing check with a log; sku-import waits on
+// choices written as text, profile-settings on a question dialog (R-518).
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url'; import zlib from 'node:zlib';
 import * as C from './content.mjs';
@@ -82,6 +83,11 @@ const JOBS = [
   job({ name: 'offline-sync', ticket: 'APP-198', repo: 'mobile-app', flow: 'feature', stage: 'implement', status: 'paused', ago: 130, tasks: [T('T01', 'Local queue', 'done'), T('T02', 'Retry with backoff', 'doing')] }),
   job({ name: 'refund-emails', ticket: 'BIL-92', repo: 'billing-api', flow: 'auto', stage: 'triage', status: 'waiting-input', ago: 3, extra: { gate: { kind: 'flow-pick', pack: 'xherd', flow: 'bugfix', reason: 'Refund emails go out twice when a webhook is retried: a defect a failing test can show.' }, lastMessage: 'Triage picked bugfix' } }),
   job({ name: 'onboarding-tour', ticket: 'APP-210', repo: 'mobile-app', flow: 'feature', stage: 'spec', status: 'queued', ago: 2 }),
+  job({ name: 'sku-import', ticket: 'WS-175', repo: 'web-store', flow: 'feature', stage: 'implement', status: 'waiting-input', ago: 5, extra: { lastMessage: 'The import can treat duplicate SKUs in two ways. Which one do you want?\n\n1. Keep the first row and report the others\n2. Let the last row win\n\nAnd where should the report go?\n\na) The job log\nb) A CSV next to the upload', choices: [
+    { question: 'Which one do you want?', options: [{ marker: '1.', text: 'Keep the first row and report the others' }, { marker: '2.', text: 'Let the last row win' }] },
+    { question: 'And where should the report go?', options: [{ marker: 'a)', text: 'The job log' }, { marker: 'b)', text: 'A CSV next to the upload' }] },
+  ] } }),
+  job({ name: 'profile-settings', ticket: 'APP-214', repo: 'mobile-app', flow: 'feature', stage: 'implement', status: 'blocked', ago: 2 }),
 ];
 const jobById = Object.fromEntries(JOBS.map((j) => [j.name, j]));
 // A runtime usage limit (#280): offline-sync waits for the reset; api-docs-refresh moved to its fallback.
@@ -110,6 +116,12 @@ jobById['search-filters'].portBase = 4400;
 // A permission the agent waits on, shown in the chat, the Inbox and above the terminal (#202).
 const PERM = { id: 'p1', kind: 'permission', since: ago(1), tool: 'Bash', summary: 'npm test -- search', options: ['allow', 'allow-always', 'deny'], answerable: true };
 jobById['search-filters'].waiting = [PERM];
+// Claude's question dialog with two questions, one of them multi-select: toggles and one Send button (R-518).
+const opt = (label, description = '') => ({ label, description });
+jobById['profile-settings'].waiting = [{ id: 'q1', kind: 'question', since: ago(2), summary: 'Where should the theme setting live?', answerable: true, questions: [
+  { header: 'Theme', question: 'Where should the theme setting live?', multiSelect: false, options: [opt('On the device', 'Each phone keeps its own theme'), opt('In the account', 'The theme follows the user')] },
+  { header: 'Screens', question: 'Which screens get the new settings?', multiSelect: true, options: [opt('Profile'), opt('Notifications'), opt('Privacy')] },
+] }];
 const actionsView = (n) => { const a = ACTIONS[n] ?? []; return { actions: a, portBase: n === 'search-filters' ? 4400 : undefined, saveOffer: a.filter((x) => x.succeeded && x.source === 'job').map((x) => x.def.id), hasProfile: true }; };
 
 const plugins = [
@@ -389,6 +401,8 @@ const srv = http.createServer((q, r) => {
     if ((m = k.match(/^\/jobs\/([^/]+)\/checks\/log$/))) return json(r, { name: url.searchParams.get('name') ?? '', log: C.checkLog, truncated: false });
     if ((m = k.match(/^\/jobs\/([^/]+)\/fix-checks$/)) && q.method === 'POST') { const j = jobById[m[1]]; if (j) j.status = 'running'; return json(r, { job: { ...(j ?? {}), events } }); }
     if ((m = k.match(/^\/jobs\/([^/]+)\/permissions\/([^/]+)$/)) && q.method === 'POST') { answerPermission(m[1]); return json(r, {}); }
+    if ((m = k.match(/^\/jobs\/([^/]+)\/send$/)) && q.method === 'POST') { const j = jobById[m[1]]; if (j) { j.status = 'running'; delete j.choices; } return json(r, { job: { ...(j ?? {}), events } }); }
+    if ((m = k.match(/^\/jobs\/([^/]+)\/questions\/[^/]+$/)) && q.method === 'POST') { const j = jobById[m[1]]; if (j) { j.status = 'running'; j.waiting = []; } return json(r, {}); }
     if ((m = k.match(/^\/jobs\/([^/]+)\/files$/)) && q.method === 'POST') {
       // Uploads: answer where each file would be stored; the bytes are dropped.
       const parts = []; q.on('data', (c) => parts.push(c));
