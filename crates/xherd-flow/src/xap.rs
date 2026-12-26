@@ -594,11 +594,14 @@ pub fn apply(
                     format!("{id} was already used; pick the next id"),
                 ));
             }
-            // A flow with no review stage (quick) lets the ship gate ask for
-            // code: the commit gate replaces the open pr.md gate.
+            // The review gate, and the ship gate of a flow with no review stage
+            // (quick), can ask for code: the commit gate replaces them.
             if let Some(Gate::Docs { stage, .. }) = &a.gate
-                && !(flow.stage(stage).is_some_and(|d| d.role == Role::Ship)
-                    && !flow.stages.iter().any(|d| d.role == Role::Review))
+                && !flow.stage(stage).is_some_and(|d| {
+                    d.role == Role::Review
+                        || (d.role == Role::Ship
+                            && !flow.stages.iter().any(|d| d.role == Role::Review))
+                })
             {
                 return Err(refuse(
                     "docs_gate_open",

@@ -3068,6 +3068,76 @@ async fn review_gate_is_held_by_open_review_tasks_and_the_round_limit() {
     assert!(why.contains("2 review→fix rounds, limit 1"), "{why}");
 }
 
+/// R1, R2: a change asked at the review gate means code, so the fix can be
+/// proposed: the commit gate replaces the review gate, which opens again later.
+#[tokio::test]
+async fn a_change_asked_at_the_review_gate_can_be_proposed() {
+    let t = setup().await;
+    git(t.wt.path(), &["config", "user.email", "t@t"]);
+    git(t.wt.path(), &["config", "user.name", "t"]);
+    let spec = t.wt.path().join(".xherd/spec");
+    xap(&t, "c1", "stage.enter", json!({"stage": "review"}))
+        .await
+        .unwrap();
+    std::fs::write(
+        spec.join("review.md"),
+        "---\nstage: review\n---\n# Review\n### F01: typo\n- severity: minor\n",
+    )
+    .unwrap();
+    xap(&t, "c2", "gate.open", json!({"stage": "review"}))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    act(
+        &t,
+        UserAction::RequestChanges {
+            comment: "fix F01".into(),
+        },
+    )
+    .await
+    .unwrap();
+
+    std::fs::write(
+        spec.join("tasks.md"),
+        "## T01: fix the typo\n- files: a.txt\n- source: review\n",
+    )
+    .unwrap();
+    xap(&t, "c3", "tasks.sync", json!({})).await.unwrap();
+    xap(&t, "c4", "task.start", json!({"id": "T01"}))
+        .await
+        .unwrap();
+    std::fs::write(t.wt.path().join("a.txt"), "a\n").unwrap();
+    xap(
+        &t,
+        "c5",
+        "commit.propose",
+        json!({"id": "C01", "subject": "Fix the typo", "files": ["a.txt"], "tasks": ["T01"]}),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(get(&t).await.gate, Some(Gate::Commit(c)) if c.id == "C01"));
+
+    stop(&t, 2).await;
+    act(&t, approve(None)).await.unwrap();
+    assert_eq!(get(&t).await.commits[0].status, CommitStatus::Done);
+
+    for (id, stage) in [("c6", "implement"), ("c7", "review")] {
+        xap(&t, id, "stage.enter", json!({"stage": stage}))
+            .await
+            .unwrap();
+    }
+    xap(&t, "c8", "gate.open", json!({"stage": "review"}))
+        .await
+        .unwrap();
+    let a = get(&t).await;
+    assert!(
+        matches!(&a.gate, Some(Gate::Docs { files, .. }) if files[0].path == "review.md"),
+        "{:?}",
+        a.gate
+    );
+    assert_eq!(a.review_rounds, 1);
+}
+
 /// A `gh` that answers `pr list`, `pr view`, `pr checks` and `api` from files
 /// in its folder (`view.json`, `checks.json`, `checks.code` = exit code of
 /// checks, `review_comments.json`, `issue_comments.json`, `reviews.json`).

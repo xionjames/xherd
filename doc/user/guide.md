@@ -107,6 +107,8 @@ At the review gate, the findings table has a `fix` or `skip` choice on each open
 
 The line beside the button says what it will do and how many findings stay unfixed. With comments or a note pending and no finding on `fix`, the button is **Send N comments** or **Request changes** as at any gate; with findings on `fix` it also sends them.
 
+When the agent changes code at this gate (a fix or a change you asked for), its commit proposal replaces the review gate with a commit gate. After you approve the commit, the agent returns to the review gate.
+
 ## The bugfix flow
 
 The built-in `bugfix` flow is for a defect: find the cause, prove it with a failing test, then fix it.
