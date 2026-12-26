@@ -12,6 +12,7 @@ export const ICONS: Record<string, string> = {
   alert: 'M12 6v8M12 18h.01',
   help: 'M9.5 9.2a2.6 2.6 0 1 1 3.6 2.4c-.7.4-1.1.9-1.1 1.7M12 17.5h.01',
   chevron: 'M7 10l5 5 5-5',
+  up: 'M12 19V5M6 11l6-6 6 6',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   pause: 'M9 6v12M15 6v12',
   play: 'M8 5.5v13l10-6.5z',
