@@ -159,11 +159,15 @@ async fn cards(t: &T, n: usize) -> Vec<String> {
 }
 
 async fn answer(t: &T, qid: &str, option: usize) -> Result<Job, ActionError> {
+    answer_all(t, qid, &[&[option]]).await
+}
+
+async fn answer_all(t: &T, qid: &str, answers: &[&[usize]]) -> Result<Job, ActionError> {
     t.d.action(
         "SC-1",
         UserAction::Question {
             qid: qid.into(),
-            option,
+            answers: answers.iter().map(|a| a.to_vec()).collect(),
             from: AnsweredFrom::Chat,
         },
     )
@@ -257,15 +261,106 @@ async fn a_question_answered_in_the_terminal_leaves_the_card() {
     assert_eq!(s[1], Resolution::InTerminal);
 }
 
+fn targets_question() -> Value {
+    json!({"question": "Which targets should it build?", "header": "Targets",
+    "multiSelect": true,
+    "options": [{"label": "Linux"}, {"label": "macOS"}, {"label": "Windows"}]})
+}
+
+const STORE_PAGE: &str = "Which store should the cache use?\n❯ 1. SQLite\n  2. Redis";
+const TARGETS_PAGE: &str =
+    "Which targets should it build?\n❯ 1. [ ] Linux\n  2. [ ] macOS\n  3. [ ] Windows\n  Submit";
+const SUBMIT_PAGE: &str = "Targets:  Linux\n❯ 1. Submit answers\n  2. Cancel";
+
+fn keys(t: &T) -> Vec<String> {
+    t.drv
+        .calls()
+        .iter()
+        .filter_map(|c| c.strip_prefix("send-keys SC-1 ").map(str::to_string))
+        .collect()
+}
+
 #[tokio::test]
-async fn a_multi_select_question_is_not_answerable_here() {
+async fn several_questions_are_answered_page_by_page() {
+    let t = running().await;
+    let qs = json!([store_question()[0], targets_question()]);
+    append(&t.transcript, &ask("q1", qs));
+    cards(&t, 1).await;
+    assert!(job(&t).await.waiting[0].answerable);
+    *t.drv.screen.lock().unwrap() = STORE_PAGE.into();
+
+    // One list per question, and only options it has.
+    for bad in [&[&[1][..]][..], &[&[1], &[]], &[&[0, 1], &[0]]] {
+        let e = answer_all(&t, "q1", bad).await.unwrap_err();
+        assert_eq!(e.code, "not_offered");
+    }
+    assert!(keys(&t).is_empty());
+
+    t.drv.redraws.lock().unwrap().extend([
+        ("2".to_string(), TARGETS_PAGE.to_string()),
+        ("Right".to_string(), SUBMIT_PAGE.to_string()),
+    ]);
+    let j = answer_all(&t, "q1", &[&[1], &[0, 2]]).await.unwrap();
+    assert!(j.waiting.is_empty());
+    assert_eq!(keys(&t), ["2", "1", "3", "Right", "1"]);
+
+    append(&t.transcript, &result("q1"));
+    let s = states_len(&t, "q1", 2).await;
+    assert_eq!(
+        s[1],
+        Resolution::Answered {
+            answer: "Store: Redis; Targets: Linux, Windows".into(),
+            from: AnsweredFrom::Chat
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_page_that_does_not_show_up_leaves_the_card() {
+    let t = running().await;
+    let qs = json!([store_question()[0], targets_question()]);
+    append(&t.transcript, &ask("q1", qs));
+    cards(&t, 1).await;
+    *t.drv.screen.lock().unwrap() = STORE_PAGE.into();
+    // The dialog never redraws: the first answer is typed, nothing more.
+    let e = answer_all(&t, "q1", &[&[0], &[0]]).await.unwrap_err();
+    assert_eq!(e.code, "question_not_shown");
+    assert!(e.message.starts_with("partly answered"), "{}", e.message);
+    assert_eq!(keys(&t), ["1"]);
+    assert_eq!(job(&t).await.waiting.len(), 1);
+}
+
+#[tokio::test]
+async fn a_lone_multi_select_is_ticked_and_submitted() {
+    let t = running().await;
+    append(&t.transcript, &ask("q1", json!([targets_question()])));
+    cards(&t, 1).await;
+
+    // A box already ticked, or the cursor moved: the keys would not fit.
+    for screen in [
+        TARGETS_PAGE.replace("[ ] macOS", "[✔] macOS"),
+        TARGETS_PAGE.replace("❯ 1.", "  1.").replace("  2.", "❯ 2."),
+    ] {
+        *t.drv.screen.lock().unwrap() = screen;
+        let e = answer_all(&t, "q1", &[&[0]]).await.unwrap_err();
+        assert_eq!(e.code, "question_not_shown");
+    }
+    assert!(keys(&t).is_empty());
+
+    *t.drv.screen.lock().unwrap() = TARGETS_PAGE.into();
+    let j = answer_all(&t, "q1", &[&[1]]).await.unwrap();
+    assert!(j.waiting.is_empty());
+    assert_eq!(keys(&t), ["2", "Down", "Down", "Down", "Down", "Enter"]);
+}
+
+#[tokio::test]
+async fn a_question_with_too_many_options_is_not_answerable_here() {
     let t = running().await;
     let mut qs = store_question();
-    qs[0]["multiSelect"] = json!(true);
+    qs[0]["options"] = json!(vec![json!({"label": "x"}); 9]);
     append(&t.transcript, &ask("q1", qs));
     cards(&t, 1).await;
     assert!(!job(&t).await.waiting[0].answerable);
-    *t.drv.screen.lock().unwrap() = SCREEN.into();
     assert_eq!(
         answer(&t, "q1", 0).await.unwrap_err().code,
         "question_not_answerable"
@@ -313,6 +408,66 @@ async fn a_question_card_does_not_outlive_the_job() {
     .await
     .unwrap();
     cards(&t, 0).await;
+}
+
+#[tokio::test]
+async fn a_stopped_job_carries_the_choices_of_its_question() {
+    let t = running().await;
+    let said = "Which store?\n\nA) SQLite\nB) Memory";
+    t.d.report(report(
+        &t.job,
+        "r2",
+        ReportEvent::Stop,
+        2,
+        json!({"last_assistant_message": said}),
+    ))
+    .await;
+    wait_status(&t.d, "SC-1", Status::WaitingInput).await;
+    let c = job(&t).await.choices;
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].question, "Which store?");
+    assert_eq!(c[0].options[1].marker, "B)");
+    assert_eq!(c[0].options[1].text, "Memory");
+
+    // The next turn clears them.
+    t.d.report(report(
+        &t.job,
+        "r3",
+        ReportEvent::UserPromptSubmit,
+        3,
+        json!({"prompt": "B) Memory"}),
+    ))
+    .await;
+    wait_status(&t.d, "SC-1", Status::Running).await;
+    assert!(job(&t).await.choices.is_empty());
+}
+
+#[tokio::test]
+async fn an_asked_question_carries_its_choices_until_answered() {
+    let t = running().await;
+    let text = "Which one should I build?\n1. Linux\n2. macOS";
+    let call = serde_json::from_value(json!({"id": "c1", "jobId": t.job.id, "cmd": "ask",
+        "args": {"text": text}, "at": 1}))
+    .unwrap();
+    t.d.xap(call).await.unwrap();
+    // The agent still runs: nothing to click yet.
+    assert!(job(&t).await.choices.is_empty());
+    t.d.report(report(&t.job, "r2", ReportEvent::Stop, 2, json!({})))
+        .await;
+    wait_status(&t.d, "SC-1", Status::WaitingInput).await;
+    assert_eq!(job(&t).await.choices[0].options.len(), 2);
+
+    let j =
+        t.d.action(
+            "SC-1",
+            UserAction::Send {
+                text: "1. Linux".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(j.gate.is_none());
+    assert!(j.choices.is_empty());
 }
 
 /// The `waiting` notices on the hub so far.

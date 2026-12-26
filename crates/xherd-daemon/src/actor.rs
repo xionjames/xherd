@@ -261,10 +261,11 @@ pub enum UserAction {
         answer: PermOption,
         from: AnsweredFrom,
     },
-    /// Answer a waiting question card with option `option` (0-based) (R22).
+    /// Answer a waiting question card: the 0-based options picked for each of
+    /// its questions (R22).
     Question {
         qid: String,
-        option: usize,
+        answers: Vec<Vec<usize>>,
         from: AnsweredFrom,
     },
     Get,
@@ -1384,6 +1385,21 @@ impl Actor {
         // user while the agent still runs.
         self.job.auto_approve_pending = self.job.status == Status::Running
             && matches!(self.auto_check(), AutoCheck::Approve { .. });
+        // R-518: choices are offered only while the job waits for a typed
+        // answer; a waiting card has its own buttons.
+        let asked = match &self.job.gate {
+            Some(Gate::Question { text }) => Some(text.as_str()),
+            Some(_) => None,
+            None => self.job.last_message.as_deref(),
+        };
+        let typed = matches!(
+            self.job.status,
+            Status::WaitingInput | Status::Idle | Status::Parked
+        ) && self.job.waiting.is_empty();
+        self.job.choices = asked
+            .filter(|_| typed)
+            .map(xherd_core::choices::parse)
+            .unwrap_or_default();
         if self.job.gate.is_none() {
             self.notified_gate = None;
         }
@@ -3787,8 +3803,8 @@ impl Actor {
                 payload = Some(self.answer_permission(pid, *answer, *from).await?);
                 "user.permission"
             }
-            UserAction::Question { qid, option, from } => {
-                payload = Some(self.answer_question(qid, *option, *from).await?);
+            UserAction::Question { qid, answers, from } => {
+                payload = Some(self.answer_question(qid, answers, *from).await?);
                 "user.question"
             }
             UserAction::Start { port_base } => {
@@ -4455,18 +4471,21 @@ impl Actor {
         Ok(json!({"pid": w.id, "tool": w.tool, "answer": name, "from": from}))
     }
 
-    /// The user's answer to a question card (R22): the option's number is
-    /// typed, but only once the screen shows that question. It skips `send`'s
-    /// `agent_blocked` refusal on purpose: the keys go into the dialog that
-    /// blocks the agent. The card leaves `waiting` now; its chat event
-    /// resolves when the question's tool result arrives.
+    /// The user's answers to a question card (R22, R-518), one list of
+    /// 0-based options per question, typed page by page, each only once the
+    /// screen shows that page. It skips `send`'s `agent_blocked` refusal on
+    /// purpose: the keys go into the dialog that blocks the agent. The card
+    /// leaves `waiting` now; its chat event resolves when the question's tool
+    /// result arrives.
     async fn answer_question(
         &mut self,
         qid: &str,
-        option: usize,
+        answers: &[Vec<usize>],
         from: AnsweredFrom,
     ) -> Result<Value, ActionError> {
-        use xherd_core::chat::{question_keys, question_on_screen};
+        use xherd_core::chat::{
+            question_keys, question_on_screen, question_submit_on_screen, question_untouched,
+        };
         use xherd_core::job::WaitKind;
         let Some(i) = self
             .job
@@ -4477,46 +4496,106 @@ impl Actor {
             return Err(refuse("already_answered", "that question is not waiting"));
         };
         let w = &self.job.waiting[i];
-        let (Some(q), true) = (w.questions.first(), w.answerable) else {
+        if !w.answerable || w.questions.is_empty() {
             return Err(refuse(
                 "question_not_answerable",
                 "answer this question in the terminal",
             ));
-        };
-        let keys = question_keys(option);
-        let Some(label) = q.options.get(option).map(|o| o.label.clone()) else {
-            return Err(refuse("not_offered", "that option does not exist"));
-        };
-        if keys.is_empty() {
-            return Err(refuse("not_offered", "answer this one in the terminal"));
         }
+        let questions = w.questions.clone();
+        let several = questions.len() > 1;
+        let pages: Vec<Vec<String>> = questions
+            .iter()
+            .zip(answers)
+            .map(|(q, picks)| question_keys(q, picks, several))
+            .collect();
+        if answers.len() != questions.len() || pages.iter().any(Vec::is_empty) {
+            return Err(refuse("not_offered", "that answer is not offered here"));
+        }
+        let label = questions
+            .iter()
+            .zip(answers)
+            .map(|(q, picks)| {
+                let labels: Vec<&str> =
+                    picks.iter().map(|p| q.options[*p].label.as_str()).collect();
+                let labels = labels.join(", ");
+                match (several, q.header.as_str()) {
+                    (false, _) => labels,
+                    (true, "") => format!("{}: {labels}", q.question),
+                    (true, header) => format!("{header}: {labels}"),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
         if !self.job.status.is_live() {
             return Err(refuse(
                 "not_live",
                 format!("{} is {}", self.job.name, self.job.status),
             ));
         }
-        let screen = self
-            .env
-            .driver
-            .capture(&self.ctx(), 60)
-            .await
-            .map_err(|e| refuse("driver", e.0))?;
-        if !question_on_screen(&screen, q) {
-            return Err(refuse(
-                "question_not_shown",
-                "the terminal does not show that question: answer there",
-            ));
+        // A lone single-select takes its number wherever the cursor is; the
+        // other keys count from a page as it opened.
+        let plain = !several && !questions[0].multi_select;
+        let not_shown = "the terminal does not show that question: answer there";
+        let partly = "partly answered: finish in the terminal";
+        for (n, (q, keys)) in questions.iter().zip(&pages).enumerate() {
+            self.press_when(
+                |s| question_on_screen(s, q) && (plain || question_untouched(s)),
+                keys,
+                n > 0,
+                if n == 0 { not_shown } else { partly },
+            )
+            .await?;
         }
-        self.env
-            .driver
-            .send_keys(&self.ctx(), &keys)
-            .await
-            .map_err(|e| refuse("driver", e.0))?;
+        if several {
+            self.press_when(question_submit_on_screen, &["1".into()], true, partly)
+                .await?;
+        }
         self.job.waiting.remove(i);
         self.question_from
             .insert(qid.to_string(), (label.clone(), from));
         Ok(json!({"qid": qid, "answer": label, "from": from}))
+    }
+
+    /// Types `keys` once the screen passes `shown`, else refuses with
+    /// `refusal`. With `redraw` the screen gets 2 s to show the next page.
+    /// Keys go one at a time: the dialog drops those that arrive together.
+    async fn press_when(
+        &self,
+        shown: impl Fn(&str) -> bool,
+        keys: &[String],
+        redraw: bool,
+        refusal: &str,
+    ) -> Result<(), ActionError> {
+        const STEP: std::time::Duration = std::time::Duration::from_millis(100);
+        let mut tries = if redraw { 20 } else { 0 };
+        loop {
+            let screen = self
+                .env
+                .driver
+                .capture(&self.ctx(), 60)
+                .await
+                .map_err(|e| refuse("driver", e.0))?;
+            if shown(&screen) {
+                break;
+            }
+            if tries == 0 {
+                return Err(refuse("question_not_shown", refusal));
+            }
+            tries -= 1;
+            tokio::time::sleep(STEP).await;
+        }
+        for (i, key) in keys.iter().enumerate() {
+            if i > 0 {
+                tokio::time::sleep(STEP).await;
+            }
+            self.env
+                .driver
+                .send_keys(&self.ctx(), std::slice::from_ref(key))
+                .await
+                .map_err(|e| refuse("driver", e.0))?;
+        }
+        Ok(())
     }
 
     /// Ask (#121, R5–R7): resume an agent that has no session with the

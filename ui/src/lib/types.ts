@@ -194,6 +194,9 @@ export interface LimitMove { from: string; to: string; at: number }
 /** The job is paused until a runtime's usage limit resets (#280); `resetFromBanner` false = the configured wait. */
 export interface LimitWait { runtime: string; retryAt: number; resetFromBanner?: boolean }
 
+/** A choice list the agent wrote as text, and the question it asks (R-518). */
+export interface TextQuestion { question: string; options: { marker: string; text: string }[] }
+
 export interface Job {
   id: string;
   limitMove?: LimitMove;
@@ -254,6 +257,8 @@ export interface Job {
   prMergeable?: 'yes' | 'no' | 'unknown';
   prBase?: string;
   lastMessage?: string;
+  /** Options the question it waits on offers as text; absent when none. */
+  choices?: TextQuestion[];
   /** Why the daemon blocked the agent (`git access`). */
   blockReason?: string;
   nextPrompt?: string;

@@ -3428,7 +3428,7 @@ async fn permission_and_question_routes() {
         app.clone(),
         post(
             "/api/v1/jobs/SC-1/questions/q9".into(),
-            json!({"option": 0, "from": "chat"}),
+            json!({"answers": [[0]], "from": "chat"}),
         ),
     )
     .await;
@@ -3437,7 +3437,7 @@ async fn permission_and_question_routes() {
         app.clone(),
         post(
             "/api/v1/jobs/SC-1/questions/q9".into(),
-            json!({"option": 0, "from": "phone"}),
+            json!({"answers": [[0]], "from": "phone"}),
         ),
     )
     .await;

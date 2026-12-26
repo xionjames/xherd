@@ -396,6 +396,11 @@ pub struct Job {
     /// still works although the status is not `running`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub background_tasks: usize,
+    /// The choices written in the question the job waits on: an `xherd ask`
+    /// text, or else the last message of a stopped job (R-518). Set by the
+    /// actor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<crate::choices::TextQuestion>,
 }
 
 /// What a waiting card is about.
@@ -508,6 +513,7 @@ impl Job {
             mcp_warning: None,
             waiting: Vec::new(),
             background_tasks: 0,
+            choices: Vec::new(),
             review_rounds: 0,
             pr_state: None,
             pr_comments_seen: Vec::new(),

@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::choices;
 use crate::job::{Job, Millis};
 use crate::status::{Status, Trigger};
 
@@ -115,9 +116,10 @@ fn str_field<'a>(payload: &'a Value, keys: &[&str]) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-/// True when the agent's last message asks the user something.
+/// True when the agent's last message asks the user something, or offers
+/// choices to pick from (R-518).
 pub fn asks_question(message: &str) -> bool {
-    message.trim_end().ends_with('?')
+    message.trim_end().ends_with('?') || !choices::parse(message).is_empty()
 }
 
 /// Background tasks still running at a stop (R-024): Claude Code lists them
@@ -222,8 +224,13 @@ pub fn apply_report(agent: &mut Job, r: &Report, origin: Origin, now: Millis) ->
             }
         }
         E::Stop | E::Idle => {
-            if let Some(m) = str_field(&r.payload, &["message", "last_assistant_message"]) {
-                agent.last_message = Some(m.to_string());
+            // An empty message is a turn that said nothing: the earlier one,
+            // and its choices, are gone. No message at all keeps it.
+            if let Some(m) = ["message", "last_assistant_message"]
+                .iter()
+                .find_map(|k| r.payload.get(*k).and_then(Value::as_str))
+            {
+                agent.last_message = Some(m.to_string()).filter(|m| !m.is_empty());
             }
             let question = agent.last_message.as_deref().is_some_and(asks_question);
             let trigger = if agent.gate.is_some() || question {
@@ -261,6 +268,28 @@ mod tests {
         assert_eq!(background_running(&json!({"background_tasks": []})), 0);
         assert_eq!(background_running(&json!({})), 0);
         assert_eq!(background_running(&json!({"background_tasks": "odd"})), 0);
+    }
+
+    #[test]
+    fn a_stop_with_empty_text_drops_the_last_message() {
+        let stop = |a: &mut Job, seq, payload| {
+            let r = Report {
+                id: format!("r{seq}"),
+                job_id: a.id.clone(),
+                event: ReportEvent::Stop,
+                payload,
+                seq,
+                at: 1,
+            };
+            apply_report(a, &r, Origin::Job, 1);
+            a.fire(Trigger::Working, 1);
+        };
+        let mut a = running();
+        stop(&mut a, 1, json!({"message": "Which one?"}));
+        stop(&mut a, 2, json!({}));
+        assert_eq!(a.last_message.as_deref(), Some("Which one?"));
+        stop(&mut a, 3, json!({"message": ""}));
+        assert_eq!(a.last_message, None);
     }
 
     fn running() -> Job {
@@ -452,6 +481,19 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn stop_with_a_choice_and_no_question_mark_waits_for_input() {
+        let mut a = running();
+        let message = "Pick one:\n\nA) SQLite\nB) Memory";
+        apply_report(
+            &mut a,
+            &rep(ReportEvent::Stop, 1, json!({"message": message})),
+            Origin::Job,
+            1,
+        );
+        assert_eq!(a.status, Status::WaitingInput);
     }
 
     #[test]

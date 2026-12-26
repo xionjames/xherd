@@ -3411,11 +3411,12 @@ async fn permission_answer(
 
 #[derive(Deserialize)]
 struct QuestionAnswerBody {
-    option: usize,
+    answers: Vec<Vec<usize>>,
     from: String,
 }
 
-/// `POST /api/v1/jobs/{id}/questions/{qid}` (R22): `option` is the 0-based index.
+/// `POST /api/v1/jobs/{id}/questions/{qid}` (R22): `answers` holds the 0-based
+/// options picked, one list per question.
 async fn question_answer(
     _: Steer,
     State(d): State<Daemon>,
@@ -3428,7 +3429,7 @@ async fn question_answer(
             &id,
             UserAction::Question {
                 qid,
-                option: b.option,
+                answers: b.answers,
                 from,
             },
         )

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cardButtons, cardFromEvent, cardFromWaiting, cardNote, deviceLink, fold, groupTools, jobView, linkPaths, resolutionText, runningTool, saveJobView, slashMatches, toolsLabel } from './chat';
+import { cardButtons, cardForm, cardFromEvent, cardFromWaiting, cardNote, deviceLink, fold, formAnswers, groupTools, jobView, linkPaths, resolutionText, runningTool, saveJobView, slashMatches, togglePick, toolsLabel } from './chat';
 import type { ChatBody, ChatEvent } from './types';
 
 let seq = 0;
@@ -195,6 +195,29 @@ describe('cards (R23)', () => {
     )!;
     expect(cardButtons(done)).toEqual([]);
     expect(cardNote(done)).toBe('allow · in the chat');
+  });
+  it('takes several questions or a multi-select as a form (R7, R8)', () => {
+    const q = (multiSelect: boolean) => ({ question: 'Which?', header: 'Pick', multiSelect, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] });
+    const card = (questions: ReturnType<typeof q>[], extra: object = {}) => cardFromEvent(question(true, { questions, ...extra }))!;
+    expect(cardForm(card([q(false)]))).toBeNull();
+    expect(cardForm(card([q(true)]))).toHaveLength(1);
+    expect(cardButtons(card([q(true)]))).toEqual([]);
+    expect(cardForm(card([q(false), q(true)]))).toHaveLength(2);
+    expect(cardButtons(card([q(false), q(true)]))).toEqual([]);
+    expect(cardForm(card([q(true)], { answerable: false }))).toBeNull();
+    expect(cardForm(card([q(true)], { state: { state: 'in-terminal' } }))).toBeNull();
+    expect(cardForm(cardFromEvent(perm())!)).toBeNull();
+  });
+  it('composes one list of options per question', () => {
+    const qs = [false, true].map((multiSelect) => ({ question: 'Which?', header: '', multiSelect, options: [] }));
+    expect(formAnswers([], qs)).toBeNull();
+    let picks = togglePick([], qs, 0, 1);
+    picks = togglePick(picks, qs, 0, 0); // single-select: replaces
+    expect(formAnswers(picks, qs)).toBeNull();
+    picks = togglePick(togglePick(picks, qs, 1, 2), qs, 1, 0); // multi: adds, in option order
+    expect(formAnswers(picks, qs)).toEqual([[0], [0, 2]]);
+    picks = togglePick(togglePick(picks, qs, 1, 0), qs, 1, 2); // and removes
+    expect(formAnswers(picks, qs)).toBeNull();
   });
   it('builds a waiting card from Job.waiting', () => {
     const c = cardFromWaiting({ id: 'p2', kind: 'permission', since: 1, tool: 'Edit', summary: 'a.rs', options: ['allow', 'deny'], answerable: true });
