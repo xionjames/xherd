@@ -7,6 +7,7 @@ pub mod agent_def;
 pub mod autonomy;
 pub mod changes;
 pub mod chat;
+pub mod choices;
 pub mod config;
 pub mod container;
 pub mod domain;
