@@ -10,12 +10,14 @@ import json
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -168,16 +170,23 @@ class Env:
         return self.api("GET", f"/jobs/{name}")["job"]
 
     def job_at_commit_gate(self, name):
-        """A `quick` job that has stopped with the fake agent's proposal."""
+        """A job that has stopped with the fake agent's proposal."""
         repo = self.make_repo()
-        self.api("POST", "/jobs", {
+        new = {
             "name": name,
             "repo": str(repo),
             "flow": "quick",
             "prompt": "Add hello",
             "autonomy": "ask",
             "runtime": RUNTIME,
-        })
+        }
+        try:
+            self.api("POST", "/jobs", new)
+        except Failed as e:
+            if "unknown_flow" not in str(e):
+                raise
+            # An older image without `quick`.
+            self.api("POST", "/jobs", new | {"flow": "feature"})
 
         def at_gate():
             job = self.job(name)
@@ -216,6 +225,25 @@ class Env:
 
     def remove_container(self):
         run("docker", "rm", "-f", self.id, check=False)
+
+    def read_data(self, label):
+        """Stop the daemon and copy its data folder out: the schema version of
+        the database and the names of the pre-migration copies."""
+        run("docker", "stop", self.id)
+        dest = self.ws / f"data-{label}"
+        dest.mkdir()
+        # Not `docker cp`: some engines show a stopped container no volumes.
+        with open(f"{dest}.tar", "wb") as out:
+            subprocess.run(
+                ["docker", "run", "--rm", "-v", f"{self.id}-data:/v:ro", "--entrypoint", "tar",
+                 self.image, "-C", f"/v/{Path(DATA).name}", "-cf", "-", "."],
+                stdout=out, check=True, timeout=600,
+            )
+        run("tar", "-C", str(dest), "-xf", f"{dest}.tar")
+        # On the copy, so SQLite may apply the WAL.
+        with closing(sqlite3.connect(dest / "xherd.db")) as db:
+            schema = db.execute("PRAGMA user_version").fetchone()[0]
+        return schema, sorted(p.name for p in dest.glob("backups/pre-migrate-*.db"))
 
     def cleanup(self):
         self.remove_container()
