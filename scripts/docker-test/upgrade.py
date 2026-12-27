@@ -19,8 +19,8 @@ PUBLISHED = "ghcr.io/xionjames/xherd"
 SLOTS = 7
 
 
-def previous_image():
-    """The newest release of the minor before the one in `Cargo.toml`."""
+def previous_images():
+    """The releases of the minor before the one in `Cargo.toml`, newest first."""
     cargo = (ROOT / "Cargo.toml").read_text()
     current = re.search(r'^version = "(\d+)\.(\d+)\.', cargo, re.M).groups()
     current = tuple(map(int, current))
@@ -33,7 +33,23 @@ def previous_image():
     ]
     if not older:
         raise SystemExit(f"no release before {current[0]}.{current[1]} on origin")
-    return f"{PUBLISHED}:{'.'.join(map(str, max(older)))}"
+    minor = max(older)[:2]
+    return [
+        f"{PUBLISHED}:{'.'.join(map(str, v))}"
+        for v in sorted(older, reverse=True)
+        if v[:2] == minor
+    ]
+
+
+def pull_first(images):
+    """A tag can lack its image (a failed or unfinished release)."""
+    for image in images:
+        try:
+            run("docker", "pull", "-q", image)
+            return image
+        except Failed as e:
+            print(f"warning: {e}", file=sys.stderr)
+    raise SystemExit(f"could not pull any of: {', '.join(images)}")
 
 
 def main():
@@ -41,7 +57,7 @@ def main():
     args.add_argument("--image", default="xherd:dev")
     args.add_argument("--from", dest="old", help="default: the previous minor's image")
     args = args.parse_args()
-    old = args.old or previous_image()
+    old = args.old or pull_first(previous_images())
 
     with Env() as env:
         env.start(old)

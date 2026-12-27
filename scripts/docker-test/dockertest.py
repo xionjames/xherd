@@ -26,6 +26,9 @@ DATA = "/var/lib/xherd-daemon/data"
 RUNTIME = "claude-code"
 TIMEOUT = 120
 
+# So that progress stays in order with the logs on stderr when piped.
+sys.stdout.reconfigure(line_buffering=True)
+
 
 class Failed(Exception):
     pass
@@ -54,7 +57,8 @@ class Env:
     def __enter__(self):
         # So that the daemon's user, another one, can read the workspace.
         os.umask(0o022)
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+        for s in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, lambda *_: sys.exit(1))
         self.id = f"xherd-test-{uuid.uuid4().hex[:8]}"
         # Under the repository: Docker Desktop and Colima share the home folder.
         self.ws = ROOT / "target" / "docker-test" / self.id
@@ -79,7 +83,8 @@ class Env:
     def start(self, image):
         """Create the container on this run's workspace and volumes, start it
         and wait until it is healthy."""
-        self.image = image
+        # The first image, for the cleanup: a later one may not even run.
+        self.image = self.image or image
         run(
             "docker", "create", "--name", self.id,
             "-e", f"XHERD_WORKSPACE={self.ws}",
@@ -246,6 +251,9 @@ class Env:
         return schema, sorted(p.name for p in dest.glob("backups/pre-migrate-*.db"))
 
     def cleanup(self):
+        # A second signal must not leave half of it behind.
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
         self.remove_container()
         run("docker", "volume", "rm", "-f", f"{self.id}-home", f"{self.id}-data", check=False)
         # The daemon's user owns some folders in the workspace: remove it as root.
