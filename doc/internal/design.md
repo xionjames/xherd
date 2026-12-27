@@ -736,7 +736,7 @@ Tick an item when it is done (tests green on its branch). The per-feature detail
   - [x] Job actions and action discovery (§5.1, R-609…R-613), file drop and paste (§5.2, R-708), job port proxy (§8.5, R-614), keyboard shortcuts
   - [x] Phones (R-672): remote access behind a proxy, device pairing, installable app, Web Push, a phone as remote control
   - [ ] Scheduled backups and destination command (R-1402), restore inside the container, encrypted secrets
-  - [x] Docker smoke test and upgrade test from the previous minor, in CI (R-1314)
+  - [x] Docker smoke test and upgrade test from the previous minor, in CI (the Docker tests of R-1314 only; plugin and pack conformance are not part of them)
   - [ ] Signatures, SBOMs, install script (R-1313)
 - [ ] **v1.x**
   - [ ] Stage hooks (R-401…R-404): `pre.<role>`, `post.<role>`, `gate.<role>`, `pr.opened`, `pr.merged`, `job.created`
