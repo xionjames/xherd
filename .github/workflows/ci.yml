@@ -73,10 +73,10 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
-  # The Dockerfile builds (amd64, not pushed). Skipped when the release calls
-  # this workflow: the release builds and pushes the image itself.
+  # The Dockerfile builds (amd64, not pushed), the image passes the smoke test
+  # and takes over the data of the previous minor's published image. It runs for
+  # release tags too: the release publishes nothing when it fails.
   image:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -86,4 +86,10 @@ jobs:
           context: .
           file: deploy/docker/Dockerfile
           push: false
+          load: true
+          tags: xherd:ci
           cache-from: type=gha,scope=linux/amd64
+      - name: Smoke test
+        run: python3 scripts/docker-test/smoke.py --image xherd:ci
+      - name: Upgrade test
+        run: python3 scripts/docker-test/upgrade.py --image xherd:ci

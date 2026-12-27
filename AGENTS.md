@@ -39,7 +39,8 @@ Cite requirement ids (`R-009`) in doc comments where code implements one.
 | `plugins/*` | Built-in plugins: runtimes (`claude-code`, `opencode`, `codex`, `pi`), model providers (`openrouter`, `bedrock`, `ollama`, `custom-provider`), toolchains (`sdkman`, `nvm`, `uv`, `go`, `rustup`), hosts (`github`, `gitlab`, `bitbucket`), trackers (`jira`, `github-issues`, `gitlab-issues`), view (`herd-tiles`). |
 | `ui` | Svelte 5 + Vite + TypeScript, pnpm. `src/app.css` has tokens and component classes; `lib/` (state, router, api, pure helpers), `components/`, `pages/`, `panels/`. |
 | `deploy/docker`, `deploy/compose`, `deploy/nfpm` | Image, compose files, packages. |
-| `.github/workflows` | `ci.yml` (fmt, clippy, tests with tmux, UI checks, image build), `release.yml` (tag → binaries, packages, image). |
+| `.github/workflows` | `ci.yml` (fmt, clippy, tests with tmux, UI checks, image build with the Docker tests), `release.yml` (tag → binaries, packages, image; runs `ci.yml` first). |
+| `scripts/docker-test` | Smoke and upgrade tests of the Docker image (Python stdlib, `dockertest.py` shared); the fake runtime is an external plugin named `claude-code`. |
 | `scripts/demo` | `node scripts/demo/server.mjs [port]` serves `ui/dist` with mock data, no daemon needed (build the UI first); used for screenshots in `doc/assets`. The mock starts with a required setup check failing, so the UI is locked until `POST /api/v1/install/resolve`. |
 
 ## Running it
@@ -71,6 +72,8 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
+
+Docker tests (rebuild the image first, a local `xherd:dev` may be stale): `docker build -f deploy/docker/Dockerfile -t xherd:dev .`, then `python3 scripts/docker-test/smoke.py --image xherd:dev` and `python3 scripts/docker-test/upgrade.py --image xherd:dev` (from the previous minor's published image; `--from IMAGE` overrides).
 
 If `cargo` is missing, add rustup's bin directory to `PATH` (Homebrew's is keg-only: `/opt/homebrew/opt/rustup/bin`). Integration tests need `git` and `tmux` ≥ 3.3; tmux tests use a private socket (`-L xherd-test-…`). `[profile.dev] debug = "line-tables-only"` and `incremental = false` keep `target/` small; `cargo clean` is always safe. `cargo test --workspace` needs a built UI (`pnpm build` in `ui`), or `root_file_serves_the_app_files_without_credentials` fails with 404.
 
