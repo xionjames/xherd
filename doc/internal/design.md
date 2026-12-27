@@ -91,7 +91,7 @@ Cost accepted: a slower first version than Go (estimate +30–40 % daemon time).
 ### 2.3 Build and distribution
 
 - Cargo workspace (§15). Linux binaries are static (`x86_64/aarch64-unknown-linux-musl`, built with `cargo-zigbuild`); macOS binaries for both architectures. Expected size 15–30 MB with the UI (**verify**).
-- Today a plain workflow builds the Linux archives, packages and checksums (§10.3); macOS binaries are not released yet. Target: `cargo-dist` produces archives, checksums and the Homebrew formula; the image is built with `docker buildx` for amd64/arm64; artefacts are signed (cosign) and get an SBOM (`cargo-cyclonedx`, `syft` for the image).
+- Today a plain workflow builds the Linux archives and packages, the macOS archives (not signed or notarized) and their checksums (§10.3). Target: `cargo-dist` produces archives, checksums and the Homebrew formula; the image is built with `docker buildx` for amd64/arm64; artefacts are signed (cosign) and get an SBOM (`cargo-cyclonedx`, `syft` for the image).
 
 ## 3. Daemon architecture
 
