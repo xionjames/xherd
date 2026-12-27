@@ -73,7 +73,7 @@ Run for real and confirmed: Resolve conflicts, Fix failing checks, Web Push on a
 - [ ] Server and Kubernetes deployment, Helm chart, VS Code Remote-SSH entries
 - [ ] Native Windows; an Electron desktop app; a signed macOS `.pkg`
 - [ ] Scheduled backups (R-1402), restore inside the container, encrypted secrets
-- [ ] Signatures, SBOMs, Docker smoke and migration tests in CI (R-1313)
+- [ ] Signatures, SBOMs (R-1313)
 - [ ] Native installs: guide or automate including the managed gitconfig
 - [ ] Issue and pull request templates ([#40](https://github.com/xionjames/xherd/issues/40))
 
