@@ -168,7 +168,9 @@ class Env:
         run(*git, "config", "user.email", "test@example.invalid")
         (repo / "README.md").write_text("demo\n")
         run(*git, "add", "README.md")
-        run(*git, "commit", "-q", "-m", "Initial commit")
+        # The developer's signing setting and global hooks must not decide the test.
+        quiet = ("-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
+        run(*git, *quiet, "commit", "-q", "-m", "Initial commit")
         return repo
 
     def job(self, name):
