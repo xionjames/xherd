@@ -91,7 +91,7 @@ Cost accepted: a slower first version than Go (estimate +30–40 % daemon time).
 ### 2.3 Build and distribution
 
 - Cargo workspace (§15). Linux binaries are static (`x86_64/aarch64-unknown-linux-musl`, built with `cargo-zigbuild`); macOS binaries for both architectures. Expected size 15–30 MB with the UI (**verify**).
-- Today a plain workflow builds the Linux archives, packages and checksums (§10.3); macOS binaries are not released yet. Target: `cargo-dist` produces archives, checksums, the install script and the Homebrew formula; the image is built with `docker buildx` for amd64/arm64; artefacts are signed (cosign) and get an SBOM (`cargo-cyclonedx`, `syft` for the image).
+- Today a plain workflow builds the Linux archives, packages and checksums (§10.3); macOS binaries are not released yet. Target: `cargo-dist` produces archives, checksums and the Homebrew formula; the image is built with `docker buildx` for amd64/arm64; artefacts are signed (cosign) and get an SBOM (`cargo-cyclonedx`, `syft` for the image).
 
 ## 3. Daemon architecture
 
@@ -736,7 +736,7 @@ Tick an item when it is done (tests green on its branch). The per-feature detail
   - [x] Job actions and action discovery (§5.1, R-609…R-613), file drop and paste (§5.2, R-708), job port proxy (§8.5, R-614), keyboard shortcuts
   - [x] Phones (R-672): remote access behind a proxy, device pairing, installable app, Web Push, a phone as remote control
   - [ ] Scheduled backups and destination command (R-1402), restore inside the container, encrypted secrets
-  - [ ] Signatures, SBOMs, install script, Docker smoke and migration tests (R-1313)
+  - [ ] Signatures, SBOMs, Docker smoke and migration tests (R-1313)
 - [ ] **v1.x**
   - [ ] Stage hooks (R-401…R-404): `pre.<role>`, `post.<role>`, `gate.<role>`, `pr.opened`, `pr.merged`, `job.created`
   - [x] Repo profiles, pre-approved MCP tools

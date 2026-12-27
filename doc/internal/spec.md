@@ -693,7 +693,7 @@ The host machine; git and model credentials; plugin secrets; the integrity of re
 
 | ID | Requirement |
 |---|---|
-| R-1313 | Release artefacts: static binaries (linux amd64/arm64, darwin amd64/arm64), multi-arch image, checksums, signatures (cosign or minisign), SBOM; Homebrew tap and install script. |
+| R-1313 | Release artefacts: static binaries (linux amd64/arm64, darwin amd64/arm64), multi-arch image, checksums, signatures (cosign or minisign), SBOM; Homebrew tap. |
 | R-1314 | Every release passes the full test suite, plugin and pack conformance for built-ins, the Docker smoke test, and a migration test from the previous minor. |
 
 ## 15. Backups and restore
