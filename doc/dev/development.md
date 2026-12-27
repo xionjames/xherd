@@ -112,6 +112,16 @@ cd deploy/compose && XHERD_VERSION=dev-$(git rev-parse --short HEAD) docker comp
 
 The image has no `.git`: `XHERD_VERSION` is the version it shows (`dev` without it).
 
+Two tests run a built image (Python 3 and Docker; CI runs both, on release tags too):
+
+```sh
+docker build -f deploy/docker/Dockerfile -t xherd:dev .
+python3 scripts/docker-test/smoke.py --image xherd:dev     # healthy, one job with a fake runtime to an approved commit
+python3 scripts/docker-test/upgrade.py --image xherd:dev   # a job and a setting from the previous minor's image survive the upgrade
+```
+
+`upgrade.py` pulls the newest published release of the previous minor, taken from the tags on `origin`; `--from <image>` picks another. Rebuild `xherd:dev` first: a stale one tests old code.
+
 Inside the container, `XHERD_SANDBOX=1` enables toolchain installs and installs the xherd commands at every start. Tests never set `Options::sandbox`, so they cannot write into a real home.
 
 ## Releases
