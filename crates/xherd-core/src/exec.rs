@@ -212,6 +212,8 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
         source,
     })?;
     let pid = child.id();
+    // `kill_on_drop` reaches the child only; this takes its group with it.
+    let mut group = GroupGuard(pid);
 
     if let Some(bytes) = cmd.stdin {
         let mut stdin = child.stdin.take().expect("stdin piped");
@@ -253,6 +255,8 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
     }
     let (stdout, t1) = join(out).await;
     let (stderr, t2) = join(err).await;
+    // Done: what still runs detached itself from our pipes and is left alone.
+    group.0 = None;
     let stderr = redact(&String::from_utf8_lossy(&stderr), &cmd.redact);
     if timed_out {
         tracing::warn!(program = %program, "command timed out; process group killed");
@@ -264,6 +268,15 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
         timed_out,
         truncated: t1 || t2,
     })
+}
+
+/// Kills the process group when dropped while still armed.
+struct GroupGuard(Option<u32>);
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        kill_group(self.0);
+    }
 }
 
 #[cfg(unix)]
@@ -312,6 +325,25 @@ mod tests {
         assert!(o.timed_out);
         assert!(!o.success());
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn dropping_the_run_kills_process_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        // The grandchild leaves `late` behind only if it outlives the drop.
+        let cmd =
+            Cmd::new(["sh", "-c", "(sleep 1; touch late) & touch started; wait"]).cwd(dir.path());
+        let started = dir.path().join("started");
+        tokio::select! {
+            r = run(cmd) => panic!("finished early: {r:?}"),
+            () = async {
+                while !started.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            } => {}
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!dir.path().join("late").exists());
     }
 
     #[tokio::test]
