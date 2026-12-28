@@ -57,7 +57,7 @@ pub fn summary(a: &Job) -> String {
             None => one_line(&c.subject),
         })
         .collect();
-    let mut parts = vec![format!("Update from the coding agent {}:\n", a.name)];
+    let mut parts = vec![format!("Update from job {}:\n", a.name)];
     parts.extend(list("Done:", done));
     parts.extend(list("Commits:", commits));
     if let Some(url) = &a.pr_url {
@@ -112,7 +112,7 @@ mod tests {
         a.review_rounds = 2;
         let s = summary(&a);
         assert!(
-            s.starts_with("Update from the coding agent PAY-1:\n\nDone:\n- Add the retry (T01)\n"),
+            s.starts_with("Update from job PAY-1:\n\nDone:\n- Add the retry (T01)\n"),
             "{s}"
         );
         assert!(
@@ -141,7 +141,7 @@ mod tests {
         let empty = summary(&Job::new("K-2", 0));
         assert_eq!(
             empty,
-            "Update from the coding agent K-2:\n\nThe work is on the branch K-2."
+            "Update from job K-2:\n\nThe work is on the branch K-2."
         );
     }
 }
