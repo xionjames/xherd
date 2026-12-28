@@ -324,7 +324,7 @@ flows:
           - when: { frontmatter: { file: spec.md, key: design, equals: skip } }
             run: "{prefix}tasks"
           - run: "{prefix}design"
-      - { id: design, role: design, class: routine, gate: { docs: [design.md] }, next: [{ run: "{prefix}tasks" }] }
+      - { id: design, role: design, class: critical, gate: { docs: [design.md] }, next: [{ run: "{prefix}tasks" }] }
       - { id: tasks,  role: tasks,  class: routine, gate: { docs: [tasks.md] },  next: [{ run: "{prefix}next" }] }
       - { id: implement, role: implement, class: code, gate: { kind: commit }, next: [{ run: "{prefix}commit {commit}" }], loopUntil: allTasksDone, then: review }
       - { id: review, role: review, class: routine, gate: { docs: [review.md] }, next: [{ run: "{prefix}ship" }] }
@@ -737,7 +737,7 @@ Tick an item when it is done (tests green on its branch). The per-feature detail
   - [x] Phones (R-672): remote access behind a proxy, device pairing, installable app, Web Push, a phone as remote control
   - [x] Worktree setup: untracked-file copy (R-005a) and `setup:` commands (R-654) from the repo profile (#340)
   - [ ] Worktree setup: teardown commands, a recipe for one database per job (#362)
-  - [ ] Gate defaults: `important` as the default autonomy, design moved to class `critical` (changes the spec §6.3 table; update it in the same change; #361)
+  - [x] Gate defaults: `important` as the default autonomy, design moved to class `critical` (changes the spec §6.3 table; update it in the same change; #361)
   - [ ] Codex (#356) and OpenRouter (#357) run for real; unverified runtimes and providers labelled experimental (#363)
   - [ ] UI: simpler New job and job page, "job" and "agent" used consistently (#374)
   - [ ] First users: five outside users to a first approved commit (#364); templates (#40), repository topics and homepage; decide again on an install script (#354)

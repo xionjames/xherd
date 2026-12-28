@@ -45,7 +45,7 @@ You give xherd work: a sentence describing a change, or a ticket from your track
 
 - **One job, one sandbox.** Each job gets its own git worktree, branch and tmux session, so jobs never step on each other or on your checkout.
 - **One screen for the herd.** The browser shows what every job is doing and which ones are waiting for you.
-- **You approve the important steps.** Jobs follow a spec-driven flow (spec, design, tasks, commits, pull request) and stop at gates. You read what they propose, then approve or ask for changes.
+- **You approve the important steps.** Jobs follow a spec-driven flow (spec, design, tasks, commits, pull request) and stop at gates. You read what they propose, then approve or ask for changes; by default the routine steps (tasks, review, commits) are approved for you unless something needs you.
 - **A team of agents.** Save agents (runtime, model, instructions, autonomy) and give each the stages it is good at: one writes the spec, another builds, another reviews. Several agents can work on the same job, one stage after another.
 - **Bring your own runtime and process.** Claude Code, opencode, Codex or Pi (Codex and Pi are [not yet run end to end with a real model](ROADMAP.md#built-not-yet-verified)); runtimes, flows and integrations are plugins.
 - **Docker or native.** Docker keeps jobs and toolchains in a container and shares only your workspace; native runs on your own machine with your own tools. [Choose how to run it](doc/user/getting-started.md#choose-how-to-run-it).
@@ -143,7 +143,6 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 For v1.0 ([the full list](ROADMAP.md#v10)):
 
 - Worktree setup: copy untracked files such as `.env` and run setup commands for each new worktree ([#340](https://github.com/xionjames/xherd/issues/340)).
-- Defaults that stop you only where it helps: routine commits approved for you, spec and design always yours ([#361](https://github.com/xionjames/xherd/issues/361)).
 - A middle flow between `quick` and `feature`, with one plan to approve ([#365](https://github.com/xionjames/xherd/issues/365)).
 - Run a job's branch from its review gate in one click, and a Ports panel ([#366](https://github.com/xionjames/xherd/issues/366)).
 - The ticket's text given to the job ([#367](https://github.com/xionjames/xherd/issues/367)), and Linear as a tracker ([#368](https://github.com/xionjames/xherd/issues/368)).

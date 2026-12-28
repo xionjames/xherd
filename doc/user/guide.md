@@ -107,7 +107,7 @@ At the review gate, the findings table has a `fix` or `skip` choice on each open
 
 The line beside the button says what it will do and how many findings stay unfixed. With comments or a note pending and no finding on `fix`, the button is **Send N comments** or **Request changes** as at any gate; with findings on `fix` it also sends them.
 
-When the agent changes code at this gate (a fix or a change you asked for), its commit proposal replaces the review gate with a commit gate. After you approve the commit, the agent returns to the review gate.
+When the agent changes code at this gate (a fix or a change you asked for), its commit proposal replaces the review gate with a commit gate. Once the commit is approved, the agent returns to the review gate.
 
 ## The bugfix flow
 
@@ -137,7 +137,7 @@ When the change turns out bigger than expected, the job may ask whether to promo
 
 **Auto (triage)** is the New job form's default flow (`xherd new --flow auto`; without `--flow`, the CLI and API still create a `feature` job). The job starts with a short triage step instead of a flow's first stage: the agent reads the ticket and your instructions, compares them with the descriptions of the flows it can choose from (shown on the Flows page and under the flow picker), and picks one. The choices are every flow with a description: the built-in ones and those of your switched-on flow plugins that have commands for the job's runtime.
 
-- When your autonomy is `important` or higher, the job switches to the flow it picked at once and starts that flow's first stage in a new session (worktree, branch and ticket stay). The flow's own gates still wait for you.
+- When your autonomy is `important` or higher, the job switches to the flow it picked at once and starts that flow's first stage in a new session (worktree, branch and ticket stay). The flow's own gates follow the same autonomy.
 - When your autonomy is `ask`, the pick opens a **flow choice** in the needs-you band with the flow and its reason: **Use \<flow\>** confirms it, and each other flow has its own button that switches to it at once (hover to read what the flow is for). Approve is not used for it.
 - When no flow clearly fits, the agent asks you instead. Answer in the box of the needs-you band, or press the button of a flow; `xherd pick-flow <job> <flow>` and the terminal work too.
 
@@ -255,7 +255,7 @@ stateDiagram-v2
 
 ## Autonomy
 
-By default every gate waits for you (`ask`). With `important`, xherd approves *routine* and *code* gates itself (design, tasks, review, commits) and leaves *critical* ones (spec, ship) and *human-only* ones (pr-review) to you. Set it per job at creation (`--autonomy`), later on the job page (`xherd autonomy`), per repository in a profile, or as the default in Settings → Gates & autonomy.
+By default (`important`) xherd approves *routine* and *code* gates itself (tasks, review, commits) and leaves *critical* ones (spec, design, ship) and *human-only* ones (pr-review) to you. With `ask`, every gate waits for you. Set it per job at creation (`--autonomy`), later on the job page (`xherd autonomy`), per repository in a profile, or as the default in Settings → Gates & autonomy.
 
 Held gates are never auto-approved, nor is a gate xherd inferred because the job stopped without declaring one. After `maxAutoApprovalsInRow` automatic approvals in a row (default 10), the next gate waits for you. A gate xherd will approve when the job stops does not show as waiting for you meanwhile; if it is held or refused at the stop, it does. Automatic approvals are listed in the **Inbox** under *Approved by xherd* until you mark them read or the job is done or cancelled; they never raise the ✋.
 

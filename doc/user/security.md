@@ -6,7 +6,7 @@ xherd runs coding agents that can read, write and execute. This page says what i
 
 | Threat | Mechanism |
 |---|---|
-| A job is wrong or overreaches | Approval gates: nothing moves on without a human approval (or an autonomy level you chose), and approvals are of exact content hashes |
+| A job is wrong or overreaches | Approval gates: nothing moves on without an approval, yours or, where the autonomy level allows it (by default `important`: tasks, review and commits), xherd's, and approvals are of exact content hashes |
 | A job touches files it should not | Each job has its own worktree; a commit proposal is checked against the `files:` of the tasks it lists (scope fence) |
 | A secret or a risky change slips into a commit | Tripwires on commit proposals: secret patterns, sensitive path globs, diff size, and a repo profile's lint and test commands. A hit holds the gate for a human |
 | A bad push | Pre-push guard in every worktree |
