@@ -23,14 +23,14 @@
   import { canChooseModel, validModel } from '../lib/models';
   import { FORM_DEFAULTS, fillFromAgent, pickable, resolveStages, stageOverrides, unmark, type FormField } from '../lib/agents';
   import { nextRepo } from '../lib/repoFromTicket';
-  import { nextName, waits } from '../lib/newJob';
+  import { nextName, unsentAutonomy, waits } from '../lib/newJob';
   import { isMac, keyLabel } from '../lib/shortcuts';
 
   // The (pack, flow) pairs a job can start on: `flow` for the built-in pack, `pack / flow` for a plugin's.
   // Auto (triage), the default, comes first whatever the packs are called.
   const isAuto = (x: FlowInfo) => x.pack === 'xherd' && x.flow === 'auto';
   const flows = $derived((app.state?.flows ?? []).filter((x) => x.selectable !== false).sort((a, b) => Number(isAuto(b)) - Number(isAuto(a))));
-  let f = $state({ name: '', ticket: '', repo: '', base: '', pack: 'xherd', flow: 'auto', prompt: '', autonomy: 'ask', mode: '' as PermissionMode | '', runtime: '', model: '' });
+  let f = $state({ name: '', ticket: '', repo: '', base: '', pack: 'xherd', flow: 'auto', prompt: '', autonomy: '', mode: '' as PermissionMode | '', runtime: '', model: '' });
   let busy = $state(false);
   // New project (R2, R8): no repository; the daemon makes a git folder under
   // the workspace's projects/ (named after the job unless a name is given).
@@ -119,7 +119,7 @@
   const flowInfo = $derived(flows.find((x) => x.pack === f.pack && x.flow === f.flow));
   const rows = $derived<PreviewRow[]>(picks.map((pk) => {
     const info = flowInfo?.stages.find((s) => s.id === pk.stage);
-    const autonomy = own ? f.autonomy : (agents.find((a) => a.name === pk.agent)?.autonomy ?? f.autonomy);
+    const autonomy = own ? shownAutonomy : (agents.find((a) => a.name === pk.agent)?.autonomy ?? defaultAutonomy);
     return { id: pk.stage, label: stageNames[pk.stage] ?? pk.stage, agent: pk.agent, wait: info ? waits(info, pk.human, autonomy) : null };
   }));
   let autonomyTouched = $state(false); // a profile's autonomy fills the selector until the user picks one
@@ -190,6 +190,10 @@
   let known = $state<{ path: string }[]>([]);
   let repo = $state<{ input: string; busy: boolean; data: Resolved | null; error: string | null }>(
     { input: '', busy: false, data: null, error: null });
+  // Sent only when something chose one; else the daemon resolves it, and the form shows what that gives.
+  const sentAutonomy = $derived(!agent || autonomyTouched || from('autonomy') ? f.autonomy : '');
+  const defaultAutonomy = $derived(unsentAutonomy(app.state?.config?.autonomy, repo.data?.profile?.autonomy));
+  const shownAutonomy = $derived(sentAutonomy || defaultAutonomy);
   const isHttp = (s: string) => /^https?:\/\//i.test(s);
   const isUrl = (s: string) => s.includes('://') || /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:/.test(s);
   const input = $derived(f.repo.trim());
@@ -257,7 +261,7 @@
     source: isProject ? `New project projects/${projectName.trim() || f.name || 'name'}` : `${repo.data?.path ?? input}${f.base.trim() ? ` (base ${f.base.trim()})` : ''}`,
     flow: f.flow === 'none' ? `No flow${agent ? `, agent ${agent.name}` : ''}` : f.pack === 'xherd' ? f.flow : `${f.pack} / ${f.flow}`,
     runtime: own ? runtimeText : "Each stage's agent",
-    autonomy: own ? f.autonomy : "Each stage's agent",
+    autonomy: own ? shownAutonomy : "Each stage's agent",
     mode: own ? modeText : "Each stage's agent",
   });
 
@@ -331,7 +335,7 @@
     if (f.name) body.name = f.name;
     if (ticketIn) body.ticket = ticketIn;
     if (f.prompt.trim()) body.prompt = f.prompt.trim();
-    if (own && (!agent || autonomyTouched || from('autonomy'))) body.autonomy = f.autonomy;
+    if (own && sentAutonomy) body.autonomy = sentAutonomy;
     const ov = stageOverrides(stagePick);
     if (Object.keys(ov).length) (body as Record<string, unknown>).agents = ov;
     if (own && f.mode) body.permissionMode = f.mode;
@@ -506,9 +510,9 @@
           <span class="hint">Autonomy, runtime, model and tools: set by each stage's agent.</span>
         {:else}
           <span class="hint">Autonomy {#if from('autonomy')}<span class="frm">from agent</span>{/if}</span>
-          <Seg label="Autonomy" value={f.autonomy} onchange={(v) => { autonomyTouched = true; f.autonomy = v; edited('autonomy'); }}
+          <Seg label="Autonomy" value={shownAutonomy} onchange={(v) => { autonomyTouched = true; f.autonomy = v; edited('autonomy'); }}
             options={[{ value: 'ask', label: 'ask', title: 'Every gate waits for you.' },
-              { value: 'important', label: 'important', title: 'Design, tasks, review and commit gates are approved by xherd when nothing needs you; spec and ship always wait.' }]} />
+              { value: 'important', label: 'important', title: 'Tasks, review and commit gates are approved by xherd when nothing needs you; spec, design and ship always wait.' }]} />
           <button type="button" class="btn ghost sm" aria-expanded={moreShown} title={summary} onclick={toggleMore}>More options</button>
         {/if}
         {#if staged}<label class="inl"><input type="checkbox" bind:checked={override} /> Override for all stages</label>{/if}
