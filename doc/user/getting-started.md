@@ -152,7 +152,7 @@ To update, install the newer package (macOS with Homebrew: `brew upgrade xherd`)
 
 1. **Welcome** opens by itself the first time. It walks you through the plugins (which runtime, git hosts and trackers you use, and their logins, in a terminal in the browser), your commit identity, your git hosts (HTTPS tokens or SSH), and the setup checks. Everything it sets is in Settings later.
 2. **Setup checks** must pass before you can create jobs. Each failing check shows its fix.
-3. **Create a job** from the UI (**New job**) or the CLI:
+3. **Create a job** from the UI (**New job**: say what to do, then give the ticket, if any, and the repository; the rest has defaults) or the CLI:
 
    ```sh
    xherd new passkeys --ticket PROJ-123 --repo https://github.com/you/project "Add login with passkeys"
