@@ -327,6 +327,8 @@ label.f.chk.top { align-items: flex-start; }
 @media (max-width: 760px) {
   .gband.call { column-gap: 10px; padding-top: 14px; padding-bottom: 14px; }
   .call > .gbody, .call > .gform { grid-column: 1 / -1; }
+  /* The commit message wraps to many lines here: the box grows with it (min-height where field-sizing is missing). */
+  .call .gmsg textarea { field-sizing: content; min-height: 9em; max-height: 50vh; }
   .call .ghead { flex-direction: column; }
   .call .gbtns .btn { flex: 1 1 auto; }
   .call .gbtns .btn.gate { flex-basis: 100%; }
