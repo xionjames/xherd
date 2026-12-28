@@ -130,6 +130,38 @@ pub struct AskHold {
     pub was_watching: bool,
 }
 
+/// Where the setup of a new worktree stands (issue #340, R7, R8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SetupState {
+    #[default]
+    Pending,
+    Running,
+    Failed,
+    Done,
+}
+
+/// Copying files and running the profile's commands before the agent starts
+/// (issue #340, R6, R8, R10).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Setup {
+    pub state: SetupState,
+    /// `copy` or the command of the step running or failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    #[serde(default)]
+    pub index: u32,
+    #[serde(default)]
+    pub total: u32,
+    /// Of the failed step only, redacted and cut to its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// Listed entries that were missing or skipped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
@@ -186,6 +218,9 @@ pub struct Job {
     /// global settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Set when the matched profile may need setup; `None` = none to run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<Setup>,
     /// Runtime plugin name (`claude-code` when unset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
@@ -461,6 +496,7 @@ impl Job {
             repo: None,
             base: None,
             profile: None,
+            setup: None,
             runtime: None,
             driver: Driver::Terminal,
             next_prompt: None,
@@ -638,6 +674,20 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_is_optional_and_camel_case_on_the_wire() {
+        let mut j = Job::new("j", 1);
+        assert!(serde_json::to_value(&j).unwrap().get("setup").is_none());
+        j.setup = Some(Setup::default());
+        let v = serde_json::to_value(&j).unwrap();
+        assert_eq!(
+            v["setup"],
+            serde_json::json!({"state": "pending", "index": 0, "total": 0})
+        );
+        let back: Job = serde_json::from_value(v).unwrap();
+        assert_eq!(back.setup, j.setup);
+    }
 
     #[test]
     fn stopped_at_is_when_the_job_last_left_running() {
