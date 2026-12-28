@@ -229,11 +229,14 @@
     }
   }
 
+  // The repository's profile, only while the job starts from that repository:
+  // a kept one would hide what applies to a new project or another path.
+  const prof = $derived(!isProject && repo.input === input ? repo.data?.profile : undefined);
   // The runtime the agent will get, for its model suggestions and the
   // profile's default model (Settings' own default is applied by the daemon).
-  const runtime = $derived(f.runtime || repo.data?.profile?.runtime || String(app.state?.config.defaultRuntime ?? 'claude-code'));
+  const runtime = $derived(f.runtime || prof?.runtime || String(app.state?.config.defaultRuntime ?? 'claude-code'));
   const canModel = $derived(canChooseModel(app.state?.plugins, runtime));
-  const profileModel = $derived(repo.data?.profile?.models?.[runtime]);
+  const profileModel = $derived(prof?.models?.[runtime]);
   const modelOk = $derived(!own || validModel(f.model)); // not sent, and hidden, without `own`
   // ACP driver (opt-in): the job has a chat and no terminal. '' = the profile's or Settings' default.
   let driver = $state<'' | 'terminal' | 'acp'>('');
@@ -241,7 +244,6 @@
 
   // What applies when More options stays closed, and where it comes from.
   const cfg = $derived(app.state?.config ?? {});
-  const prof = $derived(repo.data?.profile);
   const runtimeText = $derived.by(() => {
     const rt = runtimes(app.state?.plugins).find((r) => r.name === runtime);
     const model = f.model.trim() || profileModel || (cfg.runtimeModels as Record<string, string> | undefined)?.[runtime] || '';
@@ -491,7 +493,7 @@
       {#if own}
       <label class="f">Runtime {#if from('runtime')}<span class="frm">from agent</span>{/if}
         <select bind:value={f.runtime} onchange={() => edited('runtime')}>
-          <option value="">{repo.data?.profile?.runtime ? `${repo.data.profile.runtime} (profile)` : 'Default (Settings)'}</option>
+          <option value="">{prof?.runtime ? `${prof.runtime} (profile)` : 'Default (Settings)'}</option>
           {#each runtimes(app.state?.plugins) as r (r.name)}<option value={r.name}>{runtimeLabel(r)}</option>{/each}
         </select>
         <span class="hint">The agent runtime that runs in the terminal. Set the default in Settings → Gates &amp; autonomy.</span></label>
@@ -512,10 +514,10 @@
       {/if}
       <label class="f">Tool permissions {#if from('mode')}<span class="frm">from agent</span>{/if}
         <select bind:value={f.mode} onchange={() => edited('mode')}>
-          <option value="">{repo.data?.profile?.permissionMode ? `${repo.data.profile.permissionMode} (profile)` : 'Default (Settings)'}</option>
+          <option value="">{prof?.permissionMode ? `${prof.permissionMode} (profile)` : 'Default (Settings)'}</option>
           {#each modeList as m (m)}<option value={m}>{m}</option>{/each}
         </select>
-        <span class="hint">{f.mode || repo.data?.profile?.permissionMode ? MODE_HINT[(f.mode || repo.data?.profile?.permissionMode)!] : 'The mode set in Settings → Gates & autonomy (edits unless you changed it).'} Each agent can change it later.</span></label>
+        <span class="hint">{f.mode || prof?.permissionMode ? MODE_HINT[(f.mode || prof?.permissionMode)!] :'The mode set in Settings → Gates & autonomy (edits unless you changed it).'} Each agent can change it later.</span></label>
       {/if}
       {#if staged}<label class="inl"><input type="checkbox" bind:checked={override} /> Override for all stages</label>{/if}
     </div>
