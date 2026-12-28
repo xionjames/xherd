@@ -8,6 +8,7 @@ use xherd_core::job::SetupState;
 use xherd_core::new::NewJob;
 use xherd_core::paths::Paths;
 use xherd_core::profile::Profile;
+use xherd_core::xap::{XapCall, XapCmd};
 use xherd_core::{Job, Status};
 use xherd_daemon::*;
 
@@ -290,4 +291,160 @@ async fn export_and_import_keep_copy_and_setup() {
         (p.copy, p.setup),
         (vec![".env".into()], vec!["make setup".into()])
     );
+}
+
+/// A job whose setup sits in a command that leaves its process id behind.
+async fn setting_up(t: &T, name: &str) -> (Job, String) {
+    profile(t, &[], &["sleep 60 & echo $! > pid; wait"]).await;
+    let job = new_job(t, name).await;
+    let job = wait(t, &job.name, "set up", |j| {
+        state(j) == Some(SetupState::Running) && j.workdir.is_some()
+    })
+    .await;
+    let file = worktree(&job).join("pid");
+    for _ in 0..500 {
+        match std::fs::read_to_string(&file) {
+            Ok(pid) if pid.ends_with('\n') => return (job, pid.trim().to_string()),
+            _ => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+    }
+    panic!("the command never started");
+}
+
+async fn gone(pid: &str) {
+    for _ in 0..500 {
+        let alive = std::process::Command::new("kill")
+            .args(["-0", pid])
+            .output()
+            .unwrap();
+        if !alive.status.success() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("process {pid} still runs");
+}
+
+#[tokio::test]
+async fn cancel_and_pause_stop_the_running_command() {
+    for (name, action, status) in [
+        (
+            "s-5",
+            UserAction::Cancel {
+                remove_worktree: false,
+            },
+            Status::Cancelled,
+        ),
+        ("s-6", UserAction::Pause, Status::Paused),
+        ("s-7", UserAction::PauseNow, Status::Paused),
+    ] {
+        let t = daemon().await;
+        let (job, pid) = setting_up(&t, name).await;
+        let job = t.d.action(&job.name, action).await.unwrap();
+        assert_eq!(job.status, status, "{name}");
+        // No handoff is waited for, and the next start sets up again.
+        assert_eq!(job.pause_requested_at, None);
+        assert_eq!(state(&job), Some(SetupState::Pending));
+        gone(&pid).await;
+        assert_eq!(started(&t), 0);
+        t.d.action(&job.name, UserAction::Resume).await.unwrap();
+        wait(&t, &job.name, "set up again", |j| {
+            state(j) == Some(SetupState::Running)
+        })
+        .await;
+        t.d.action(&job.name, UserAction::PauseNow).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_sent_or_checked_while_setting_up() {
+    let t = daemon().await;
+    let (job, _) = setting_up(&t, "s-8").await;
+    let send = UserAction::Send { text: "hi".into() };
+    let e = t.d.action(&job.name, send).await.unwrap_err();
+    assert_eq!(e.code, "setting_up");
+    t.d.reconcile().await;
+    // Answered after the check: the actor takes its messages in order.
+    let job = t.d.action(&job.name, UserAction::Get).await.unwrap();
+    assert_eq!(job.status, Status::Running);
+    assert_eq!(state(&job), Some(SetupState::Running));
+    t.d.action(&job.name, UserAction::PauseNow).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_restart_fails_the_interrupted_setup() {
+    let t = daemon().await;
+    let (job, _) = setting_up(&t, "s-9").await;
+    let o = Options::new(Arc::new(FakeDriver::default()), Arc::new(SystemClock));
+    let d = Daemon::start(t.d.paths.clone(), o).await.unwrap();
+    let after = d.action(&job.name, UserAction::Get).await.unwrap();
+    assert_eq!(after.status, Status::Error);
+    let setup = after.setup.unwrap();
+    assert_eq!(setup.state, SetupState::Failed);
+    assert_eq!(setup.output.as_deref(), Some("interrupted by a restart"));
+    t.d.action(&job.name, UserAction::PauseNow).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_copied_file_is_refused_in_a_commit() {
+    let t = daemon().await;
+    profile(&t, &[".env"], &[]).await;
+    let job = new_job(&t, "s-10").await;
+    let job = wait(&t, &job.name, "started", |j| j.session_since.is_some()).await;
+    let spec = worktree(&job).join(".xherd/spec");
+    std::fs::write(
+        spec.join("memory.md"),
+        "## State\n## Decisions\n## Code map\n## Watch out\n",
+    )
+    .unwrap();
+    let e =
+        t.d.xap(XapCall {
+            job_id: job.id.clone(),
+            id: "c1".into(),
+            at: 1,
+            cmd: XapCmd::CommitPropose {
+                id: "C01".into(),
+                subject: "Add it".into(),
+                message: None,
+                files: vec!["./.env".into()],
+                tasks: Vec::new(),
+                needs_human: None,
+            },
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "copied_file", "{e:?}");
+}
+
+#[tokio::test]
+async fn a_restored_worktree_is_set_up_again() {
+    let t = daemon().await;
+    profile(&t, &[".env"], &[]).await;
+    let job = new_job(&t, "s-11").await;
+    let job = wait(&t, &job.name, "started", |j| j.session_since.is_some()).await;
+    let g = xherd_git::Git::new("git");
+    let dest = t.home.path().join("out");
+    let made = backup::create(&t.d.paths, t._ws.path(), &t.d.store, &g, &dest, "test", 1)
+        .await
+        .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let paths = Paths::at(data.path());
+    let opts = backup::RestoreOptions {
+        workspace: Some(ws.path().to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    // The branch can be checked out once: the old worktree goes first.
+    let old = job.workdir.clone().unwrap();
+    git(t.repo.path(), &["worktree", "remove", "--force", &old]);
+    let r = backup::restore(&paths, &g, &made.path, &opts, 2)
+        .await
+        .unwrap();
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    let store = xherd_store::Store::open(&paths.db(), &paths.backups()).unwrap();
+    let back = store.get_job(&job.id).await.unwrap().unwrap();
+    assert_eq!(state(&back), Some(SetupState::Pending));
+    let restored = PathBuf::from(back.workdir.unwrap());
+    assert!(restored.join(".xherd").is_dir());
+    assert!(!restored.join(".xherd/excludes").exists());
 }

@@ -965,6 +965,7 @@ pub fn spawn(agent: Job, env: Env) -> AgentTx {
         question_from: BTreeMap::new(),
         setup_steps: VecDeque::new(),
         setup_run: 0,
+        setup_task: None,
     };
     tokio::spawn(actor.run(rx));
     tx
@@ -1052,6 +1053,8 @@ struct Actor {
     setup_steps: VecDeque<setup::Step>,
     /// The setup step that was started last.
     setup_run: u64,
+    /// The task of that step: aborting it kills the step's processes.
+    setup_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Most permission requests that wait at once for one job (R19).
@@ -1117,6 +1120,7 @@ impl Actor {
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Msg>) {
         self.backfill_stages().await;
         self.lose_permissions().await;
+        self.fail_interrupted_setup().await;
         while let Some(msg) = rx.recv().await {
             match msg {
                 Msg::Report(r, origin, reply) => {
@@ -1467,6 +1471,7 @@ impl Actor {
     }
 
     async fn end_session(&mut self) {
+        self.abort_setup().await;
         if let Err(e) = self.env.driver.stop(&self.ctx()).await {
             tracing::warn!(agent = %self.job.name, error = %e, "stopping session failed");
         }
@@ -3560,6 +3565,25 @@ impl Actor {
                 "AGENTS.md and CLAUDE.md are shared memory: do not commit them; propose changes with `xherd memory propose`",
             ));
         }
+        // Files copied into the worktree stay out of commits (#340, R5).
+        if let XapCmd::CommitPropose { files, .. } = cmd
+            && !self.env.git.merge_in_progress(&self.workdir()?).await
+        {
+            let copied = xherd_git::copied_files(&self.workdir()?)
+                .map_err(|e| refusal("io", format!("the list of copied files: {e}")))?;
+            if let Some(f) = files
+                .iter()
+                .map(|f| f.trim_start_matches("./"))
+                .find(|f| copied.iter().any(|c| c == f))
+            {
+                return Err(refusal(
+                    "copied_file",
+                    format!(
+                        "{f} was copied into the worktree by the repo profile: do not commit it"
+                    ),
+                ));
+            }
+        }
         Ok(match cmd {
             XapCmd::GateOpen { .. } => {
                 let wd = self.workdir()?;
@@ -5224,7 +5248,7 @@ impl Actor {
                     self.job.clone(),
                     self.env.hook_files.clone(),
                 );
-                tokio::spawn(async move { done(copy.await) });
+                self.setup_task = Some(tokio::spawn(async move { done(copy.await) }));
             }
             setup::Step::Command(line) => {
                 let argv = self
@@ -5234,9 +5258,62 @@ impl Actor {
                 let env = self.session_env(self.job.port_base.unwrap_or_default(), None);
                 let wd = PathBuf::from(self.job.workdir.clone().unwrap_or_default());
                 let command = setup::command(argv, env, wd, self.env.secrets.clone());
-                tokio::spawn(async move { done(command.await) });
+                self.setup_task = Some(tokio::spawn(async move { done(command.await) }));
             }
         }
+    }
+
+    fn setting_up(&self) -> bool {
+        self.job
+            .setup
+            .as_ref()
+            .is_some_and(|s| s.state == SetupState::Running)
+    }
+
+    /// Stop the running setup step (cancel, pause): the next start runs
+    /// setup again from the beginning. Waits for the task, so nothing still
+    /// writes into a worktree that is about to be removed.
+    async fn abort_setup(&mut self) {
+        if let Some(task) = self.setup_task.take() {
+            task.abort();
+            let _ = task.await;
+        }
+        self.setup_steps.clear();
+        self.setup_run += 1;
+        if self.setting_up()
+            && let Some(s) = self.job.setup.as_mut()
+        {
+            s.state = SetupState::Pending;
+            s.step = None;
+        }
+    }
+
+    /// A setup the last daemon left running is not run again by itself: the
+    /// job fails and waits for Retry.
+    async fn fail_interrupted_setup(&mut self) {
+        if !self.setting_up() {
+            return;
+        }
+        let before = self.job.status;
+        let why = "interrupted by a restart";
+        let mut step = String::new();
+        if let Some(s) = self.job.setup.as_mut() {
+            s.state = SetupState::Failed;
+            s.output = Some(why.to_string());
+            step = s.step.clone().unwrap_or_default();
+        }
+        self.job.fire(Trigger::SessionLost, self.now());
+        self.log(
+            None,
+            "setup-failed",
+            Some(json!({"step": step, "why": why})),
+        )
+        .await;
+        self.notify(
+            "error",
+            format!("{}: setup was {why}; press Resume", self.job.name),
+        );
+        self.commit(before).await;
     }
 
     /// A setup step ended: run the next, start the session after the last, or
@@ -5800,6 +5877,15 @@ impl Actor {
     }
 
     async fn send(&mut self, text: &str, enters: u32) -> Result<(), ActionError> {
+        if self.setting_up() {
+            return Err(refuse(
+                "setting_up",
+                format!(
+                    "{} is still being set up: it has no agent yet",
+                    self.job.name
+                ),
+            ));
+        }
         match self.job.status {
             Status::Blocked => {
                 return Err(refuse(
@@ -6741,10 +6827,13 @@ impl Actor {
         if self.job.pause_requested_at.is_some() {
             return true;
         }
-        if matches!(
-            self.job.status,
-            Status::Running | Status::Idle | Status::WaitingInput
-        ) && let Some(cmd) = self.pack_command("handoff")
+        // During setup there is no agent to write a handoff.
+        if !self.setting_up()
+            && matches!(
+                self.job.status,
+                Status::Running | Status::Idle | Status::WaitingInput
+            )
+            && let Some(cmd) = self.pack_command("handoff")
         {
             let enters = self.enters_for(&cmd);
             match self.send(&cmd, enters).await {
@@ -7255,7 +7344,8 @@ impl Actor {
         let minutes = |m: u64| (m as i64) * 60_000;
         match t {
             TickKind::SessionCheck { alive, recover } => {
-                if self.job.status.is_live() && !alive {
+                // A job being set up has no session yet.
+                if self.job.status.is_live() && !alive && !self.setting_up() {
                     self.revoke_tokens().await;
                     self.delivery = None;
                     // Waiting at a gate you can approve: park, which is what

@@ -47,6 +47,8 @@ const XHERD_SKIP: &[&str] = &[
     "backup.bundle",
     "backup.patch",
     "uploads",
+    // Written again with the copy, which a restored worktree runs anew.
+    "excludes",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -605,6 +607,12 @@ async fn restore_from(
         }
         a.pause_requested_at = None;
         a.background_tasks = 0;
+        // A worktree that is recreated runs copy and setup again (#340).
+        let recreated = a.worktree_removed_at.is_none()
+            && a.workdir.as_deref().is_some_and(|w| !Path::new(w).is_dir());
+        if recreated && a.setup.is_some() {
+            a.setup = Some(Default::default());
+        }
         store.put_job(&a).await.map_err(|e| e.to_string())?;
         if let Err(w) = restore_job(git, e, &a, &job_dir(work, &e.name), &mut out.warnings).await {
             out.warnings.push(format!("{}: {w}", e.name));
