@@ -1152,3 +1152,58 @@ fn commit_changes_lists_and_commits_the_users_edits() {
     let o = run("http://127.0.0.1:9", &["commit-changes", "feat"]);
     assert_eq!(o.status.code(), Some(64), "{o:?}");
 }
+
+#[test]
+fn copy_files_copies_untracked_files_and_reports() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("repo");
+    let worktree = dir.path().join("wt");
+    std::fs::create_dir(&source).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&source)
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+    git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "job",
+        worktree.to_str().unwrap(),
+    ]);
+    std::fs::write(source.join(".env"), "A=1\n").unwrap();
+
+    let request = serde_json::json!({
+        "source": source, "worktree": worktree, "entries": [".env", "missing"],
+    });
+    let o = xherd(
+        home.path(),
+        dir.path(),
+        &["copy-files"],
+        &[],
+        &request.to_string(),
+    );
+    assert!(o.status.success(), "{o:?}");
+    let out: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(out["files"], serde_json::json!([".env"]));
+    assert!(out["warnings"][0].as_str().unwrap().contains("missing"));
+    assert_eq!(
+        std::fs::read_to_string(worktree.join(".env")).unwrap(),
+        "A=1\n"
+    );
+
+    // A request it cannot carry out: exit 1, the reason on stderr only.
+    let o = xherd(home.path(), dir.path(), &["copy-files"], &[], "{}");
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(o.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("source is missing"));
+}
