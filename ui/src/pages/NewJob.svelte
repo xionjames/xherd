@@ -423,7 +423,7 @@
           <span class="hint wrap-any">✓ <span class="mono">{repo.data.path}</span>{repo.data.cloned ? ' (cloned now)' : ''}{filled !== null && f.repo === filled ? ' · ✓ from the ticket' : ''}</span>
           {#if repo.data.warning}<span class="hint wrap-any">⚠ {repo.data.warning}</span>{/if}
         {:else}
-          <span class="hint">A URL is cloned into the workspace once and fetched before each new agent.</span>
+          <span class="hint">A URL is cloned into the workspace once and fetched before each new job.</span>
         {/if}</label>
     {#if repo.data?.profile}<span class="hint">Profile <b>{repo.data.profile.name}</b> applies.</span>
     {:else if repo.data}<span class="hint">No profile for this repository, so the global settings apply.

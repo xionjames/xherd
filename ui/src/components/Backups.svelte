@@ -42,7 +42,7 @@
 </script>
 
 <div class="secs">
-  <Panel title="Backups" hint="Database, settings, plugins and each unfinished agent's notes, commits and uncommitted work. No tokens or logins." flush>
+  <Panel title="Backups" hint="Database, settings, plugins and each unfinished job's notes, commits and uncommitted work. No tokens or logins." flush>
     <div class="cb tight">
       <p class="muted wrap-any">Folder: <span class="mono">{dir}</span></p>
       {#each notes as n}<Callout tone="info">{n}</Callout>{/each}

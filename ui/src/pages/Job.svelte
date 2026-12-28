@@ -388,21 +388,21 @@
 </div>
 
 {#snippet removeWarning()}
-  {#if agent.status === 'done' && agent.noOrigin && agent.repo}Your files are saved in <span class="mono">{agent.repo}</span>. Removing the worktree only deletes this job's working copy and its notes.{:else}Uncommitted changes and the spec documents in <span class="mono">.xherd/</span> are deleted. The branch <span class="mono">{agent.branch}</span> and the agent's record are kept.{/if}
+  {#if agent.status === 'done' && agent.noOrigin && agent.repo}Your files are saved in <span class="mono">{agent.repo}</span>. Removing the worktree only deletes this job's working copy and its notes.{:else}Uncommitted changes and the spec documents in <span class="mono">.xherd/</span> are deleted. The branch <span class="mono">{agent.branch}</span> and the job's record are kept.{/if}
 {/snippet}
 
 <CommitFirst bind:this={commitFirst} {agent} />
 
 {#if confirmCancel}
   <Dialog title="Cancel {agent.name}?" onclose={() => (confirmCancel = false)}>
-    <p>The agent's session ends and it will not run again. Its branch stays{removeWithCancel ? '' : ', and so does its worktree'}.</p>
+    <p>The job's session ends and it will not run again. Its branch stays{removeWithCancel ? '' : ', and so does its worktree'}.</p>
     {#if agent.workdir && !removed}
       <label class="f chk"><input type="checkbox" bind:checked={removeWithCancel} /> Also remove the worktree</label>
       {#if removeWithCancel}<p class="hint">{@render removeWarning()}</p>{/if}
     {/if}
     {#snippet actions()}
       <button class="btn ghost" onclick={() => (confirmCancel = false)}>Keep it</button>
-      <button class="btn danger" onclick={() => { confirmCancel = false; act('cancel', 'Could not cancel', removeWithCancel ? { removeWorktree: true } : undefined); }}>Cancel agent</button>
+      <button class="btn danger" onclick={() => { confirmCancel = false; act('cancel', 'Could not cancel', removeWithCancel ? { removeWorktree: true } : undefined); }}>Cancel job</button>
     {/snippet}
   </Dialog>
 {/if}

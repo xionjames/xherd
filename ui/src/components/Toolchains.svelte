@@ -66,7 +66,7 @@
 <Panel title="Tools" flush>
   <div class="cb tight">
     <p class="muted">A worktree's own version files (<span class="mono">.nvmrc</span>, <span class="mono">.sdkmanrc</span>, <span class="mono">go.mod</span>…) always win.
-      The default is what an agent gets for a tool its repository does not pin. Leave it empty for no default.</p>
+      The default is what a job gets for a tool its repository does not pin. Leave it empty for no default.</p>
     {#if !sandbox}
       <p class="hint">xherd runs natively: it never installs toolchains on your computer, so only the defaults can be set here. Run xherd in Docker to install versions.</p>
     {/if}

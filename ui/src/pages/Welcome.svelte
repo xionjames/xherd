@@ -84,7 +84,7 @@
   <main class="stack narrow wmain">
     {#if step === 1}
       <h1 class="big">Run many coding agents, decide only what matters</h1>
-      <p class="muted lead">xherd starts each agent in its own git worktree and terminal session, follows it through spec, design, tasks, build, review and ship, and stops it at the gates where your call is needed. Everything else runs on its own.</p>
+      <p class="muted lead">xherd starts each job in its own git worktree and terminal session, follows it through spec, design, tasks, build, review and ship, and stops it at the gates where your call is needed. Everything else runs on its own.</p>
       <p class="muted">A few steps set it up: how it looks, the plugins it uses, who commits, how it reaches your git hosts, and a check that everything works.</p>
       <h2>Where xherd runs</h2>
       <Panel>
@@ -118,7 +118,7 @@
         bind:this={hostsStep} bind:unsaved={hostsUnsaved} />
     {:else if step === 5}
       <h1>Connect &amp; check</h1>
-      <p class="muted">Required checks must pass before agents can start.</p>
+      <p class="muted">Required checks must pass before jobs can start.</p>
       <Panel label="Checks" flush>
         {#if !setup.checks}<div class="cb"><p class="empty">Running checks…</p></div>{/if}
         {#each setup.checks ?? [] as c, i (c.id)}<CheckRow check={c} first={i === 0} />{/each}

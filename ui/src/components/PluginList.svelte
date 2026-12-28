@@ -131,7 +131,7 @@
   {#if list?.installEnabled !== false}<button class="btn" onclick={() => add()}>Add from Git URL</button>{/if}
 </div>
 {#if list?.restartNeeded}
-  <p class="hint"><b>Restart needed</b> for the plugin changes to load. Running agents keep going.</p>
+  <p class="hint"><b>Restart needed</b> for the plugin changes to load. Running jobs keep going.</p>
 {/if}
 {#if list?.installEnabled === false}
   <p class="hint">Installing plugins is switched off here (<span class="mono">XHERD_PLUGIN_INSTALL=off</span>).</p>

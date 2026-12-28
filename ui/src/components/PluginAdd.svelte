@@ -67,7 +67,7 @@
 <Dialog title="Add a plugin" {onclose}>
   {#if done}
     <Callout tone="ok">Installed <b>{done.name}</b> {done.version} from <span class="mono">{done.url}@{done.sha.slice(0, 7)}</span>.</Callout>
-    <p>Restart needed: the plugin loads when xherd restarts. Running agents keep going.</p>
+    <p>Restart needed: the plugin loads when xherd restarts. Running jobs keep going.</p>
   {:else}
     <form class="stack-in" onsubmit={(e) => { e.preventDefault(); look(); }}>
       <label class="f">Git URL

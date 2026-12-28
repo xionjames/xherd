@@ -4,7 +4,7 @@ export type PermissionMode = 'ask' | 'edits' | 'auto' | 'all';
 
 export const MODE_HINT: Record<PermissionMode, string> = {
   ask: 'Asks before every tool use that needs permission.',
-  edits: 'Accepts file edits; commands that change things still ask (the agent shows as blocked).',
+  edits: 'Accepts file edits; commands that change things still ask (the job shows as blocked).',
   auto: "The runtime's own safety checks decide what to ask.",
   all: 'Asks nothing. Only in the xherd container.',
 };
