@@ -95,7 +95,7 @@ The built-in `feature` flow goes through these stages. Each ends at a gate where
 | spec | `spec.md` | What will be built |
 | design | `design.md` | How. Skipped when the approved spec says `design: skip` in its frontmatter (a small change) |
 | tasks | `tasks.md` | The task list, each task with a `verify:` command |
-| implement | a commit proposal, per task or group of tasks | The diff of exactly the proposed files. xherd makes the commit when you approve |
+| implement | a commit proposal, per task or group of tasks | The diff of exactly the proposed files. xherd makes the commit once it is approved, by default without you ([Autonomy](#autonomy)) |
 | review | `review.md` | The job's own review. Must-fix findings become tasks and loop back to implement |
 | ship | `pr.md` | The branch as it will be pushed, and the PR text. The job then pushes and opens a **draft** pull request |
 | pr-review | `pr-review.md` | Its decision on each new PR comment (fix, reply, skip). Always yours to approve |
@@ -126,7 +126,7 @@ The built-in `quick` flow is for a change that takes minutes: a typo, a version 
 
 | Stage | Gate | You review |
 |---|---|---|
-| implement (shown as *Change*) | a commit proposal | The diff of exactly the proposed files. xherd makes the commit when you approve |
+| implement (shown as *Change*) | a commit proposal | The diff of exactly the proposed files. xherd makes the commit once it is approved, by default without you ([Autonomy](#autonomy)) |
 | ship, pr-review | as in the feature flow | The PR text, which is drafted from `ticket.md`, `memory.md` and the branch's commits (a quick job has no spec), and the decisions on PR comments |
 
 The job writes `.xherd/spec/ticket.md` (what was asked) and `memory.md`, and no `spec.md`, `design.md`, `tasks.md` or `review.md`. Asking for changes at the commit gate revises the proposal; at the ship gate, a request for more code becomes one more commit (`C02`…) and the job returns to ship. Every tripwire applies as in other flows.

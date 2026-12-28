@@ -56,7 +56,7 @@ You give xherd work: a sentence describing a change, or a ticket from your track
 
 **Yes, if you want:**
 
-- agents to stop at real gates (spec, design, tasks, commits), so you review the work as it goes, not only the final pull request;
+- agents to stop at real gates (spec, design, pull request, and every task list and commit too if you choose), so you review the work as it goes, not only the final pull request;
 - saved agents, each given its own stages of a flow;
 - guardrails: holds for secrets, sensitive paths and large diffs, token budgets, limits on what is approved for you;
 - one place to approve, comment on and steer several jobs, that tells you which one is waiting for you;
