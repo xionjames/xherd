@@ -4037,7 +4037,11 @@ impl Actor {
                 if self.job.worktree_removed_at.is_some() {
                     return Ok(());
                 }
-                self.request_removal(*skip_teardown).await?;
+                // A refused removal may still have changed the teardown.
+                if let Err(e) = self.request_removal(*skip_teardown).await {
+                    self.commit(before).await;
+                    return Err(e);
+                }
                 "user.remove-worktree"
             }
             UserAction::Send { text } => {
@@ -5201,13 +5205,21 @@ impl Actor {
         }
         if skip {
             self.abort_teardown().await;
-            self.job.teardown = None;
+            let ran = self.job.teardown.take();
             if self.job.profile.is_some() {
                 self.log(None, "teardown-skipped", None).await;
             }
             let res = self.remove_worktree().await;
-            if res.is_err() {
-                self.commit(self.job.status).await;
+            // The worktree stays: what teardown dropped must still be known,
+            // so `Resume` runs setup again.
+            if let (Err(e), Some(s)) = (&res, ran) {
+                self.job.teardown = Some(Setup {
+                    state: SetupState::Done,
+                    step: None,
+                    output: Some(e.message.clone()),
+                    warnings: vec!["teardown was skipped".into()],
+                    ..s
+                });
             }
             return res;
         }
@@ -5349,6 +5361,9 @@ impl Actor {
                 state.state = SetupState::Done;
                 state.step = None;
                 self.log(None, "teardown-done", None).await;
+                // Saved before the removal: a restart during it must not run
+                // the commands again (R3).
+                self.commit(before).await;
                 if let Err(e) = self.remove_worktree().await {
                     if let Some(s) = self.job.teardown.as_mut() {
                         s.output = Some(e.message.clone());

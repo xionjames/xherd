@@ -310,7 +310,10 @@ async fn a_profile_without_copy_or_setup_starts_at_once() {
 #[tokio::test]
 async fn export_and_import_keep_copy_and_setup() {
     let t = daemon().await;
-    profile(&t, &[".env"], &["make setup"]).await;
+    let mut p = profile(&t, &[".env"], &["make setup"]).await;
+    p.teardown = vec!["make teardown".into()];
+    let id = p.id.clone();
+    t.d.update_profile(&id, p).await.unwrap();
     let exported = t.d.export_profiles().await.unwrap();
     let id = t.d.profiles().await.unwrap().remove(0).id;
     t.d.delete_profile(&id).await.unwrap();
@@ -318,8 +321,12 @@ async fn export_and_import_keep_copy_and_setup() {
     t.d.import_profiles(import).await.unwrap();
     let p = t.d.profiles().await.unwrap().remove(0);
     assert_eq!(
-        (p.copy, p.setup),
-        (vec![".env".into()], vec!["make setup".into()])
+        (p.copy, p.setup, p.teardown),
+        (
+            vec![".env".into()],
+            vec!["make setup".into()],
+            vec!["make teardown".into()]
+        )
     );
 }
 
@@ -788,6 +795,80 @@ async fn a_restart_fails_the_interrupted_teardown() {
     );
     // Ends the first daemon's command.
     t.d.action(&job.name, remove(true)).await.unwrap();
+}
+
+/// `git worktree lock` or `unlock`: a locked worktree cannot be removed.
+fn worktree_lock(t: &T, job: &Job, verb: &str) {
+    let wd = worktree(job).to_string_lossy().into_owned();
+    git(t.repo.path(), &["worktree", verb, &wd]);
+}
+
+#[tokio::test]
+async fn a_failed_removal_does_not_run_teardown_again() {
+    let t = daemon().await;
+    let out = t.home.path().join("out");
+    let command = format!("echo ran >> '{}'", out.display());
+    let (_, job) = torn(&t, "l-1", &[&command]).await;
+    worktree_lock(&t, &job, "lock");
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    let job = wait(&t, &job.name, "not removed", |j| {
+        j.teardown.as_ref().is_some_and(|s| s.output.is_some())
+    })
+    .await;
+    assert_eq!(teardown_state(&job), Some(SetupState::Done));
+    assert_eq!(job.worktree_removed_at, None);
+
+    worktree_lock(&t, &job, "unlock");
+    let job = t.d.action(&job.name, remove(false)).await.unwrap();
+    assert!(job.worktree_removed_at.is_some());
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "ran\n");
+}
+
+#[tokio::test]
+async fn a_skip_whose_removal_fails_still_sets_up_again() {
+    let t = daemon().await;
+    let (mut p, job) = torn(&t, "l-2", &["exit 1"]).await;
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    wait(&t, &job.name, "failed", |j| {
+        teardown_state(j) == Some(SetupState::Failed)
+    })
+    .await;
+    worktree_lock(&t, &job, "lock");
+    let e = t.d.action(&job.name, remove(true)).await.unwrap_err();
+    assert_eq!(e.code, "git");
+    let kept = t.d.action(&job.name, UserAction::Get).await.unwrap();
+    assert_eq!(teardown_state(&kept), Some(SetupState::Done));
+    assert_eq!(kept.teardown.unwrap().output, Some(e.message));
+
+    let id = p.id.clone();
+    p.setup = vec!["echo again >> ran".into()];
+    t.d.update_profile(&id, p).await.unwrap();
+    t.d.action(&job.name, UserAction::Resume).await.unwrap();
+    let job = wait(&t, &job.name, "set up again", |j| {
+        state(j) == Some(SetupState::Done) && j.status == Status::Running
+    })
+    .await;
+    assert_eq!(job.teardown, None);
+    assert!(worktree(&job).join("ran").exists());
+}
+
+#[tokio::test]
+async fn cancel_during_setup_still_runs_teardown() {
+    let t = daemon().await;
+    let out = t.home.path().join("out");
+    let pid = t.home.path().join("pid");
+    let slow = format!("sleep 60 & echo $! > '{}'; wait", pid.display());
+    let mut p = profile(&t, &[], &[&slow]).await;
+    p.teardown = vec![format!("touch '{}'", out.display())];
+    let id = p.id.clone();
+    t.d.update_profile(&id, p).await.unwrap();
+    let job = new_job(&t, "l-3").await;
+    let pid = pid_in(&pid).await;
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    let job = removed(&t, &job).await;
+    assert_eq!(teardown_state(&job), Some(SetupState::Done));
+    assert!(out.exists());
+    gone(&pid).await;
 }
 
 /// The items of a cleanup once the run is over.
