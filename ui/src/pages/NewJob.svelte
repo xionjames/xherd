@@ -129,20 +129,20 @@
 
   // Ticket: a key or an issue URL; the daemon says which tracker reads it
   // and the key a URL stands for (POST /tickets/resolve).
-  let tk = $state<{ input: string; data: TicketFound | null; error: string | null }>({ input: '', data: null, error: null });
+  let tk = $state<{ input: string; data: TicketFound | null; title?: string; error: string | null }>({ input: '', data: null, error: null });
   const ticketIn = $derived(f.ticket.trim());
   const ticketBad = $derived(tk.input === ticketIn && tk.error !== null);
   async function resolveTicket() {
     const want = ticketIn;
-    if (!want) { tk = { input: '', data: null, error: null }; useTicketRepo(null); useTicketName(''); return; }
+    if (!want) { tk = { input: '', data: null, error: null }; useTicketRepo(null); return; }
     tk = { input: want, data: null, error: null };
     try {
       const d = await post<TicketFound>('/tickets/resolve', repo.data && !isProject ? { ticket: want, repo: repo.data.path } : { ticket: want });
-      if (tk.input === want) { tk.data = d; useTicketRepo(d.repo); useTicketName(d.key ?? ''); }
+      if (tk.input === want) { tk.data = d; useTicketRepo(d.repo); }
       // The title, when a tracker reads it, completes the name; no title keeps the key alone.
       if (d.tracker && d.key) {
         const p = await post<TicketPreview>('/tickets/preview', repo.data && !isProject ? { ticket: want, repo: repo.data.path } : { ticket: want }).catch(() => null);
-        if (p?.title && tk.input === want) useTicketName(d.key, p.title);
+        if (p?.title && tk.input === want) tk.title = p.title;
       }
     } catch (e) {
       if (tk.input === want) tk.error = e instanceof Error ? e.message : String(e);
@@ -159,14 +159,22 @@
     f.repo = n.repo;
     if (n.repo.trim()) resolve();
   }
-  // The name the ticket's key gives fills the field until the user types
+  // The ticket, else the description, fills the name until the user types
   // their own (R2a); `nameFilled` is what we put there last ('' = nothing).
   let nameFilled = $state('');
-  function useTicketName(key: string, title?: string) {
-    const n = nextName({ name: f.name, filled: nameFilled, key, agent: !!agent, title });
-    f.name = n.name;
-    nameFilled = n.filled;
-  }
+  $effect(() => {
+    // Keep the name until the ticket in the field has been read.
+    if (ticketIn && (tk.input !== ticketIn || (!tk.data && !tk.error))) return;
+    const key = ticketIn ? (tk.data?.key ?? '') : '';
+    const title = ticketIn ? tk.title : undefined;
+    const description = f.prompt;
+    const withAgent = !!agent;
+    untrack(() => {
+      const n = nextName({ name: f.name, filled: nameFilled, key, agent: withAgent, title, description });
+      f.name = n.name;
+      nameFilled = n.filled;
+    });
+  });
   // Same rule as the daemon's `new::branch_name`: the ticket key (without
   // `#`) prefixes the name, unless the name already starts with it.
   function branchName(key: string | null | undefined, name: string): string {
@@ -365,7 +373,7 @@
       <input class="mono" bind:value={f.name} placeholder={agent ? `${agent.name}-1` : 'refund-retry'} required={!agent} autocomplete="off"
         oninput={() => (f.name = f.name.toLowerCase())} />
       {#if f.name && !nameOk}<span class="hint err">Lowercase letters, digits and -, up to 41.</span>
-      {:else if f.name}<span class="hint">Branch <span class="mono">{branch}</span>{nameFilled !== '' && f.name === nameFilled ? ' · from the ticket, edit freely' : ''}</span>
+      {:else if f.name}<span class="hint">Branch <span class="mono">{branch}</span>{nameFilled !== '' && f.name === nameFilled ? ` · from the ${ticketIn && tk.data?.key ? 'ticket' : 'description'}, edit freely` : ''}</span>
       {:else if agent}<span class="hint">Empty: <span class="mono">{agent.name}</span>-ticket key, else a number.</span>
       {:else}<span class="hint">Job, session and worktree folder.</span>{/if}</label>
     <div class="f">Flow

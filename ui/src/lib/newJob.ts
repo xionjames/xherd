@@ -7,7 +7,7 @@ const NAME_MAX = 41;
  */
 export function nameFromTicket(key: string, title?: string | null): string {
   const k = key.toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, NAME_MAX);
-  const words = (title ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  const words = (title ?? '').toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
   let name = k;
   for (const w of words) {
     const next = name ? `${name}-${w}` : w;
@@ -18,13 +18,14 @@ export function nameFromTicket(key: string, title?: string | null): string {
 }
 
 /**
- * The name field after the ticket changed. An agent names its own job, and a
- * name the user typed is never replaced; a name this helper filled follows the
- * ticket. `filled` is the value last filled in, or `''`.
+ * The name field after the ticket or the description changed. A name the user
+ * typed is never replaced; a name this helper filled follows the ticket, or
+ * without one the description's first line. An agent names its own job, so its
+ * form keeps only a typed name. `filled` is the value last filled in, or `''`.
  */
-export function nextName(i: { name: string; filled: string; key: string; agent: boolean; title?: string | null }): { name: string; filled: string } {
-  if (i.agent || (i.name !== '' && i.name !== i.filled)) return { name: i.name, filled: i.filled };
-  const name = nameFromTicket(i.key, i.title);
+export function nextName(i: { name: string; filled: string; key: string; agent: boolean; title?: string | null; description?: string }): { name: string; filled: string } {
+  if (i.name !== '' && i.name !== i.filled) return { name: i.name, filled: i.filled };
+  const name = i.agent ? '' : nameFromTicket(i.key, i.title) || nameFromTicket('', i.description?.trim().split('\n')[0]);
   return { name, filled: name };
 }
 

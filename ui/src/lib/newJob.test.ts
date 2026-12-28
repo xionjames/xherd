@@ -53,6 +53,42 @@ describe('nextName', () => {
   it('leaves the name alone when an agent names the job', () => {
     expect(nextName({ ...base, agent: true })).toEqual({ name: '', filled: '' });
   });
+  it('clears its own fill when an agent is picked, never a typed name', () => {
+    expect(nextName({ ...base, agent: true, name: 'pay-412', filled: 'pay-412' })).toEqual({ name: '', filled: '' });
+    expect(nextName({ ...base, agent: true, name: 'my-job', filled: 'pay-412' })).toEqual({ name: 'my-job', filled: 'pay-412' });
+  });
+});
+
+describe('nextName without a ticket', () => {
+  const base = { name: '', filled: '', key: '', agent: false };
+  const fill = (description: string) => nextName({ ...base, description }).name;
+  it('slugs the description', () => {
+    expect(nextName({ ...base, description: 'Fix the refund retry' })).toEqual({ name: 'fix-the-refund-retry', filled: 'fix-the-refund-retry' });
+  });
+  it('lets the ticket win', () => {
+    expect(nextName({ ...base, key: 'PAY-412', description: 'Fix the refund retry' }).name).toBe('pay-412');
+    expect(nextName({ ...base, title: 'Retry ignores timeout', description: 'Fix it' }).name).toBe('retry-ignores-timeout');
+  });
+  it('keeps a typed name', () => {
+    expect(nextName({ ...base, name: 'my-job', description: 'Fix it' })).toEqual({ name: 'my-job', filled: '' });
+  });
+  it('follows the text while the name is its own fill', () => {
+    expect(nextName({ ...base, name: 'fix', filled: 'fix', description: 'Fix it' }).name).toBe('fix-it');
+  });
+  it('removes accents', () => {
+    expect(fill('Arreglar la función de reintento')).toBe('arreglar-la-funcion-de-reintento');
+  });
+  it('reads the first line only', () => {
+    expect(fill('\n\n  Fix the retry\nThe loop never stops.')).toBe('fix-the-retry');
+  });
+  it('cuts at a word boundary within 41 characters', () => {
+    expect(fill('Refund retry loop ignores the configured timeout value')).toBe('refund-retry-loop-ignores-the-configured');
+  });
+  it('leaves it empty when nothing is usable', () => {
+    expect(fill('')).toBe('');
+    expect(fill('¿¡ … !?')).toBe('');
+    expect(fill('修复重试')).toBe('');
+  });
 });
 
 describe('waits', () => {
