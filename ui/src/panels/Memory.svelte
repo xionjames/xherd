@@ -4,13 +4,12 @@
   // it) on the agent's branch, so it ships with the PR; Dismiss drops it.
   import Panel from '../components/Panel.svelte';
   import Callout from '../components/Callout.svelte';
-  import DiffLines from '../components/DiffLines.svelte';
+  import ContextDiff from '../components/ContextDiff.svelte';
   import Seg from '../components/Seg.svelte';
   import type { Job } from '../lib/types';
   import { get, post } from '../lib/api';
   import { upsertJob } from '../lib/store.svelte';
   import { showError } from '../lib/errors.svelte';
-  import { lineDiff } from '../lib/diff';
   import { agoText } from '../lib/format';
 
   let { agent }: { agent: Job } = $props();
@@ -38,8 +37,6 @@
   $effect(() => { void at; load(id); });
 
   const edited = $derived(!!view?.proposed && text !== view.proposed);
-  const agents = $derived(lineDiff(view?.current ?? '', text));
-  const claude = $derived(view?.claude?.next ? lineDiff(view.claude.current ?? '', view.claude.next) : null);
   const blocked = $derived(agent.status === 'running' ? 'The agent is working: accept when it stops.' : '');
 
   async function act(action: 'memory-accept' | 'memory-dismiss') {
@@ -66,29 +63,28 @@
       <p><b style="font-weight:500">{view.proposal.reason}</b> <span class="hint">proposed {agoText(view.proposal.at)}</span></p>
       {#if view.proposed == null}
         <Callout tone="bad">{view.proposal.file} is gone from the worktree: dismiss this proposal.</Callout>
-      {:else}
+      {/if}
+      {#if blocked}<Callout tone="info">{blocked}</Callout>{/if}
+      <div class="row">
+        <button class="btn primary" disabled={busy || !!blocked || view.proposed == null || !text.trim()} onclick={() => act('memory-accept')}>
+          Accept and commit</button>
+        <button class="btn ghost" disabled={busy} onclick={() => act('memory-dismiss')}>Dismiss</button>
+      </div>
+      {#if view.proposed != null}
         <Seg label="Show" options={[{ value: 'diff', label: 'Diff' }, { value: 'edit', label: 'Edit' }]} value={mode} onchange={(v) => (mode = v)} />
+        {#if edited}<p class="hint">Edited: your text replaces the agent's. <button class="btn ghost sm" onclick={() => (text = view?.proposed ?? '')}>Undo edits</button></p>{/if}
         {#if mode === 'edit'}
           <textarea class="mono ed" bind:value={text} rows="18" aria-label="Proposed AGENTS.md"></textarea>
-          {#if edited}<p class="hint">Edited: your text replaces the agent's. <button class="btn ghost sm" onclick={() => (text = view?.proposed ?? '')}>Undo edits</button></p>{/if}
         {:else}
           <p class="hint mono">AGENTS.md{view.current == null ? ' (new file)' : ''}</p>
-          <DiffLines lines={agents} />
-          {#if claude}
-            <p class="hint mono">CLAUDE.md{view.claude?.current == null ? ' (new file)' : ''}: imports AGENTS.md so Claude Code reads it</p>
-            <DiffLines lines={claude} />
+          <ContextDiff before={view.current ?? ''} after={text} />
+          {#if view.claude?.next}
+            <p class="hint mono">CLAUDE.md{view.claude.current == null ? ' (new file)' : ''}: imports AGENTS.md so Claude Code reads it</p>
+            <ContextDiff before={view.claude.current ?? ''} after={view.claude.next} />
           {/if}
         {/if}
       {/if}
-      {#if blocked}<Callout tone="info">{blocked}</Callout>{/if}
     {/if}
-    {#snippet foot()}
-      {#if view?.proposal}
-        <button class="btn ghost" disabled={busy} onclick={() => act('memory-dismiss')}>Dismiss</button>
-        <button class="btn primary" disabled={busy || !!blocked || view.proposed == null || !text.trim()} onclick={() => act('memory-accept')}>
-          Accept and commit</button>
-      {/if}
-    {/snippet}
   </Panel>
 </div>
 

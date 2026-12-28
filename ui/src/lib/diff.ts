@@ -209,3 +209,32 @@ export function expand(f: FileDiff, src: string[] | null, reveal: Record<number,
   }
   return out;
 }
+
+/** `lineDiff` cut into hunks with `context` unchanged lines around each change, for `expand`. */
+export function hunkDiff(before: string, after: string, context = 3): FileDiff {
+  const trim = (s: string) => s.replace(/\n$/, '');
+  let all = lineDiff(trim(before), trim(after));
+  // A new file has no old lines, not one empty line.
+  if (!before) all = all.filter((l) => l.kind !== 'd');
+  const changed = all.flatMap((l, i) => (l.kind === 'c' ? [] : [i]));
+  const spans: [number, number][] = [];
+  for (const i of changed) {
+    const last = spans[spans.length - 1];
+    if (last && i - context <= last[1]) last[1] = i + context + 1;
+    else spans.push([Math.max(0, i - context), i + context + 1]);
+  }
+  const lines: Line[] = [];
+  let o = 0, n = 0, at = 0;
+  for (const [from, to] of spans) {
+    for (; at < from; at++) { o++; n++; }
+    const hunk = all.slice(from, to);
+    const olds = hunk.filter((l) => l.kind !== 'a').length;
+    const news = hunk.filter((l) => l.kind !== 'd').length;
+    // As git does, an empty side names the line before the hunk.
+    lines.push({ kind: 'h', text: `@@ -${olds ? o + 1 : o},${olds} +${news ? n + 1 : n},${news} @@` }, ...hunk);
+    o += olds;
+    n += news;
+    at += hunk.length;
+  }
+  return { path: '', status: 'modified', adds: all.filter((l) => l.kind === 'a').length, dels: all.filter((l) => l.kind === 'd').length, lines };
+}
