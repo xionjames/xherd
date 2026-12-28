@@ -409,7 +409,3 @@
     {/snippet}
   </Dialog>
 {/if}
-
-<style>
-  .anchor { position: relative; }
-</style>

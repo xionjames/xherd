@@ -593,7 +593,13 @@ label.f.chk.top { align-items: flex-start; }
 /* ---- popover menus (bell, open-in, more) ---- */
 .pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 200px; padding: 4px; display: flex; flex-direction: column; background: var(--pen); color: var(--ink); border: 1px solid var(--fence-strong); border-radius: var(--r-card); box-shadow: var(--shadow); }
 .pop .btn { justify-content: flex-start; }
-@media (max-width: 560px) { .pop { position: fixed; left: 8px; right: 8px; top: auto; bottom: 8px; max-height: 70vh; overflow: auto; } }
+/* The wrapper of a menu and its button. On a phone it is not the positioning box, so the menu keeps
+   its place below the button (top and bottom auto) and spans the screen. */
+.anchor { position: relative; }
+@media (max-width: 560px) {
+  .anchor { position: static; }
+  .pop { left: 8px; right: 8px; top: auto; bottom: auto; margin-top: 6px; max-height: 70vh; overflow: auto; }
+}
 
 /* ---- first-run wizard ---- */
 .wstep { display: flex; align-items: center; gap: 8px; color: var(--bar-ink-2); font-size: 12.5px; font-weight: 500; flex: none; }
