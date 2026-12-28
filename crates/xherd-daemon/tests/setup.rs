@@ -429,9 +429,19 @@ async fn a_copied_file_is_refused_in_a_commit() {
     )
     .unwrap();
     // The file itself, a folder holding it and other spellings of both.
-    for (i, file) in ["./.env", "conf", "conf/", "conf//local.yml", "."]
-        .into_iter()
-        .enumerate()
+    let absolute = worktree(&job).join(".env").to_string_lossy().into_owned();
+    for (i, file) in [
+        "./.env",
+        "conf",
+        "conf/",
+        "conf//local.yml",
+        ".",
+        "x/../.env",
+        "conf/x/..",
+        absolute.as_str(),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let e =
             t.d.xap(XapCall {

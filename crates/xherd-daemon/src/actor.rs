@@ -3573,15 +3573,24 @@ impl Actor {
         if let XapCmd::CommitPropose { files, .. } = cmd
             && !self.env.git.merge_in_progress(&self.workdir()?).await
         {
-            let copied = xherd_git::copied_files(&self.workdir()?)
+            let wd = self.workdir()?;
+            let copied = xherd_git::copied_files(&wd)
                 .map_err(|e| refusal("io", format!("the list of copied files: {e}")))?;
             // By path components, so a folder holding a copy is refused too.
+            // `..` and absolute paths are resolved first.
             if let Some(f) = files.iter().find(|f| {
-                let p: PathBuf = Path::new(f)
-                    .components()
-                    .filter(|c| *c != Component::CurDir)
-                    .collect();
-                copied.iter().any(|c| Path::new(c).starts_with(&p))
+                let mut p = PathBuf::new();
+                for c in wd.join(f).components() {
+                    match c {
+                        Component::CurDir => {}
+                        Component::ParentDir => {
+                            p.pop();
+                        }
+                        c => p.push(c),
+                    }
+                }
+                p.strip_prefix(&wd)
+                    .is_ok_and(|p| copied.iter().any(|c| Path::new(c).starts_with(p)))
             }) {
                 return Err(refusal(
                     "copied_file",
