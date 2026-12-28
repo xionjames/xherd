@@ -510,14 +510,14 @@
         <label class="f">Model (optional) {#if from('model')}<span class="frm">from agent</span>{/if}
           <ModelInput {runtime} bind:value={f.model} onchange={() => edited('model')} placeholder={profileModel ? `${profileModel} (profile)` : 'Default (Settings, else the runtime’s)'} />
           {#if !modelOk}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>
-          {:else}<span class="hint">Pick one, or Other… for any model {runtime} knows. Set a default per runtime in Settings → Plugins → Options. Each agent can change it later.</span>{/if}</label>
+          {:else}<span class="hint">Pick one, or Other… for any model {runtime} knows. Set a default per runtime in Settings → Plugins → Options. Each job can change it later.</span>{/if}</label>
       {/if}
       <label class="f">Tool permissions {#if from('mode')}<span class="frm">from agent</span>{/if}
         <select bind:value={f.mode} onchange={() => edited('mode')}>
           <option value="">{prof?.permissionMode ? `${prof.permissionMode} (profile)` : 'Default (Settings)'}</option>
           {#each modeList as m (m)}<option value={m}>{m}</option>{/each}
         </select>
-        <span class="hint">{f.mode || prof?.permissionMode ? MODE_HINT[(f.mode || prof?.permissionMode)!] :'The mode set in Settings → Gates & autonomy (edits unless you changed it).'} Each agent can change it later.</span></label>
+        <span class="hint">{f.mode || prof?.permissionMode ? MODE_HINT[(f.mode || prof?.permissionMode)!] :'The mode set in Settings → Gates & autonomy (edits unless you changed it).'} Each job can change it later.</span></label>
       {/if}
       {#if staged}<label class="inl"><input type="checkbox" bind:checked={override} /> Override for all stages</label>{/if}
     </div>
