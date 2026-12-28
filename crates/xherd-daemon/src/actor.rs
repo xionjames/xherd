@@ -62,6 +62,9 @@ pub enum Msg {
     /// worktree is gone; on `Ok` the actor has revoked its tokens and stops,
     /// so it never saves the job again.
     Retire(oneshot::Sender<Result<(), ActionError>>),
+    /// After a `RemoveWorktree`: answered once its teardown and the removal
+    /// have ended (#362, R5), at once when none runs.
+    Removal(oneshot::Sender<Result<(), ActionError>>),
 }
 
 /// What an ACP session tells the chat.
@@ -119,8 +122,11 @@ pub enum UserAction {
     Cancel {
         remove_worktree: bool,
     },
-    /// Remove a `done` or `cancelled` agent's worktree (R13, R14).
-    RemoveWorktree,
+    /// Remove a `done` or `cancelled` agent's worktree (R13, R14), after the
+    /// profile's teardown commands unless the user skips them (#362, R5).
+    RemoveWorktree {
+        skip_teardown: bool,
+    },
     Send {
         text: String,
     },
@@ -368,6 +374,11 @@ pub enum WorkResult {
         run: u64,
         result: Result<Vec<String>, setup::Failure>,
     },
+    /// A teardown step ended (#362), checked against `teardown_run`.
+    Teardown {
+        run: u64,
+        result: Result<Vec<String>, setup::Failure>,
+    },
 }
 
 impl WorkResult {
@@ -375,7 +386,8 @@ impl WorkResult {
     /// about actions (hand-on, resume), since an action outlives the session,
     /// the branch check (R4), which the stop that starts it often ends, the
     /// transcript read (R4): its offset is checked against the follower, not
-    /// the generation, and a setup step, checked against `setup_run`.
+    /// the generation, and a setup or teardown step, checked against its own
+    /// run counter.
     fn outlives_generation(&self) -> bool {
         matches!(
             self,
@@ -386,6 +398,7 @@ impl WorkResult {
                 | WorkResult::ChatRead { .. }
                 | WorkResult::PermissionTimeout { .. }
                 | WorkResult::Setup { .. }
+                | WorkResult::Teardown { .. }
         )
     }
 }
@@ -966,6 +979,10 @@ pub fn spawn(agent: Job, env: Env) -> AgentTx {
         setup_steps: VecDeque::new(),
         setup_run: 0,
         setup_task: None,
+        teardown_steps: VecDeque::new(),
+        teardown_run: 0,
+        teardown_task: None,
+        removal_waiters: Vec::new(),
     };
     tokio::spawn(actor.run(rx));
     tx
@@ -1055,6 +1072,13 @@ struct Actor {
     setup_run: u64,
     /// The task of that step: aborting it kills the step's processes.
     setup_task: Option<tokio::task::JoinHandle<()>>,
+    /// The same three for the teardown commands (#362), apart from setup's:
+    /// ending a session must not end a teardown.
+    teardown_steps: VecDeque<String>,
+    teardown_run: u64,
+    teardown_task: Option<tokio::task::JoinHandle<()>>,
+    /// Waiting for the teardown to end (`Msg::Removal`).
+    removal_waiters: Vec<oneshot::Sender<Result<(), ActionError>>>,
 }
 
 /// Most permission requests that wait at once for one job (R19).
@@ -1121,6 +1145,7 @@ impl Actor {
         self.backfill_stages().await;
         self.lose_permissions().await;
         self.fail_interrupted_setup().await;
+        self.fail_interrupted_teardown().await;
         while let Some(msg) = rx.recv().await {
             match msg {
                 Msg::Report(r, origin, reply) => {
@@ -1158,8 +1183,40 @@ impl Actor {
                         return;
                     }
                 }
+                Msg::Removal(reply) => self.removal_waiters.push(reply),
             }
+            // Whatever ended the teardown: its last step, a failure or a skip.
+            self.answer_removal_waiters();
         }
+    }
+
+    fn answer_removal_waiters(&mut self) {
+        if self.tearing_down() {
+            return;
+        }
+        for reply in std::mem::take(&mut self.removal_waiters) {
+            let _ = reply.send(self.removal_outcome());
+        }
+    }
+
+    fn removal_outcome(&self) -> Result<(), ActionError> {
+        if self.job.worktree_removed_at.is_some() {
+            return Ok(());
+        }
+        let name = &self.job.name;
+        Err(match &self.job.teardown {
+            Some(s) if s.state == SetupState::Failed => refuse(
+                "teardown_failed",
+                format!("{name}: teardown failed, the worktree is kept"),
+            ),
+            Some(Setup {
+                output: Some(e), ..
+            }) => refuse("git", e.clone()),
+            _ => refuse(
+                "not_allowed",
+                format!("{name}: the worktree was not removed"),
+            ),
+        })
     }
 
     fn ctx(&self) -> JobCtx {
@@ -3903,11 +3960,18 @@ impl Actor {
                         format!("{}'s worktree was removed", self.job.name),
                     ));
                 }
+                self.refuse_during_teardown()?;
                 if self.job.fire(Trigger::Resume, now).is_none() {
                     return Err(refuse(
                         "not_allowed",
                         format!("{} is {}", self.job.name, self.job.status),
                     ));
+                }
+                // What teardown dropped is created again (#362).
+                if self.job.teardown.take().is_some()
+                    && let Some(s) = self.job.setup.as_mut()
+                {
+                    *s = Setup::default();
                 }
                 self.prepare_resume(true).await;
                 self.after_limit_wait();
@@ -3940,7 +4004,7 @@ impl Actor {
                     self.log(None, "user.cancel", None).await;
                     self.commit(before).await;
                     let before = self.job.status;
-                    if let Err(e) = self.remove_worktree().await {
+                    if let Err(e) = self.request_removal(false).await {
                         self.log(
                             None,
                             "worktree-remove-failed",
@@ -3960,7 +4024,7 @@ impl Actor {
                 }
                 "user.cancel"
             }
-            UserAction::RemoveWorktree => {
+            UserAction::RemoveWorktree { skip_teardown } => {
                 if !matches!(self.job.status, Status::Done | Status::Cancelled) {
                     return Err(refuse(
                         "not_allowed",
@@ -3973,7 +4037,11 @@ impl Actor {
                 if self.job.worktree_removed_at.is_some() {
                     return Ok(());
                 }
-                self.remove_worktree().await?;
+                // A refused removal may still have changed the teardown.
+                if let Err(e) = self.request_removal(*skip_teardown).await {
+                    self.commit(before).await;
+                    return Err(e);
+                }
                 "user.remove-worktree"
             }
             UserAction::Send { text } => {
@@ -4189,6 +4257,7 @@ impl Actor {
                 approve,
                 port_base,
             } => {
+                self.refuse_during_teardown()?;
                 self.run_action(id, *approve, *port_base).await?;
                 return Ok(());
             }
@@ -4198,6 +4267,7 @@ impl Actor {
                 return Ok(());
             }
             UserAction::ActionRestart { id, approve } => {
+                self.refuse_during_teardown()?;
                 self.require_running_action(id)?;
                 if self.stopping.contains(id) {
                     return Err(refuse("action_stopping", format!("`{id}` is stopping")));
@@ -5117,6 +5187,241 @@ impl Actor {
         .await;
     }
 
+    /// Remove the worktree once the teardown commands of the job's profile,
+    /// as it is now, have succeeded (#362, R2-R5). They run off the actor, so
+    /// this returns with the first one started.
+    async fn request_removal(&mut self, skip: bool) -> Result<(), ActionError> {
+        let state = self.job.teardown.as_ref().map(|s| s.state);
+        if state == Some(SetupState::Running) && !skip {
+            return Ok(());
+        }
+        // Succeeded before, and the removal failed: not run again (R3).
+        if state == Some(SetupState::Done) {
+            self.remove_worktree().await?;
+            if let Some(s) = self.job.teardown.as_mut() {
+                s.output = None;
+            }
+            return Ok(());
+        }
+        if skip {
+            self.abort_teardown().await;
+            let ran = self.job.teardown.take();
+            if self.job.profile.is_some() {
+                self.log(None, "teardown-skipped", None).await;
+            }
+            let res = self.remove_worktree().await;
+            // The worktree stays: what teardown dropped must still be known,
+            // so `Resume` runs setup again.
+            if let (Err(e), Some(s)) = (&res, ran) {
+                self.job.teardown = Some(Setup {
+                    state: SetupState::Done,
+                    step: None,
+                    output: Some(e.message.clone()),
+                    warnings: vec!["teardown was skipped".into()],
+                    ..s
+                });
+            }
+            return res;
+        }
+        let commands = match self.read_profile().await {
+            Ok(p) => p.map(|p| p.teardown).unwrap_or_default(),
+            Err(e) => {
+                let why = "the profile cannot be read";
+                self.fail_teardown(setup::Failure {
+                    why: why.into(),
+                    output: format!("{why}: {e}"),
+                })
+                .await;
+                return Ok(());
+            }
+        };
+        if commands.is_empty() {
+            self.job.teardown = None;
+            return self.remove_worktree().await;
+        }
+        let total = commands.len() as u32;
+        if self
+            .job
+            .workdir
+            .as_deref()
+            .is_some_and(|wd| !Path::new(wd).exists())
+        {
+            self.job.teardown = Some(Setup {
+                state: SetupState::Done,
+                total,
+                warnings: vec!["the worktree folder is gone: teardown did not run".into()],
+                ..Setup::default()
+            });
+            return self.remove_worktree().await;
+        }
+        // Teardown may drop what a running action uses.
+        self.stop_actions().await;
+        self.job.teardown = Some(Setup {
+            state: SetupState::Running,
+            total,
+            ..Setup::default()
+        });
+        self.teardown_steps = commands.into();
+        self.log(None, "teardown-started", Some(json!({"steps": total})))
+            .await;
+        self.next_teardown_step().await;
+        Ok(())
+    }
+
+    /// Nothing starts in a worktree while its resources are being dropped.
+    fn refuse_during_teardown(&self) -> Result<(), ActionError> {
+        if self.tearing_down() {
+            return Err(refuse(
+                "teardown_running",
+                format!("{}: teardown is running", self.job.name),
+            ));
+        }
+        Ok(())
+    }
+
+    fn tearing_down(&self) -> bool {
+        self.job
+            .teardown
+            .as_ref()
+            .is_some_and(|s| s.state == SetupState::Running)
+    }
+
+    /// A teardown the last daemon left running keeps the worktree: the user
+    /// runs it again or removes without it (R4).
+    async fn fail_interrupted_teardown(&mut self) {
+        if !self.tearing_down() {
+            return;
+        }
+        let why = "interrupted by a restart";
+        self.fail_teardown(setup::Failure {
+            why: why.into(),
+            output: why.into(),
+        })
+        .await;
+        self.commit(self.job.status).await;
+    }
+
+    /// Spawn the next teardown command; it comes back as
+    /// `WorkResult::Teardown`.
+    async fn next_teardown_step(&mut self) {
+        let Some(line) = self.teardown_steps.pop_front() else {
+            return;
+        };
+        if let Some(s) = self.job.teardown.as_mut() {
+            s.index += 1;
+            s.step = Some(line.clone());
+        }
+        self.teardown_run += 1;
+        let (run, tx, generation) = (self.teardown_run, self.tx.clone(), self.job.generation);
+        let argv = self
+            .session_argv(vec!["sh".into(), "-c".into(), format!("exec 2>&1\n{line}")])
+            .await;
+        // No job token, and no port block: an ended job's is free again.
+        let mut env = self.session_env(0, None);
+        env.retain(|(k, _)| k != "XHERD_PORT_BASE");
+        let wd = PathBuf::from(self.job.workdir.clone().unwrap_or_default());
+        let command = setup::command(argv, env, wd, self.env.secrets.clone());
+        self.teardown_task = Some(tokio::spawn(async move {
+            let result = command.await;
+            let _ = tx.send(Msg::WorkDone {
+                generation,
+                result: WorkResult::Teardown { run, result },
+            });
+        }));
+    }
+
+    /// Kill the running teardown command and drop the ones left.
+    async fn abort_teardown(&mut self) {
+        if let Some(task) = self.teardown_task.take() {
+            task.abort();
+            let _ = task.await;
+        }
+        self.teardown_steps.clear();
+        self.teardown_run += 1;
+    }
+
+    /// A teardown command ended: run the next, remove the worktree after the
+    /// last, or keep it with the failed step and its output (R4).
+    async fn teardown_step_done(&mut self, run: u64, result: Result<Vec<String>, setup::Failure>) {
+        if run != self.teardown_run {
+            return;
+        }
+        let before = self.job.status;
+        let Some(state) = self
+            .job
+            .teardown
+            .as_mut()
+            .filter(|s| s.state == SetupState::Running)
+        else {
+            return;
+        };
+        match result {
+            Ok(_) if !self.teardown_steps.is_empty() => self.next_teardown_step().await,
+            Ok(_) => {
+                state.state = SetupState::Done;
+                state.step = None;
+                self.log(None, "teardown-done", None).await;
+                // Saved before the removal: a restart during it must not run
+                // the commands again (R3).
+                self.commit(before).await;
+                if let Err(e) = self.remove_worktree().await {
+                    if let Some(s) = self.job.teardown.as_mut() {
+                        s.output = Some(e.message.clone());
+                    }
+                    self.log(
+                        None,
+                        "worktree-remove-failed",
+                        Some(json!({"error": e.message})),
+                    )
+                    .await;
+                    self.notify(
+                        "error",
+                        format!(
+                            "{}: the worktree could not be removed: {}",
+                            self.job.name, e.message
+                        ),
+                    );
+                }
+            }
+            Err(f) => self.fail_teardown(f).await,
+        }
+        self.commit(before).await;
+    }
+
+    /// Keep the worktree over a teardown failure; the caller commits.
+    async fn fail_teardown(&mut self, f: setup::Failure) {
+        let s = self.job.teardown.get_or_insert_default();
+        s.state = SetupState::Failed;
+        s.output = Some(f.output);
+        let step = s.step.clone().unwrap_or_default();
+        // By number: a command may hold a token, and notices leave the machine.
+        let at = match s.index {
+            0 => String::new(),
+            i => format!(" at step {i} of {}", s.total),
+        };
+        self.teardown_steps.clear();
+        self.log(
+            None,
+            "teardown-failed",
+            Some(json!({"step": step, "why": f.why})),
+        )
+        .await;
+        self.notify(
+            "error",
+            format!("{}: teardown failed{at} ({})", self.job.name, f.why),
+        );
+    }
+
+    /// R12: nothing runs in a worktree that goes away.
+    async fn stop_actions(&mut self) {
+        for id in self.running_action_ids() {
+            self.stopping.insert(id.clone());
+            let session = xherd_core::action::session_name(&self.job.name, &id);
+            let (exit, output) = stop_action_session(self.env.driver.as_ref(), &session).await;
+            self.action_ended(&id, exit, &output, true, None).await;
+        }
+    }
+
     /// Remove the agent's worktree (R14): `git worktree remove --force` as the
     /// agents' user, or `git worktree prune` when the folder is already gone.
     /// The branch, `workdir` and the record stay. Inline: the user waits.
@@ -5128,13 +5433,7 @@ impl Actor {
             ));
         };
         let (wd, repo) = (PathBuf::from(wd), PathBuf::from(repo));
-        // R12: nothing runs in a worktree that goes away.
-        for id in self.running_action_ids() {
-            self.stopping.insert(id.clone());
-            let session = xherd_core::action::session_name(&self.job.name, &id);
-            let (exit, output) = stop_action_session(self.env.driver.as_ref(), &session).await;
-            self.action_ended(&id, exit, &output, true, None).await;
-        }
+        self.stop_actions().await;
         let res = if wd.exists() {
             self.env.git.worktree_remove(&repo, &wd, true).await
         } else {
@@ -7560,6 +7859,7 @@ impl Actor {
     async fn on_work(&mut self, w: WorkResult) {
         match w {
             WorkResult::Setup { run, result } => self.setup_step_done(run, result).await,
+            WorkResult::Teardown { run, result } => self.teardown_step_done(run, result).await,
             WorkResult::ActionEnded {
                 id,
                 exit,

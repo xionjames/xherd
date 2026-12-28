@@ -402,10 +402,7 @@ impl Daemon {
                 };
                 let res = match (kept, kind) {
                     (Err(e), _) => Err(e),
-                    (Ok(()), CleanupKind::Worktree) => d
-                        .action(&target, UserAction::RemoveWorktree)
-                        .await
-                        .map(drop),
+                    (Ok(()), CleanupKind::Worktree) => d.remove_worktree_and_wait(&target).await,
                     (Ok(()), CleanupKind::Delete) => d.delete_job(&target).await,
                     (Ok(()), CleanupKind::Folder) => d.remove_unknown_folder(&target).await,
                 };
@@ -422,6 +419,16 @@ impl Daemon {
             }
         });
         Ok(run)
+    }
+
+    /// Remove a job's worktree and wait until it is gone: the profile's
+    /// teardown commands run first (#362, R2, R5).
+    async fn remove_worktree_and_wait(&self, who: &str) -> Result<(), ActionError> {
+        let remove = UserAction::RemoveWorktree {
+            skip_teardown: false,
+        };
+        let job = self.action(who, remove).await?;
+        self.sup.removal(&job.id).await
     }
 
     /// Refuse (`unsaved`) when the job's worktree is on disk and git does not
@@ -553,7 +560,7 @@ impl Daemon {
             });
         }
         if job.worktree_removed_at.is_none() && job.workdir.is_some() {
-            self.action(&job.id, UserAction::RemoveWorktree).await?;
+            self.remove_worktree_and_wait(&job.id).await?;
         }
         // The actor stops before the row goes, or it would save it again.
         self.sup.forget(&job.id).await?;

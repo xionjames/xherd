@@ -2986,6 +2986,9 @@ struct ActionBody {
     /// Cancel: also remove the worktree (R12).
     #[serde(rename = "removeWorktree")]
     remove_worktree: Option<bool>,
+    /// Remove worktree: do not run the teardown commands (#362, R5).
+    #[serde(rename = "skipTeardown")]
+    skip_teardown: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -3260,7 +3263,9 @@ async fn agent_action(
         "cancel" => UserAction::Cancel {
             remove_worktree: b.remove_worktree.unwrap_or(false),
         },
-        "remove-worktree" => UserAction::RemoveWorktree,
+        "remove-worktree" => UserAction::RemoveWorktree {
+            skip_teardown: b.skip_teardown.unwrap_or(false),
+        },
         "send" => UserAction::Send {
             text: required(b.text, "text")?,
         },

@@ -10,6 +10,7 @@
   import Dialog from '../components/Dialog.svelte';
   import Callout from '../components/Callout.svelte';
   import SetupCard from '../components/SetupCard.svelte';
+  import TeardownCard from '../components/TeardownCard.svelte';
   import TicketPrompt from '../components/TicketPrompt.svelte';
   import ProfilePrompt from '../components/ProfilePrompt.svelte';
   import SuggestAgent from '../components/SuggestAgent.svelte';
@@ -184,6 +185,7 @@
   let confirmRemove = $state(false);
   const removed = $derived(agent.worktreeRemovedAt != null);
   const canRemove = $derived(finished && !removed && !!agent.workdir);
+  const tearingDown = $derived(agent.teardown?.state === 'running');
   function openCancel() { menu = false; removeWithCancel = false; confirmCancel = true; }
 </script>
 
@@ -300,7 +302,7 @@
         <OpenMenu job={agent.id} label="Open worktree in…" />
       {/if}
       {#if canRemove && !app.device}
-        <button class="btn danger" title="Delete the worktree folder; the branch is kept" onclick={() => (confirmRemove = true)}>Remove worktree…</button>
+        <button class="btn danger" title={tearingDown ? 'Teardown is running' : 'Delete the worktree folder; the branch is kept'} disabled={tearingDown} onclick={() => (confirmRemove = true)}>Remove worktree…</button>
       {/if}
       {#if !app.device}<div class="anchor">
         <button class="btn icon" aria-label="More actions" aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" /></button>
@@ -367,6 +369,7 @@
   </nav>
   <div class="apanel">
     <SetupCard job={agent} onretry={() => act('resume', 'Could not retry the setup')} />
+    <TeardownCard job={agent} onremove={(skipTeardown) => act('remove-worktree', 'Could not remove the worktree', { skipTeardown })} />
     {#if removed && tab?.worktree}
       <Callout tone="plain">The worktree was removed {agoText(agent.worktreeRemovedAt ?? 0)}. The branch <span class="mono">{agent.branch}</span> is kept.</Callout>
     {:else if openAction}

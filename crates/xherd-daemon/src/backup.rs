@@ -628,6 +628,10 @@ async fn restore_from(
         if recreated && a.setup.is_some() {
             a.setup = Some(Default::default());
         }
+        // What teardown had done belongs to the old worktree (#362).
+        if recreated {
+            a.teardown = None;
+        }
         store.put_job(&a).await.map_err(|e| e.to_string())?;
         if let Err(w) = restore_job(git, e, &a, &job_dir(work, &e.name), &mut out.warnings).await {
             out.warnings.push(format!("{}: {w}", e.name));

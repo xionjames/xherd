@@ -10,6 +10,7 @@ use xherd_core::paths::Paths;
 use xherd_core::profile::Profile;
 use xherd_core::xap::{XapCall, XapCmd};
 use xherd_core::{Job, Status};
+use xherd_daemon::storage::{CleanupRequest, ItemState};
 use xherd_daemon::*;
 
 struct T {
@@ -309,7 +310,10 @@ async fn a_profile_without_copy_or_setup_starts_at_once() {
 #[tokio::test]
 async fn export_and_import_keep_copy_and_setup() {
     let t = daemon().await;
-    profile(&t, &[".env"], &["make setup"]).await;
+    let mut p = profile(&t, &[".env"], &["make setup"]).await;
+    p.teardown = vec!["make teardown".into()];
+    let id = p.id.clone();
+    t.d.update_profile(&id, p).await.unwrap();
     let exported = t.d.export_profiles().await.unwrap();
     let id = t.d.profiles().await.unwrap().remove(0).id;
     t.d.delete_profile(&id).await.unwrap();
@@ -317,8 +321,12 @@ async fn export_and_import_keep_copy_and_setup() {
     t.d.import_profiles(import).await.unwrap();
     let p = t.d.profiles().await.unwrap().remove(0);
     assert_eq!(
-        (p.copy, p.setup),
-        (vec![".env".into()], vec!["make setup".into()])
+        (p.copy, p.setup, p.teardown),
+        (
+            vec![".env".into()],
+            vec!["make setup".into()],
+            vec!["make teardown".into()]
+        )
     );
 }
 
@@ -530,4 +538,431 @@ async fn a_restored_worktree_is_set_up_again() {
     assert_eq!(after.status, Status::Running);
     assert_eq!(state(&after), Some(SetupState::Running));
     d.action(&job.name, UserAction::PauseNow).await.unwrap();
+}
+
+/// A profile with teardown commands and a started job that uses it.
+async fn torn(t: &T, name: &str, teardown: &[&str]) -> (Profile, Job) {
+    let mut p = profile(t, &[], &[]).await;
+    p.teardown = teardown.iter().map(|s| s.to_string()).collect();
+    let id = p.id.clone();
+    let p = t.d.update_profile(&id, p).await.unwrap();
+    let job = new_job(t, name).await;
+    let job = wait(t, &job.name, "started", |j| j.session_since.is_some()).await;
+    (p, job)
+}
+
+fn teardown_state(job: &Job) -> Option<SetupState> {
+    job.teardown.as_ref().map(|s| s.state)
+}
+
+const CANCEL_AND_REMOVE: UserAction = UserAction::Cancel {
+    remove_worktree: true,
+};
+
+fn remove(skip_teardown: bool) -> UserAction {
+    UserAction::RemoveWorktree { skip_teardown }
+}
+
+async fn removed(t: &T, job: &Job) -> Job {
+    wait(t, &job.name, "removed", |j| j.worktree_removed_at.is_some()).await
+}
+
+async fn pid_in(file: &Path) -> String {
+    for _ in 0..500 {
+        match std::fs::read_to_string(file) {
+            Ok(pid) if pid.ends_with('\n') => return pid.trim().to_string(),
+            _ => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+    }
+    panic!("the command never started");
+}
+
+#[tokio::test]
+async fn teardown_runs_in_order_before_the_worktree_is_removed() {
+    let t = daemon().await;
+    let out = t.home.path().join("out").to_string_lossy().into_owned();
+    let go = t.home.path().join("go");
+    let first = format!(
+        "while [ ! -e '{}' ]; do sleep 0.02; done; echo \"$XHERD_JOB_ID:$XHERD_PORT_BASE:$XHERD_JOB_TOKEN\" >> '{out}'",
+        go.display()
+    );
+    // The second command runs in the worktree, still there.
+    let second = format!("cat .gitignore >> '{out}'");
+    let (_, job) = torn(&t, "t-1", &[&first, &second]).await;
+
+    // The request returns while the first command still runs.
+    let job = t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    assert_eq!(job.status, Status::Cancelled);
+    assert_eq!(teardown_state(&job), Some(SetupState::Running));
+    assert_eq!(job.worktree_removed_at, None);
+    let step = job.teardown.clone().unwrap();
+    assert_eq!((step.index, step.total), (1, 2));
+    assert_eq!(step.step.as_deref(), Some(first.as_str()));
+    // Asking again changes nothing.
+    let again = t.d.action(&job.name, remove(false)).await.unwrap();
+    assert_eq!(again.teardown, job.teardown);
+
+    std::fs::write(&go, "").unwrap();
+    let job = removed(&t, &job).await;
+    assert_eq!(teardown_state(&job), Some(SetupState::Done));
+    assert_eq!(job.teardown.clone().unwrap().output, None);
+    assert!(!worktree(&job).exists());
+    let ran = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(ran, format!("{}::\n.env\n", job.id));
+    let kinds: Vec<String> = events(&t, &job).await.into_iter().map(|e| e.0).collect();
+    for k in ["teardown-started", "teardown-done", "worktree-removed"] {
+        assert!(kinds.iter().any(|x| x == k), "{k} missing: {kinds:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_teardown_keeps_the_worktree_and_can_run_again() {
+    let t = daemon().await;
+    let (mut p, job) = torn(
+        &t,
+        "t-2",
+        &["echo sentinel-secret-value; exit 4", "touch never"],
+    )
+    .await;
+    let mut changes = t.d.hub.subscribe();
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    let job = wait(&t, &job.name, "failed", |j| {
+        teardown_state(j) == Some(SetupState::Failed)
+    })
+    .await;
+    assert_eq!(job.status, Status::Cancelled);
+    assert_eq!(job.worktree_removed_at, None);
+    let failed = job.teardown.clone().unwrap();
+    assert_eq!((failed.index, failed.total), (1, 2));
+    assert_eq!(failed.output.as_deref(), Some("***\n"));
+    assert!(!worktree(&job).join("never").exists());
+    let event = events(&t, &job)
+        .await
+        .into_iter()
+        .find(|e| e.0 == "teardown-failed")
+        .unwrap();
+    let payload = event.1.unwrap();
+    assert_eq!(payload["why"], "exit 4");
+    assert!(payload.get("output").is_none());
+    let notice = loop {
+        if let support::Change::Notify { text, .. } = changes.recv().await.unwrap() {
+            break text;
+        }
+    };
+    assert_eq!(notice, "t-2: teardown failed at step 1 of 2 (exit 4)");
+
+    // Again, with the profile as it is now.
+    let id = p.id.clone();
+    p.teardown = vec!["true".into()];
+    t.d.update_profile(&id, p).await.unwrap();
+    t.d.action(&job.name, remove(false)).await.unwrap();
+    let job = removed(&t, &job).await;
+    let done = job.teardown.unwrap();
+    assert_eq!(
+        (done.state, done.total, done.output),
+        (SetupState::Done, 1, None)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_teardown_can_be_skipped() {
+    let t = daemon().await;
+    let (_, job) = torn(&t, "t-3", &["exit 1"]).await;
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    wait(&t, &job.name, "failed", |j| {
+        teardown_state(j) == Some(SetupState::Failed)
+    })
+    .await;
+    let job = t.d.action(&job.name, remove(true)).await.unwrap();
+    assert!(job.worktree_removed_at.is_some());
+    assert_eq!(job.teardown, None);
+    assert!(!worktree(&job).exists());
+    let kinds: Vec<String> = events(&t, &job).await.into_iter().map(|e| e.0).collect();
+    assert!(kinds.iter().any(|k| k == "teardown-skipped"), "{kinds:?}");
+}
+
+#[tokio::test]
+async fn skipping_ends_a_running_teardown() {
+    let t = daemon().await;
+    let file = t.home.path().join("pid");
+    let command = format!("sleep 60 & echo $! > '{}'; wait", file.display());
+    let (_, job) = torn(&t, "t-4", &[&command]).await;
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    let pid = pid_in(&file).await;
+    let job = t.d.action(&job.name, remove(true)).await.unwrap();
+    assert!(job.worktree_removed_at.is_some());
+    assert_eq!(job.teardown, None);
+    gone(&pid).await;
+}
+
+#[tokio::test]
+async fn teardown_is_not_run_without_a_folder() {
+    let t = daemon().await;
+    let out = t.home.path().join("out");
+    let command = format!("touch '{}'", out.display());
+    let (_, job) = torn(&t, "t-5", &[&command]).await;
+    t.d.action(
+        &job.name,
+        UserAction::Cancel {
+            remove_worktree: false,
+        },
+    )
+    .await
+    .unwrap();
+    std::fs::remove_dir_all(worktree(&job)).unwrap();
+    let job = t.d.action(&job.name, remove(false)).await.unwrap();
+    assert!(job.worktree_removed_at.is_some());
+    let warnings = job.teardown.unwrap().warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(!out.exists());
+}
+
+#[tokio::test]
+async fn a_profile_without_teardown_removes_at_once() {
+    let t = daemon().await;
+    let (_, job) = torn(&t, "t-6", &[]).await;
+    let job = t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    assert!(job.worktree_removed_at.is_some());
+    assert_eq!(job.teardown, None);
+}
+
+#[tokio::test]
+async fn resume_and_actions_wait_for_teardown() {
+    let t = daemon().await;
+    let file = t.home.path().join("pid");
+    let go = t.home.path().join("go");
+    let command = format!(
+        "echo $$ > '{}'; while [ ! -e '{}' ]; do sleep 0.02; done; exit 1",
+        file.display(),
+        go.display()
+    );
+    let (mut p, job) = torn(&t, "t-7", &[&command]).await;
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    pid_in(&file).await;
+    for action in [
+        UserAction::Resume,
+        UserAction::ActionRun {
+            id: "test".into(),
+            approve: true,
+            port_base: None,
+        },
+        UserAction::ActionRestart {
+            id: "test".into(),
+            approve: true,
+        },
+    ] {
+        let e = t.d.action(&job.name, action).await.unwrap_err();
+        assert_eq!(e.code, "teardown_running");
+    }
+
+    std::fs::write(&go, "").unwrap();
+    wait(&t, &job.name, "failed", |j| {
+        teardown_state(j) == Some(SetupState::Failed)
+    })
+    .await;
+    // What teardown dropped is created again.
+    let id = p.id.clone();
+    p.setup = vec!["echo again >> ran".into()];
+    t.d.update_profile(&id, p).await.unwrap();
+    t.d.action(&job.name, UserAction::Resume).await.unwrap();
+    let job = wait(&t, &job.name, "set up again", |j| {
+        state(j) == Some(SetupState::Done) && j.status == Status::Running
+    })
+    .await;
+    assert_eq!(job.teardown, None);
+    assert_eq!(
+        std::fs::read_to_string(worktree(&job).join("ran")).unwrap(),
+        "again\n"
+    );
+}
+
+#[tokio::test]
+async fn a_restart_fails_the_interrupted_teardown() {
+    let t = daemon().await;
+    let file = t.home.path().join("pid");
+    let command = format!("sleep 60 & echo $! > '{}'; wait", file.display());
+    let (_, job) = torn(&t, "t-8", &[&command]).await;
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    pid_in(&file).await;
+    let o = Options::new(Arc::new(FakeDriver::default()), Arc::new(SystemClock));
+    let d = Daemon::start(t.d.paths.clone(), o).await.unwrap();
+    let after = d.action(&job.name, UserAction::Get).await.unwrap();
+    assert_eq!(teardown_state(&after), Some(SetupState::Failed));
+    assert_eq!(after.worktree_removed_at, None);
+    assert_eq!(
+        after.teardown.unwrap().output.as_deref(),
+        Some("interrupted by a restart")
+    );
+    // Ends the first daemon's command.
+    t.d.action(&job.name, remove(true)).await.unwrap();
+}
+
+/// `git worktree lock` or `unlock`: a locked worktree cannot be removed.
+fn worktree_lock(t: &T, job: &Job, verb: &str) {
+    let wd = worktree(job).to_string_lossy().into_owned();
+    git(t.repo.path(), &["worktree", verb, &wd]);
+}
+
+#[tokio::test]
+async fn a_failed_removal_does_not_run_teardown_again() {
+    let t = daemon().await;
+    let out = t.home.path().join("out");
+    let command = format!("echo ran >> '{}'", out.display());
+    let (_, job) = torn(&t, "l-1", &[&command]).await;
+    worktree_lock(&t, &job, "lock");
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    let job = wait(&t, &job.name, "not removed", |j| {
+        j.teardown.as_ref().is_some_and(|s| s.output.is_some())
+    })
+    .await;
+    assert_eq!(teardown_state(&job), Some(SetupState::Done));
+    assert_eq!(job.worktree_removed_at, None);
+
+    worktree_lock(&t, &job, "unlock");
+    let job = t.d.action(&job.name, remove(false)).await.unwrap();
+    assert!(job.worktree_removed_at.is_some());
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "ran\n");
+}
+
+#[tokio::test]
+async fn a_skip_whose_removal_fails_still_sets_up_again() {
+    let t = daemon().await;
+    let (mut p, job) = torn(&t, "l-2", &["exit 1"]).await;
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    wait(&t, &job.name, "failed", |j| {
+        teardown_state(j) == Some(SetupState::Failed)
+    })
+    .await;
+    worktree_lock(&t, &job, "lock");
+    let e = t.d.action(&job.name, remove(true)).await.unwrap_err();
+    assert_eq!(e.code, "git");
+    let kept = t.d.action(&job.name, UserAction::Get).await.unwrap();
+    assert_eq!(teardown_state(&kept), Some(SetupState::Done));
+    assert_eq!(kept.teardown.unwrap().output, Some(e.message));
+
+    let id = p.id.clone();
+    p.setup = vec!["echo again >> ran".into()];
+    t.d.update_profile(&id, p).await.unwrap();
+    t.d.action(&job.name, UserAction::Resume).await.unwrap();
+    let job = wait(&t, &job.name, "set up again", |j| {
+        state(j) == Some(SetupState::Done) && j.status == Status::Running
+    })
+    .await;
+    assert_eq!(job.teardown, None);
+    assert!(worktree(&job).join("ran").exists());
+}
+
+#[tokio::test]
+async fn cancel_during_setup_still_runs_teardown() {
+    let t = daemon().await;
+    let out = t.home.path().join("out");
+    let pid = t.home.path().join("pid");
+    let slow = format!("sleep 60 & echo $! > '{}'; wait", pid.display());
+    let mut p = profile(&t, &[], &[&slow]).await;
+    p.teardown = vec![format!("touch '{}'", out.display())];
+    let id = p.id.clone();
+    t.d.update_profile(&id, p).await.unwrap();
+    let job = new_job(&t, "l-3").await;
+    let pid = pid_in(&pid).await;
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    let job = removed(&t, &job).await;
+    assert_eq!(teardown_state(&job), Some(SetupState::Done));
+    assert!(out.exists());
+    gone(&pid).await;
+}
+
+/// The items of a cleanup once the run is over.
+async fn cleaned(t: &T, req: CleanupRequest) -> Vec<(ItemState, Option<&'static str>)> {
+    t.d.start_cleanup(req).await.unwrap();
+    for _ in 0..500 {
+        let run = t.d.cleanup_status().unwrap();
+        if run.finished_at.is_some() {
+            return run.items.into_iter().map(|i| (i.state, i.code)).collect();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the cleanup never finished");
+}
+
+async fn cancel(t: &T, job: &Job) {
+    let keep = UserAction::Cancel {
+        remove_worktree: false,
+    };
+    t.d.action(&job.name, keep).await.unwrap();
+}
+
+#[tokio::test]
+async fn cleanup_waits_for_teardown_and_goes_on_after_a_failure() {
+    let t = daemon().await;
+    let command = "sleep 0.2; [ \"$XHERD_JOB_ID\" != \"$(cat .fail 2>/dev/null)\" ]";
+    let (_, bad) = torn(&t, "c-1", &[command]).await;
+    let good = new_job(&t, "c-2").await;
+    let good = wait(&t, &good.name, "started", |j| j.session_since.is_some()).await;
+    std::fs::write(worktree(&bad).join(".fail"), &bad.id).unwrap();
+    cancel(&t, &bad).await;
+    cancel(&t, &good).await;
+
+    let items = cleaned(
+        &t,
+        CleanupRequest {
+            worktrees: vec![bad.id.clone(), good.id.clone()],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        items,
+        [
+            (ItemState::Failed, Some("teardown_failed")),
+            (ItemState::Done, None)
+        ]
+    );
+    assert!(worktree(&bad).exists());
+    assert!(!worktree(&good).exists());
+}
+
+#[tokio::test]
+async fn a_job_is_deleted_only_after_its_teardown_succeeds() {
+    let t = daemon().await;
+    let out = t.home.path().join("out");
+    let ok = t.home.path().join("ok");
+    let command = format!(
+        "sleep 0.2; [ -e '{}' ] && echo ran >> '{}'",
+        ok.display(),
+        out.display()
+    );
+    let (_, job) = torn(&t, "d-1", &[&command]).await;
+    cancel(&t, &job).await;
+
+    let e = t.d.delete_job(&job.id).await.unwrap_err();
+    assert_eq!(e.code, "teardown_failed");
+    let kept = t.d.action(&job.name, UserAction::Get).await.unwrap();
+    assert_eq!(teardown_state(&kept), Some(SetupState::Failed));
+    assert!(worktree(&job).exists());
+
+    std::fs::write(&ok, "").unwrap();
+    t.d.delete_job(&job.id).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "ran\n");
+    assert!(!worktree(&job).exists());
+    let e = t.d.action(&job.id, UserAction::Get).await.unwrap_err();
+    assert_eq!(e.code, "unknown_job");
+}
+
+#[tokio::test]
+async fn skipping_lets_a_waiting_cleanup_finish() {
+    let t = daemon().await;
+    let file = t.home.path().join("pid");
+    let command = format!("sleep 60 & echo $! > '{}'; wait", file.display());
+    let (_, job) = torn(&t, "c-3", &[&command]).await;
+    cancel(&t, &job).await;
+    let req = CleanupRequest {
+        delete: vec![job.id.clone()],
+        ..Default::default()
+    };
+    let (items, ()) = tokio::join!(cleaned(&t, req), async {
+        let pid = pid_in(&file).await;
+        t.d.action(&job.name, remove(true)).await.unwrap();
+        gone(&pid).await;
+    });
+    assert_eq!(items, [(ItemState::Done, None)]);
 }

@@ -212,7 +212,12 @@ enum Cmd {
         remove_worktree: bool,
     },
     /// Remove a done or cancelled job's worktree folder (the branch and the record stay).
-    RemoveWorktree { job: String },
+    RemoveWorktree {
+        job: String,
+        /// Do not run the profile's teardown commands first.
+        #[arg(long)]
+        skip_teardown: bool,
+    },
     /// Type a message into a job's session.
     Send { job: String, text: String },
     /// Copy files into a job's worktree (`.xherd/uploads/`); prints the stored paths, one per line.
@@ -636,7 +641,11 @@ fn main() -> ExitCode {
             "cancel",
             remove_worktree.then(|| serde_json::json!({"removeWorktree": true})),
         ),
-        Cmd::RemoveWorktree { job } => action(&job, "remove-worktree", None),
+        Cmd::RemoveWorktree { job, skip_teardown } => action(
+            &job,
+            "remove-worktree",
+            skip_teardown.then(|| serde_json::json!({"skipTeardown": true})),
+        ),
         Cmd::Send { job, text } => action(&job, "send", Some(serde_json::json!({"text": text}))),
         Cmd::Upload { job, files } => with_client(|c| upload(c, &job, &files)),
         Cmd::Download { job, path, output } => {
@@ -1876,6 +1885,9 @@ fn action(agent: &str, what: &str, body: Option<Value>) -> i32 {
                 v["job"]["name"].as_str().unwrap_or(agent),
                 v["job"]["status"].as_str().unwrap_or("?")
             );
+            if v["job"]["teardown"]["state"] == "running" {
+                println!("teardown is running; the worktree is removed when it succeeds");
+            }
             0
         }
         Err(e) => {
@@ -2292,7 +2304,19 @@ mod tests {
             }
         ));
         let cli = Cli::try_parse_from(["xherd", "remove-worktree", "shop"]).unwrap();
-        assert!(matches!(cli.cmd, Cmd::RemoveWorktree { ref job } if job == "shop"));
+        assert!(matches!(
+            cli.cmd,
+            Cmd::RemoveWorktree { ref job, skip_teardown: false } if job == "shop"
+        ));
+        let cli =
+            Cli::try_parse_from(["xherd", "remove-worktree", "shop", "--skip-teardown"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::RemoveWorktree {
+                skip_teardown: true,
+                ..
+            }
+        ));
         assert!(Cli::try_parse_from(["xherd", "remove-worktree"]).is_err());
     }
 

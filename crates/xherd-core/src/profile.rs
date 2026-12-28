@@ -102,6 +102,10 @@ pub struct Profile {
     /// (issue #340, R1, R6). Only ever written by the user.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub setup: Vec<String>,
+    /// Shell commands run in order in a worktree before it is removed
+    /// (issue #362, R1). Only ever written by the user.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teardown: Vec<String>,
 }
 
 /// A remote URL as `host/owner/repo`: no scheme, user, `.git` or trailing
@@ -268,22 +272,23 @@ fn clean_copy(entries: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The `setup` commands trimmed, empty ones dropped; each one line.
-fn clean_setup(commands: &[String]) -> Result<Vec<String>, String> {
+/// The `setup` or `teardown` commands trimmed, empty ones dropped; each one
+/// line. `field` names the list in the refusal.
+fn clean_setup(field: &str, commands: &[String]) -> Result<Vec<String>, String> {
     let out: Vec<String> = commands
         .iter()
         .map(|c| c.trim().to_string())
         .filter(|c| !c.is_empty())
         .collect();
     if out.len() > MAX_SETUP {
-        return Err(format!("setup: up to {MAX_SETUP} commands"));
+        return Err(format!("{field}: up to {MAX_SETUP} commands"));
     }
     if out
         .iter()
         .any(|c| c.chars().count() > MAX_SETUP_COMMAND || c.contains(['\n', '\r', '\0']))
     {
         return Err(format!(
-            "setup: one line each, up to {MAX_SETUP_COMMAND} characters"
+            "{field}: one line each, up to {MAX_SETUP_COMMAND} characters"
         ));
     }
     Ok(out)
@@ -378,7 +383,8 @@ pub fn check(p: &mut Profile, others: &[&str]) -> Result<(), String> {
     }
     crate::mcp::check_tools(&p.mcp_tools)?;
     p.copy = clean_copy(&p.copy)?;
-    p.setup = clean_setup(&p.setup)?;
+    p.setup = clean_setup("setup", &p.setup)?;
+    p.teardown = clean_setup("teardown", &p.teardown)?;
     Ok(())
 }
 
@@ -635,6 +641,36 @@ mod tests {
     }
 
     #[test]
+    fn teardown_is_cleaned_bounded_and_round_trips() {
+        let mut p = prof("A", &["github.com/acme/*"]);
+        p.teardown = vec![" dropdb app ".into(), "".into()];
+        assert_eq!(check(&mut p, &[]), Ok(()));
+        assert_eq!(p.teardown, ["dropdb app"]);
+        let back: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
+        // none: the key is not written, and old profiles load
+        let none = serde_json::to_value(prof("B", &["/w"])).unwrap();
+        assert!(none.get("teardown").is_none());
+        let old: Profile = serde_json::from_str(r#"{"name":"a","match":["x/y"]}"#).unwrap();
+        assert!(old.teardown.is_empty());
+
+        let refusal = |commands: Vec<String>| {
+            let mut p = prof("A", &["github.com/acme/*"]);
+            p.teardown = commands;
+            check(&mut p, &[]).err()
+        };
+        assert_eq!(refusal(vec!["true".into(); MAX_SETUP]), None);
+        assert_eq!(refusal(vec!["é".repeat(MAX_SETUP_COMMAND)]), None);
+        for bad in [
+            vec!["true".into(); MAX_SETUP + 1],
+            vec!["é".repeat(MAX_SETUP_COMMAND + 1)],
+            vec!["a\nb".into()],
+        ] {
+            assert!(refusal(bad).unwrap().starts_with("teardown: "));
+        }
+    }
+
+    #[test]
     fn json_is_camel_case_with_match() {
         let p: Profile = serde_json::from_str(
             r#"{"name":"A","match":["github.com/a/b"],"baseBranch":"develop","maxDiffLines":5}"#,
@@ -670,7 +706,7 @@ mod tests {
         assert_eq!(p.base_branch.as_deref(), Some("main"));
         assert_eq!(p.test_command.as_deref(), Some("cargo test"));
         assert_eq!(p.lint_command, None);
-        assert!(p.copy.is_empty() && p.setup.is_empty());
+        assert!(p.copy.is_empty() && p.setup.is_empty() && p.teardown.is_empty());
         let ids: Vec<_> = p.actions.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, ["test", "lint"]);
         assert_eq!(draft(&j, "/work/app/").name, "app");

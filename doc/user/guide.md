@@ -249,7 +249,7 @@ stateDiagram-v2
 - **Pause** asks the job to write a handoff note (`.xherd/HANDOFF.md`) and ends the session once it has, or after `pauseTimeoutSec`. **Resume** starts a fresh session from that note. **Pause all** (or `xherd pause --all`) stops every job at once, without notes.
 - **Ask**: a paused, parked, watching or failed job has a text box in its Terminal tab. Your text starts a session (continuing the last conversation when the runtime finds it) as its first prompt, through the flow pack's `ask` command (`/xherd:ask <text>`): the agent answers a question, and turns a requested change into tasks and commit proposals instead of committing with git (a job with no flow gets the bare text). The agent reads the job's memory and the agent's memory first, and when the exchange settles something lasting it updates the job's `memory.md` and proposes the agent's memory; a plain question changes neither. The session stays open while the job only answers: it is not approved automatically or sent back to *watching*, and you can go on typing in the terminal. A band says so, and **Finish** (in the band, in place of Pause, or `xherd finish`) ends it: back to *watching* when it was watching its PR, else *paused*. If the job starts flow work instead (enters a stage, opens a gate, works on tasks or commits), the hold ends and the usual rules apply. From the CLI: `xherd talk <job> "<text>"`.
 - **Cancel** ends the session at once. The worktree stays, and the coding agent can be resumed, unless you tick *Also remove the worktree*.
-- **Remove worktree…** (a button on the job page, next to Open worktree in…, for a *done* or *cancelled* job, or `xherd remove-worktree`) deletes the worktree folder, with its uncommitted changes and the spec documents in `.xherd/`. The branch and the job's record (approvals included) stay; the tabs that read the worktree then say it was removed, and the coding agent can no longer be resumed. To free space across many jobs at once, see [Storage](#storage).
+- **Remove worktree…** (a button on the job page, next to Open worktree in…, for a *done* or *cancelled* job, or `xherd remove-worktree`) deletes the worktree folder, with its uncommitted changes and the spec documents in `.xherd/`. The branch and the job's record (approvals included) stay; the tabs that read the worktree then say it was removed, and the coding agent can no longer be resumed. The repo profile's [teardown commands](#teardown) run first. To free space across many jobs at once, see [Storage](#storage).
 - **Continue as new job** (a button on the job page for a *cancelled* job, since a *done* job's pull request was merged, or `xherd continue <job> [prompt]`, which also accepts a done job) starts a new job from a finished one; the old job is never reopened or changed. The new job runs the *auto* flow (it triages what to do next), starts on the old job's branch, takes its repository, ticket, runtime, model, agent and autonomy, and receives its `memory.md`. The pull request still targets the old job's own base. The two jobs link to each other in the job page header. If the old worktree was removed or has no `memory.md`, the new job starts without it and says so; if the branch is gone, choose the repository's default base (`--default-base`). Only you can do it, never the agent or a paired phone.
 - After a restart of the daemon or the container, jobs at a gate are parked and the others resumed. A session that dies while the daemon runs is resumed up to twice an hour, then stays in *error*.
 
@@ -354,7 +354,7 @@ When a job has its pull request or is done and no profile matches its repository
 
 ## Worktree setup
 
-A new worktree has only what git tracks: no `.env`, no local configuration, no installed dependencies. A repo profile's **New worktrees** fields fix that before the agent starts:
+A new worktree has only what git tracks: no `.env`, no local configuration, no installed dependencies. A repo profile's **Worktrees** fields fix that before the agent starts, and clean up before the worktree is removed ([Teardown](#teardown)):
 
 - **Files to copy**: one path per line, relative to the repository root, for example `.env` or `config/local`. xherd copies them (never links them) from the source checkout to the same path in the worktree. Only untracked files are copied. A missing entry or a tracked file is skipped with a warning on the job page.
 - **Setup commands**: one per line, run in order after the copy, for example `pnpm install`. Each has 30 minutes. A command is not finished while a process it started still holds its output: after `server &` the step waits out the 30 minutes, fails as timed out, and the process is killed. To leave one running, redirect its output: `server >/dev/null 2>&1 &`.
@@ -364,6 +364,39 @@ While this runs, the job is *running* and holds a slot, and the job page shows *
 **Where the files come from.** The source is the repository the worktree is made from. With a local path that is your checkout. With a repository given as a URL it is xherd's clone in `<workspace>/repos/<host>/<path>`, and files come from nowhere else: put them in that clone, or give the job a local checkout path.
 
 Copied files are hidden from git in that worktree only, so they are not listed as changes, committed or backed up, and a commit proposal that names one is refused. The hiding keeps the global git excludes you had at the time of the copy; a `!` rule in the repository's `.gitignore` overrides it. The coding agent can read every copied file: use development and test credentials, never production ones.
+
+### Teardown
+
+What a setup command creates outside the worktree (a database, a container) outlives it. **Teardown commands**, one per line, undo that. They run in order in the worktree just before it is removed: **Remove worktree…**, `xherd remove-worktree`, `cancel --remove-worktree` and the worktree and job deletions of [Storage](#storage). They do not run when a job ends and keeps its worktree, or when its branch is merged.
+
+- They run with the user, toolchain and 30-minute limit of the setup commands, without the job token and without `XHERD_PORT_BASE` (an ended job's ports are free again). `XHERD_JOB_ID` is set.
+- They are read from the job's profile as it is at that moment, for jobs created while a profile matched, whether or not their setup finished. The job's running [actions](#actions) are stopped first.
+- While they run the job page shows **Tearing down the worktree** with the current step, and the job cannot be resumed nor its actions started. The worktree is removed after the last command succeeds.
+- When a command fails or times out, or the daemon restarts during teardown, the worktree and the job stay. The card shows **Teardown failed** with the step and its output: **Run teardown again** runs every command again, so write commands that are safe to run twice.
+- **Remove without teardown…** on the same card, or `xherd remove-worktree <job> --skip-teardown`, removes the worktree anyway, also while a command is running (it is stopped). What teardown would have removed stays.
+- When teardown succeeded or was skipped but the worktree could not be removed, removing it again does not run teardown. Resume the job to set it up again.
+- If the worktree folder is already gone, teardown does not run and the job page says so.
+- Resuming a cancelled job after teardown ran, or partly ran, with its worktree still there, runs setup again.
+
+### One database per job
+
+One Postgres server that you run, with a database for each job named after `XHERD_JOB_ID` (26 letters and digits, so the name is valid as it is). In the profile, as **Setup commands**:
+
+```sh
+psql -h localhost -U postgres -d postgres -tAc "select 1 from pg_database where datname='app_$XHERD_JOB_ID'" | grep -q 1 || createdb -h localhost -U postgres "app_$XHERD_JOB_ID"
+echo "DATABASE_URL=postgres://postgres@localhost:5432/app_$XHERD_JOB_ID" > .env.local
+```
+
+and as **Teardown commands**:
+
+```sh
+dropdb -h localhost -U postgres --if-exists "app_$XHERD_JOB_ID"
+```
+
+- All are safe to run twice: the database is created only when missing and dropped only when present.
+- Adapt the host, user and `DATABASE_URL` to your server. `psql`, `createdb` and `dropdb` must be installed where xherd runs the commands; in Docker, `localhost` is the container, not your machine. Do not put a password in a command: use the `~/.pgpass` file of the user that runs the jobs.
+- Write the URL to a file git ignores (here `.env.local`), so it is never committed.
+- `dropdb` fails while something is still connected. Stop it and run teardown again, or add `--force` (Postgres 13 or later) to drop it anyway.
 
 ## MCP tools
 
@@ -433,7 +466,7 @@ There are three actions:
 - **Delete old jobs…** deletes every job that ended more than N days ago (90 unless you change it): its worktree, record, approvals, chat and action logs. The branch, the work log and budgets stay, but the job leaves the Time page's per-ticket delivery figures.
 - **Delete folders…** deletes the folders no job points to.
 
-Each opens a dialog with the number of jobs or folders, the space freed and what is lost. A removed worktree takes the files git ignores and the spec documents with it. Jobs with unsaved work (uncommitted or untracked files, or git could not tell) are named and skipped unless you tick **Include them**. None of this can be undone.
+Each opens a dialog with the number of jobs or folders, the space freed and what is lost. A removed worktree takes the files git ignores and the spec documents with it. [Teardown commands](#teardown) run before each worktree is removed, and the cleanup waits for them; when they fail, that item is listed as failed, the worktree and the job stay, and the cleanup goes on. Jobs with unsaved work (uncommitted or untracked files, or git could not tell) are named and skipped unless you tick **Include them**. None of this can be undone.
 
 The cleanup runs in the background, one item at a time; the page shows how many are done, measures again at the end and lists what failed and why. Nothing is cleaned up automatically. To remove the worktree of one job only, use *Remove worktree…* on its page.
 
@@ -454,7 +487,7 @@ In Docker, prefix these with `docker exec -u xherd-daemon xherd` (for example `d
 | `xherd actions <job>`, `xherd run <job> <action> [--approve]`, `xherd stop <job> <action>` | List, run and stop a job's actions |
 | `xherd upload <job> FILE…`, `xherd download <job> PATH [-o FILE]` | Send files to a job, or fetch one from its worktree |
 | `xherd talk <job> "<text>"` / `xherd finish <job>` | Ask a stopped job something, and end that session |
-| `xherd remove-worktree <job>` | Delete a done or cancelled job's worktree (the branch stays) |
+| `xherd remove-worktree <job>` | Delete a done or cancelled job's worktree (the branch stays), after its [teardown commands](#teardown); `--skip-teardown` leaves them out |
 | `xherd autonomy <job> <level>`, `xherd mode <job> <mode>`, `xherd model <job> <model>` | Autonomy, tool permissions and model |
 | `xherd backup create` | Archive of the jobs and their work |
 | `xherd security check` | Exposure overview: binding, user split, plugins, limits |

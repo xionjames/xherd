@@ -1199,9 +1199,14 @@ async fn cancel_can_remove_the_worktree_and_keeps_the_branch() {
     );
     // A second removal changes nothing.
     let again =
-        t.d.action("SC-7", UserAction::RemoveWorktree)
-            .await
-            .unwrap();
+        t.d.action(
+            "SC-7",
+            UserAction::RemoveWorktree {
+                skip_teardown: false,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(again.worktree_removed_at, a.worktree_removed_at);
 }
 
@@ -1211,9 +1216,14 @@ async fn remove_worktree_only_once_the_agent_is_finished() {
     let a = t.d.new_job(req(&t, "SC-8")).await.unwrap();
     let wt = std::path::PathBuf::from(a.workdir.clone().unwrap());
     let err =
-        t.d.action("SC-8", UserAction::RemoveWorktree)
-            .await
-            .unwrap_err();
+        t.d.action(
+            "SC-8",
+            UserAction::RemoveWorktree {
+                skip_teardown: false,
+            },
+        )
+        .await
+        .unwrap_err();
     assert_eq!(err.code, "not_allowed");
     assert!(wt.is_dir());
     t.d.action(
@@ -1228,9 +1238,14 @@ async fn remove_worktree_only_once_the_agent_is_finished() {
     // Deleted by hand: the removal prunes git's record of it.
     std::fs::remove_dir_all(&wt).unwrap();
     let a =
-        t.d.action("SC-8", UserAction::RemoveWorktree)
-            .await
-            .unwrap();
+        t.d.action(
+            "SC-8",
+            UserAction::RemoveWorktree {
+                skip_teardown: false,
+            },
+        )
+        .await
+        .unwrap();
     assert!(a.worktree_removed_at.is_some());
     let list = git(t.repo.path(), &["worktree", "list", "--porcelain"]);
     assert!(!String::from_utf8_lossy(&list.stdout).contains(wt.to_string_lossy().as_ref()));
