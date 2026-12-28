@@ -51,6 +51,8 @@ pub enum SupMsg {
     AgentLimit(String, Option<usize>),
     /// Retire a job's actor and drop its entry, before the job is deleted (S1).
     Forget(String, oneshot::Sender<Result<(), ActionError>>),
+    /// Wait for a job's worktree removal to end (#362).
+    Removal(String, oneshot::Sender<Result<(), ActionError>>),
 }
 
 #[derive(Clone)]
@@ -141,6 +143,16 @@ impl SupervisorHandle {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(SupMsg::Forget(id.to_string(), tx))
+            .map_err(|_| gone())?;
+        rx.await.map_err(|_| gone())?
+    }
+
+    /// Wait until the teardown and removal of a job's worktree have ended
+    /// (#362, R5).
+    pub async fn removal(&self, id: &str) -> Result<(), ActionError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SupMsg::Removal(id.to_string(), tx))
             .map_err(|_| gone())?;
         rx.await.map_err(|_| gone())?
     }
@@ -382,6 +394,17 @@ impl Supervisor {
                         }
                         let _ = reply.send(res);
                     });
+                }
+                None => {
+                    let _ = reply.send(Err(ActionError {
+                        code: "unknown_job",
+                        message: format!("no job {id:?}"),
+                    }));
+                }
+            },
+            SupMsg::Removal(id, reply) => match self.agents.get(&id) {
+                Some(e) => {
+                    let _ = e.tx.send(Msg::Removal(reply));
                 }
                 None => {
                     let _ = reply.send(Err(ActionError {

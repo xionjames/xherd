@@ -62,6 +62,9 @@ pub enum Msg {
     /// worktree is gone; on `Ok` the actor has revoked its tokens and stops,
     /// so it never saves the job again.
     Retire(oneshot::Sender<Result<(), ActionError>>),
+    /// After a `RemoveWorktree`: answered once its teardown and the removal
+    /// have ended (#362, R5), at once when none runs.
+    Removal(oneshot::Sender<Result<(), ActionError>>),
 }
 
 /// What an ACP session tells the chat.
@@ -979,6 +982,7 @@ pub fn spawn(agent: Job, env: Env) -> AgentTx {
         teardown_steps: VecDeque::new(),
         teardown_run: 0,
         teardown_task: None,
+        removal_waiters: Vec::new(),
     };
     tokio::spawn(actor.run(rx));
     tx
@@ -1073,6 +1077,8 @@ struct Actor {
     teardown_steps: VecDeque<String>,
     teardown_run: u64,
     teardown_task: Option<tokio::task::JoinHandle<()>>,
+    /// Waiting for the teardown to end (`Msg::Removal`).
+    removal_waiters: Vec<oneshot::Sender<Result<(), ActionError>>>,
 }
 
 /// Most permission requests that wait at once for one job (R19).
@@ -1177,8 +1183,40 @@ impl Actor {
                         return;
                     }
                 }
+                Msg::Removal(reply) => self.removal_waiters.push(reply),
             }
+            // Whatever ended the teardown: its last step, a failure or a skip.
+            self.answer_removal_waiters();
         }
+    }
+
+    fn answer_removal_waiters(&mut self) {
+        if self.tearing_down() {
+            return;
+        }
+        for reply in std::mem::take(&mut self.removal_waiters) {
+            let _ = reply.send(self.removal_outcome());
+        }
+    }
+
+    fn removal_outcome(&self) -> Result<(), ActionError> {
+        if self.job.worktree_removed_at.is_some() {
+            return Ok(());
+        }
+        let name = &self.job.name;
+        Err(match &self.job.teardown {
+            Some(s) if s.state == SetupState::Failed => refuse(
+                "teardown_failed",
+                format!("{name}: teardown failed, the worktree is kept"),
+            ),
+            Some(Setup {
+                output: Some(e), ..
+            }) => refuse("git", e.clone()),
+            _ => refuse(
+                "not_allowed",
+                format!("{name}: the worktree was not removed"),
+            ),
+        })
     }
 
     fn ctx(&self) -> JobCtx {

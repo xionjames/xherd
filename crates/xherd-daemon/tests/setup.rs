@@ -10,6 +10,7 @@ use xherd_core::paths::Paths;
 use xherd_core::profile::Profile;
 use xherd_core::xap::{XapCall, XapCmd};
 use xherd_core::{Job, Status};
+use xherd_daemon::storage::{CleanupRequest, ItemState};
 use xherd_daemon::*;
 
 struct T {
@@ -787,4 +788,100 @@ async fn a_restart_fails_the_interrupted_teardown() {
     );
     // Ends the first daemon's command.
     t.d.action(&job.name, remove(true)).await.unwrap();
+}
+
+/// The items of a cleanup once the run is over.
+async fn cleaned(t: &T, req: CleanupRequest) -> Vec<(ItemState, Option<&'static str>)> {
+    t.d.start_cleanup(req).await.unwrap();
+    for _ in 0..500 {
+        let run = t.d.cleanup_status().unwrap();
+        if run.finished_at.is_some() {
+            return run.items.into_iter().map(|i| (i.state, i.code)).collect();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the cleanup never finished");
+}
+
+async fn cancel(t: &T, job: &Job) {
+    let keep = UserAction::Cancel {
+        remove_worktree: false,
+    };
+    t.d.action(&job.name, keep).await.unwrap();
+}
+
+#[tokio::test]
+async fn cleanup_waits_for_teardown_and_goes_on_after_a_failure() {
+    let t = daemon().await;
+    let command = "sleep 0.2; [ \"$XHERD_JOB_ID\" != \"$(cat .fail 2>/dev/null)\" ]";
+    let (_, bad) = torn(&t, "c-1", &[command]).await;
+    let good = new_job(&t, "c-2").await;
+    let good = wait(&t, &good.name, "started", |j| j.session_since.is_some()).await;
+    std::fs::write(worktree(&bad).join(".fail"), &bad.id).unwrap();
+    cancel(&t, &bad).await;
+    cancel(&t, &good).await;
+
+    let items = cleaned(
+        &t,
+        CleanupRequest {
+            worktrees: vec![bad.id.clone(), good.id.clone()],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        items,
+        [
+            (ItemState::Failed, Some("teardown_failed")),
+            (ItemState::Done, None)
+        ]
+    );
+    assert!(worktree(&bad).exists());
+    assert!(!worktree(&good).exists());
+}
+
+#[tokio::test]
+async fn a_job_is_deleted_only_after_its_teardown_succeeds() {
+    let t = daemon().await;
+    let out = t.home.path().join("out");
+    let ok = t.home.path().join("ok");
+    let command = format!(
+        "sleep 0.2; [ -e '{}' ] && echo ran >> '{}'",
+        ok.display(),
+        out.display()
+    );
+    let (_, job) = torn(&t, "d-1", &[&command]).await;
+    cancel(&t, &job).await;
+
+    let e = t.d.delete_job(&job.id).await.unwrap_err();
+    assert_eq!(e.code, "teardown_failed");
+    let kept = t.d.action(&job.name, UserAction::Get).await.unwrap();
+    assert_eq!(teardown_state(&kept), Some(SetupState::Failed));
+    assert!(worktree(&job).exists());
+
+    std::fs::write(&ok, "").unwrap();
+    t.d.delete_job(&job.id).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "ran\n");
+    assert!(!worktree(&job).exists());
+    let e = t.d.action(&job.id, UserAction::Get).await.unwrap_err();
+    assert_eq!(e.code, "unknown_job");
+}
+
+#[tokio::test]
+async fn skipping_lets_a_waiting_cleanup_finish() {
+    let t = daemon().await;
+    let file = t.home.path().join("pid");
+    let command = format!("sleep 60 & echo $! > '{}'; wait", file.display());
+    let (_, job) = torn(&t, "c-3", &[&command]).await;
+    cancel(&t, &job).await;
+    let req = CleanupRequest {
+        delete: vec![job.id.clone()],
+        ..Default::default()
+    };
+    let (items, ()) = tokio::join!(cleaned(&t, req), async {
+        let pid = pid_in(&file).await;
+        t.d.action(&job.name, remove(true)).await.unwrap();
+        gone(&pid).await;
+    });
+    assert_eq!(items, [(ItemState::Done, None)]);
 }
