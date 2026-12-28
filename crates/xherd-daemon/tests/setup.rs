@@ -208,6 +208,7 @@ async fn a_failed_command_stops_the_job_and_retry_reads_the_profile_again() {
         ],
     )
     .await;
+    let mut changes = t.d.hub.subscribe();
     let job = new_job(&t, "s-2").await;
     let job = wait(&t, &job.name, "failed", |j| j.status == Status::Error).await;
     let setup = job.setup.clone().unwrap();
@@ -225,6 +226,13 @@ async fn a_failed_command_stops_the_job_and_retry_reads_the_profile_again() {
     let payload = failed.1.unwrap();
     assert_eq!(payload["why"], "exit 3");
     assert!(payload.get("output").is_none());
+    // The command may hold a token: the notice only numbers the step.
+    let notice = loop {
+        if let support::Change::Notify { text, .. } = changes.recv().await.unwrap() {
+            break text;
+        }
+    };
+    assert_eq!(notice, "s-2: setup failed at step 1 of 2 (exit 3)");
 
     let id = p.id.clone();
     p.setup = vec!["echo ok >> ran".into()];

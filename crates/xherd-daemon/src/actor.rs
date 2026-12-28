@@ -5387,10 +5387,10 @@ impl Actor {
             Some(json!({"step": step, "why": f.why})),
         )
         .await;
-        let at = if step.is_empty() {
-            String::new()
-        } else {
-            format!(" at `{step}`")
+        // By number: a command may hold a token, and notices leave the machine.
+        let at = match self.job.setup.as_ref() {
+            Some(s) if s.index > 0 => format!(" at step {} of {}", s.index, s.total),
+            _ => String::new(),
         };
         self.notify(
             "error",
