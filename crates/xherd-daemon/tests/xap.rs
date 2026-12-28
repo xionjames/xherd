@@ -3723,21 +3723,33 @@ async fn ask_never_approves_by_itself() {
 async fn important_approves_a_routine_gate_and_records_it() {
     let t = setup().await;
     act(&t, level("important")).await.unwrap();
-    open_stop(&t, "c1", "design", "design.md", 1).await;
+    open_stop(&t, "c1", "tasks", "tasks.md", 1).await;
 
     let a = get(&t).await;
     assert!(a.gate.is_none());
     assert_eq!((a.status, a.auto_in_row), (Status::Running, 1));
-    assert_eq!(a.next_prompt.as_deref(), Some("/xherd:tasks"));
+    assert_eq!(a.next_prompt.as_deref(), Some("/xherd:next"));
     let lines = ledger_lines(&t);
     assert_eq!(lines.len(), 1);
     assert_eq!(
         (lines[0]["actor"].as_str(), lines[0]["auto"].as_bool()),
         (Some("auto"), Some(true))
     );
-    assert!(lines[0]["reason"].as_str().unwrap().contains("design"));
+    assert!(lines[0]["reason"].as_str().unwrap().contains("tasks"));
     let events = t.d.store.events(&t.a.id, 50).await.unwrap();
     assert!(events.iter().any(|e| e.kind == "approval"));
+}
+
+/// #361: design is critical, so `important` waits for the user there.
+#[tokio::test]
+async fn important_waits_at_the_design_gate() {
+    let t = setup().await;
+    act(&t, level("important")).await.unwrap();
+    open_stop(&t, "c1", "design", "design.md", 1).await;
+    let a = get(&t).await;
+    assert!(a.gate.is_some() && a.status == Status::WaitingInput);
+    assert!(!a.auto_approve_pending);
+    assert!(ledger_lines(&t).is_empty());
 }
 
 /// Writes the gate document and opens the gate, without a stop.
@@ -3760,12 +3772,12 @@ async fn auto_approve_pending_marks_a_gate_autonomy_will_approve() {
     let t = setup().await;
     act(&t, level("important")).await.unwrap();
     session_start(&t, 1).await;
-    let a = open_running(&t, "c1", "design", "design.md", json!({})).await;
+    let a = open_running(&t, "c1", "tasks", "tasks.md", json!({})).await;
     assert_eq!(a.status, Status::Running);
     assert!(a.gate.is_some());
     assert!(
         a.auto_approve_pending,
-        "important approves design at the stop"
+        "important approves tasks at the stop"
     );
 
     stop(&t, 2).await;
@@ -3825,10 +3837,10 @@ async fn auto_approve_pending_is_off_for_a_held_gate_or_level_ask() {
 async fn auto_approve_pending_is_off_once_the_run_limit_is_reached() {
     let t = setup_config(json!({"freshSessions": true, "maxAutoApprovalsInRow": 1})).await;
     act(&t, level("important")).await.unwrap();
-    open_stop(&t, "c1", "design", "design.md", 1).await;
+    open_stop(&t, "c1", "tasks", "tasks.md", 1).await;
     assert_eq!(get(&t).await.auto_in_row, 1);
     session_start(&t, 2).await;
-    let a = open_running(&t, "c2", "tasks", "tasks.md", json!({})).await;
+    let a = open_running(&t, "c2", "review", "review.md", json!({})).await;
     assert!(a.gate.is_some() && !a.auto_approve_pending);
 }
 
@@ -3933,13 +3945,13 @@ async fn a_clean_commit_is_approved_and_committed_by_xherd() {
 async fn the_run_limit_holds_the_next_gate_and_a_human_approval_resets_it() {
     let t = setup_config(json!({"freshSessions": true, "maxAutoApprovalsInRow": 1})).await;
     act(&t, level("important")).await.unwrap();
-    open_stop(&t, "c1", "design", "design.md", 1).await;
+    open_stop(&t, "c1", "tasks", "tasks.md", 1).await;
     assert_eq!(get(&t).await.auto_in_row, 1);
 
-    open_stop(&t, "c2", "tasks", "tasks.md", 2).await;
+    open_stop(&t, "c2", "review", "review.md", 2).await;
     let a = get(&t).await;
     let Some(Gate::Docs { needs_human, .. }) = &a.gate else {
-        panic!("tasks gate should wait")
+        panic!("review gate should wait")
     };
     assert!(
         needs_human
@@ -4011,7 +4023,7 @@ async fn an_auto_approved_gate_sends_no_notice() {
     let t = setup().await;
     act(&t, level("important")).await.unwrap();
     let mut rx = t.d.hub.subscribe();
-    open_stop(&t, "c1", "design", "design.md", 1).await;
+    open_stop(&t, "c1", "tasks", "tasks.md", 1).await;
     assert!(get(&t).await.gate.is_none(), "approved at the stop");
     let mut kinds = Vec::new();
     while let Ok(c) = rx.try_recv() {
@@ -4027,13 +4039,13 @@ async fn the_run_limit_sends_one_gate_notice_with_its_reason() {
     let t = setup_config(json!({"freshSessions": true, "maxAutoApprovalsInRow": 1})).await;
     act(&t, level("important")).await.unwrap();
     let mut rx = t.d.hub.subscribe();
-    open_stop(&t, "c1", "design", "design.md", 1).await;
+    open_stop(&t, "c1", "tasks", "tasks.md", 1).await;
     assert!(notices(&mut rx, "gate").is_empty(), "auto-approved");
 
-    open_stop(&t, "c2", "tasks", "tasks.md", 2).await;
+    open_stop(&t, "c2", "review", "review.md", 2).await;
     let said = notices(&mut rx, "gate");
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].contains("tasks waits for you: "), "{said:?}");
+    assert!(said[0].contains("review waits for you: "), "{said:?}");
     assert!(said[0].contains("maxAutoApprovalsInRow"), "{said:?}");
 }
 
@@ -4041,7 +4053,7 @@ async fn the_run_limit_sends_one_gate_notice_with_its_reason() {
 async fn changing_the_level_rewrites_instructions_and_approves_a_waiting_gate() {
     let t = setup().await;
     let md = t.wt.path().join(".xherd/instructions.md");
-    open_stop(&t, "c1", "design", "design.md", 1).await;
+    open_stop(&t, "c1", "tasks", "tasks.md", 1).await;
     assert!(get(&t).await.gate.is_some());
 
     act(&t, level("important")).await.unwrap();
@@ -4083,15 +4095,15 @@ async fn a_gate_the_agent_did_not_declare_is_never_auto_approved() {
 async fn auto_approvals_are_listed_for_review() {
     let t = setup().await;
     act(&t, level("important")).await.unwrap();
-    open_stop(&t, "c1", "design", "design.md", 1).await;
+    open_stop(&t, "c1", "tasks", "tasks.md", 1).await;
     let list = t.d.store.auto_approvals(10).await.unwrap();
     assert_eq!(list.len(), 1);
     let p = list[0].payload.as_ref().unwrap();
-    assert_eq!(p["gate"], "design");
+    assert_eq!(p["gate"], "tasks");
     assert!(p["reason"].as_str().unwrap().contains("autonomy important"));
     // A human approval is not listed.
     act(&t, level("ask")).await.unwrap();
-    open_stop(&t, "c2", "tasks", "tasks.md", 2).await;
+    open_stop(&t, "c2", "design", "design.md", 2).await;
     act(&t, approve(None)).await.unwrap();
     assert_eq!(t.d.store.auto_approvals(10).await.unwrap().len(), 1);
 }
