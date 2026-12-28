@@ -38,6 +38,7 @@ The aim is a first job that works for someone new, and formats that stay stable.
 - [ ] Worktree setup: copy untracked files and run setup commands (R-005a, R-654, [#340](https://github.com/xionjames/xherd/issues/340)), teardown commands when the worktree is removed, and a documented recipe for one database per job ([#362](https://github.com/xionjames/xherd/issues/362))
 - [ ] Gates that ask only where it helps: new installs default to `important` instead of `ask`, and the design gate waits for you under `important` ([#361](https://github.com/xionjames/xherd/issues/361))
 - [ ] Codex end to end with a model ([#356](https://github.com/xionjames/xherd/issues/356)) and OpenRouter as a model provider ([#357](https://github.com/xionjames/xherd/issues/357)); every runtime and provider not yet run for real is labelled experimental in the UI and the docs ([#363](https://github.com/xionjames/xherd/issues/363))
+- [ ] A simpler first job: New job starts with the work to do, the job page puts what you review first, and "job" and "agent" each mean one thing ([#374](https://github.com/xionjames/xherd/issues/374))
 
 **2. First users and daily use**
 
@@ -47,6 +48,7 @@ The aim is a first job that works for someone new, and formats that stay stable.
 - [ ] Run the job's branch from the review gate in one click, and a Ports panel ([#366](https://github.com/xionjames/xherd/issues/366))
 - [ ] Ticket text given to jobs, wrapped as untrusted text ([#367](https://github.com/xionjames/xherd/issues/367)); a Linear tracker plugin ([#368](https://github.com/xionjames/xherd/issues/368))
 - [ ] Linked jobs: jobs in several repositories that share a ticket and a spec; settle the data model before the formats are frozen ([#369](https://github.com/xionjames/xherd/issues/369))
+- [ ] Fewer places to look: fewer job tabs, a shorter top bar, grouped Settings; what the first users struggle with decides how far ([#375](https://github.com/xionjames/xherd/issues/375))
 
 **3. Before the tag**
 
