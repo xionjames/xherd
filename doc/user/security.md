@@ -43,6 +43,13 @@ Whatever runs `xherd` as your user has your rights, approvals included: a coding
 - Automatic approvals are recorded with `auto` and listed in the Inbox under *Approved by xherd*. A gate that xherd inferred (the job stopped without declaring it) always waits for a human, and so do gates in `critical`/`human-only` classes and the pull-request review stage.
 - Jobs cannot approve. Their tokens carry only the `hooks`, `xap` and `credential` scopes.
 
+## Worktree setup
+
+- A repo profile's `copy` puts files such as `.env` into the job's worktree. **The coding agent, and the model behind it, can read them**, and so can the job's servers and commands. Copy development and test credentials only, never production ones.
+- Only listed entries are copied, as the agents' user, from the repository the worktree is made from. Tracked files are never overwritten, and a symlink that leads out of the source or the worktree is refused. Copied files are hidden from git in that worktree and a commit proposal that names one is refused; this does not stop an agent from force-adding one itself.
+- `setup` commands come only from the profile, never from the repository, the agent or a profile drafted from a job. Saving or importing a profile approves them: they then run without asking for every new job, including jobs a paired device creates. Read an imported profile's commands first. They run as the agents' user without the job token.
+- A failed command's output is shown on the job page, paired devices included. Only values stored in `secrets.json` are redacted, so a command that prints a copied file shows it.
+
 ## Runtime binaries
 
 - In the container the coding-agent CLIs (Claude Code, opencode, Codex, Pi) are downloaded by the daemon, not baked into the image. Each plugin pins a version and a sha256 per architecture; a download whose digest differs is refused.

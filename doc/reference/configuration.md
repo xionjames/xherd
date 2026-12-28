@@ -81,11 +81,13 @@ Settings → Repo profiles (stored in the database, not `config.json`; `GET/POST
 | `testCommand` | One shell command (one line) run in the worktree at each commit proposal; if it fails or times out, the commit is held for a human (only the exit status is shown) |
 | `lintCommand` | Like `testCommand`, run before it (a linter or formatter check); leave both empty to run nothing |
 | `instructions` | Added to the job's `instructions.md` |
+| `copy` | Up to 50 files or folders, paths relative to the repository root (no globs), copied from the source checkout into each new worktree before the agent starts. A folder brings its untracked files only. A tracked file is never copied or overwritten, and a missing entry is skipped; the job shows a warning for each. An absolute path, `..`, `.git` or `.xherd` is refused when the profile is saved or imported; a symlink leading out of the repository fails the setup. See [Worktree setup](../user/guide.md#worktree-setup) |
+| `setup` | Up to 10 shell commands (one line each, at most 500 characters), run in order in each new worktree after `copy`, as the agents' user, with the job's toolchain and `XHERD_PORT_BASE` and without the job token. Each has 30 minutes. The agent starts only after all succeed |
 | `actions` | Up to 20 saved [actions](../user/guide.md#actions) (`id`, `label`, `kind`, `run`, `cwd`, `description`). A new job copies them as already approved and lists them in `instructions.md`. The profile form's *Actions* group edits them; saving replaces the whole list. Export and import carry them |
 | `mcpTools` | Exact `mcp__<server>__<tool>` names (at most 100; no wildcard) that jobs in these repositories may use without asking, added to the running agent's own list. Written only in `edits` and `auto` mode and only for a runtime whose manifest has `data.terminal.mcpAllow` (`claude-code`); read at each session start. See [MCP tools](../user/guide.md#mcp-tools) |
 | `stagingBranch` | Stored; no flow uses it yet |
 
-Changes apply to running jobs at once, except `instructions`, which is written at a job's creation and when its autonomy changes. Deleting a profile sends its jobs back to the global settings.
+Changes apply to running jobs at once, except `instructions`, which is written at a job's creation and when its autonomy changes, and `copy` and `setup`: they run only for jobs created while the profile matched, each attempt reads them as they are then, and a worktree already set up is not set up again. Deleting a profile sends its jobs back to the global settings.
 
 ## What the UI can change
 
