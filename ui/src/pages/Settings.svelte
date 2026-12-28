@@ -96,6 +96,8 @@
     try {
       setup.config = await put<ConfigView>('/config', body);
       fill(setup.config);
+      // The daemon does not announce config changes, and New job and Welcome read the state.
+      await reload();
     } catch (e) {
       showError('Could not save settings', e);
     } finally {
