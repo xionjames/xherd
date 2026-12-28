@@ -335,7 +335,9 @@
     if (f.name) body.name = f.name;
     if (ticketIn) body.ticket = ticketIn;
     if (f.prompt.trim()) body.prompt = f.prompt.trim();
-    if (own && sentAutonomy) body.autonomy = sentAutonomy;
+    // An override replaces each stage agent's autonomy, so it sends what the form shows.
+    if (staged && override) body.autonomy = shownAutonomy;
+    else if (own && sentAutonomy) body.autonomy = sentAutonomy;
     const ov = stageOverrides(stagePick);
     if (Object.keys(ov).length) (body as Record<string, unknown>).agents = ov;
     if (own && f.mode) body.permissionMode = f.mode;
