@@ -735,13 +735,29 @@ Tick an item when it is done (tests green on its branch). The per-feature detail
   - [x] Job names and tickets, Ask and Finish, worktree removal
   - [x] Job actions and action discovery (§5.1, R-609…R-613), file drop and paste (§5.2, R-708), job port proxy (§8.5, R-614), keyboard shortcuts
   - [x] Phones (R-672): remote access behind a proxy, device pairing, installable app, Web Push, a phone as remote control
-  - [ ] Scheduled backups and destination command (R-1402), restore inside the container, encrypted secrets
+  - [ ] Worktree setup: untracked-file copy (R-005a), `setup:` commands (R-654), teardown commands, a recipe for one database per job (#340, #362)
+  - [ ] Gate defaults: `important` as the default autonomy, design moved to class `critical` (changes the spec §6.3 table; update it in the same change; #361)
+  - [ ] Codex (#356) and OpenRouter (#357) run for real; unverified runtimes and providers labelled experimental (#363)
+  - [ ] UI: simpler New job and job page, "job" and "agent" used consistently (#374)
+  - [ ] First users: five outside users to a first approved commit (#364); templates (#40), repository topics and homepage; decide again on an install script (#354)
+  - [ ] A middle flow: one plan gate (spec, design, tasks), then implement, review, ship (#365)
+  - [ ] Run the job's branch from the review gate, and a Ports panel (on job actions and the port proxy, R-609…R-614; #366)
+  - [ ] Ticket text given to jobs through `untrusted::wrap` (R-1201, #367); Linear tracker plugin (#368)
+  - [ ] Linked jobs across repositories (shared ticket and spec): data model settled before the formats are frozen; no job controls another (spec D-17; #369)
+  - [ ] UI: fewer job tabs, a shorter top bar, grouped Settings (#375)
+  - [ ] Network allowlist for the container (#370)
+  - [ ] Restore inside the container (R-1403, #351)
+  - [ ] Compatibility promise: versioned CLI, XAP, config, HTTP API, plugin and pack formats (#371)
+  - [ ] Token savings of fresh sessions (D23) measured (#372)
   - [x] Docker smoke test and upgrade test from the previous minor, in CI (the Docker tests of R-1314 only; plugin and pack conformance are not part of them)
-  - [ ] Signatures, SBOMs (R-1313)
+  - [ ] Signatures, SBOMs (R-1313, #353)
 - [ ] **v1.x**
+  - [ ] `xherd mcp`
+  - [ ] Scheduled backups and destination command (R-1402, #350), encrypted secrets in backups (R-1401, #352)
+  - [ ] Repo secrets for actions (#345, #346)
   - [ ] Stage hooks (R-401…R-404): `pre.<role>`, `post.<role>`, `gate.<role>`, `pr.opened`, `pr.merged`, `job.created`
   - [x] Repo profiles, pre-approved MCP tools
-  - [ ] Profile fields: commands, untracked-file copy (R-005a), `toolchain:`/`setup:` (R-654), runtime/model per step, plugin setting overrides, stage hooks, spec folder mode, colour, default flow/pack, ticket prefix, tool permissions, daily budget and cost estimate
+  - [ ] Profile fields: commands, `toolchain:` (R-654), runtime/model per step, plugin setting overrides, stage hooks, spec folder mode, colour, default flow/pack, ticket prefix, tool permissions, daily budget and cost estimate
   - [x] opencode, Codex and Pi runtimes; runtime fallback at a usage limit (R-048)
   - [x] To review, Work log, token usage page, Board, TODOs and condition checks
   - [x] `bugfix` and `quick` flows, flow triage
