@@ -680,6 +680,9 @@ impl Daemon {
         a.model = model;
         a.provider = provider;
         a.profile = profile.as_ref().map(|p| p.id.clone());
+        // #340: what the profile lists is copied and run before the first
+        // session, read from the profile then.
+        a.setup = profile.as_ref().map(|_| Default::default());
         // R19: a snapshot of the profile's actions, approved; later edits of
         // the profile do not change this job.
         if let Some(p) = profile.as_ref() {
@@ -886,6 +889,25 @@ impl Daemon {
         self.write_hook_files(&git, a, &workdir, &rt, pack, rt_name)
             .await?;
         Ok(())
+    }
+
+    /// The job's push guard and hook files again, after a setup copy (#340)
+    /// that may have brought a runtime's settings file over them.
+    pub(crate) async fn rewrite_hook_files(&self, a: &Job) -> Result<(), ActionError> {
+        let workdir = PathBuf::from(
+            a.workdir
+                .as_deref()
+                .ok_or_else(|| refuse("io", format!("agent {} has no worktree", a.name)))?,
+        );
+        let rt_name = a
+            .runtime
+            .as_deref()
+            .unwrap_or(xherd_flow::approve::DEFAULT_RUNTIME);
+        let rt = self.runtime_terminal(rt_name)?;
+        let pack = a.pack.as_deref().and_then(|p| self.packs.get(p));
+        self.write_hook_files(&Git::new("git"), a, &workdir, &rt, pack, rt_name)
+            .await
+            .map(drop)
     }
 
     /// The pre-push guard and the runtime's hook file, written only when

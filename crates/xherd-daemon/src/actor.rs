@@ -3,7 +3,7 @@
 //! and publishes. Slow work runs in spawned tasks and comes back as `WorkDone`
 //! tagged with the agent's generation; stale results are dropped.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, oneshot};
 use xherd_core::chat::{AnsweredFrom, PermOption};
 use xherd_core::config::Config;
 use xherd_core::domain::{Commit, CommitStatus, Gate, TaskStatus};
+use xherd_core::job::{Setup, SetupState};
 use xherd_core::report::{Effect, Origin, Outcome, Report, ReportEvent, apply_report};
 use xherd_core::status::next_status;
 use xherd_core::xap::{Refusal, XapCall, XapCmd, refuse as refusal};
@@ -24,6 +25,7 @@ use xherd_store::{Event, Store};
 use xherd_term::ScreenRules;
 
 use crate::driver::{Driver, JobCtx};
+use crate::setup;
 use crate::support::{
     Change, Clock, Hub, SCOPE_CREDENTIAL, SCOPE_HOOKS, SCOPE_XAP, TOKEN_AGENT, TOKEN_JOB,
     mint_token,
@@ -360,14 +362,20 @@ pub enum WorkResult {
     ActionGone {
         id: String,
     },
+    /// A setup step ended (#340): its warnings, or why it failed. `run`
+    /// tells which step: a result of an earlier one is dropped.
+    Setup {
+        run: u64,
+        result: Result<Vec<String>, setup::Failure>,
+    },
 }
 
 impl WorkResult {
     /// Results that stay valid when the agent's generation moved on: results
     /// about actions (hand-on, resume), since an action outlives the session,
-    /// the branch check (R4), which the stop that starts it often ends, and
-    /// the transcript read (R4): its offset is checked against the follower,
-    /// not the generation.
+    /// the branch check (R4), which the stop that starts it often ends, the
+    /// transcript read (R4): its offset is checked against the follower, not
+    /// the generation, and a setup step, checked against `setup_run`.
     fn outlives_generation(&self) -> bool {
         matches!(
             self,
@@ -377,6 +385,7 @@ impl WorkResult {
                 | WorkResult::BranchCommits { .. }
                 | WorkResult::ChatRead { .. }
                 | WorkResult::PermissionTimeout { .. }
+                | WorkResult::Setup { .. }
         )
     }
 }
@@ -875,6 +884,8 @@ pub struct LimitSwitchReady {
 pub struct Env {
     /// Where `limit_screen_seen` asks the daemon to ready a fallback runtime.
     pub limit_switch: mpsc::UnboundedSender<LimitSwitchReq>,
+    /// Asks the daemon to write a job's hook files after a setup copy.
+    pub hook_files: mpsc::UnboundedSender<setup::HookFilesReq>,
     /// Reads a provider connection's env at each spawn (R7).
     pub providers: crate::providers::ProviderEnv,
     pub store: Store,
@@ -952,6 +963,8 @@ pub fn spawn(agent: Job, env: Env) -> AgentTx {
         needs_terminal: false,
         permission_replies: BTreeMap::new(),
         question_from: BTreeMap::new(),
+        setup_steps: VecDeque::new(),
+        setup_run: 0,
     };
     tokio::spawn(actor.run(rx));
     tx
@@ -1034,6 +1047,11 @@ struct Actor {
     /// Questions answered with keys, by id: the option's label and where the
     /// answer came from, until the question's tool result arrives (R22).
     question_from: BTreeMap<String, (String, AnsweredFrom)>,
+    /// Setup steps of this attempt still to run (#340), as the profile was
+    /// when it began.
+    setup_steps: VecDeque<setup::Step>,
+    /// The setup step that was started last.
+    setup_run: u64,
 }
 
 /// Most permission requests that wait at once for one job (R19).
@@ -5107,6 +5125,16 @@ impl Actor {
             ));
         }
         self.job.port_base = Some(port_base);
+        // R7: the agent starts only after setup.
+        if self.begin_setup().await {
+            self.commit(before).await;
+            return Ok(());
+        }
+        self.start_session(port_base, before).await
+    }
+
+    /// Launch the job's session and record how it went.
+    async fn start_session(&mut self, port_base: u16, before: Status) -> Result<(), ActionError> {
         let res = self.launch(port_base).await;
         if let Err(e) = &res {
             self.revoke_tokens().await;
@@ -5127,6 +5155,139 @@ impl Actor {
         }
         self.commit(before).await;
         res
+    }
+
+    /// Start the profile's copy and setup commands when the job still needs
+    /// them (#340, R7), from the profile as it is now (R8). False: nothing to
+    /// run, the session can start.
+    async fn begin_setup(&mut self) -> bool {
+        if self
+            .job
+            .setup
+            .as_ref()
+            .is_none_or(|s| s.state == SetupState::Done)
+        {
+            return false;
+        }
+        let (copy, commands) = self
+            .profile()
+            .await
+            .map(|p| (p.copy, p.setup))
+            .unwrap_or_default();
+        self.setup_steps = (!copy.is_empty())
+            .then_some(setup::Step::Copy(copy))
+            .into_iter()
+            .chain(commands.into_iter().map(setup::Step::Command))
+            .collect();
+        let total = self.setup_steps.len() as u32;
+        let state = if total == 0 {
+            SetupState::Done
+        } else {
+            SetupState::Running
+        };
+        self.job.setup = Some(Setup {
+            state,
+            total,
+            ..Setup::default()
+        });
+        if total == 0 {
+            return false;
+        }
+        self.log(None, "setup-started", Some(json!({"steps": total})))
+            .await;
+        self.next_setup_step().await;
+        true
+    }
+
+    /// Spawn the next setup step; it comes back as `WorkResult::Setup`.
+    async fn next_setup_step(&mut self) {
+        let Some(step) = self.setup_steps.pop_front() else {
+            return;
+        };
+        if let Some(s) = self.job.setup.as_mut() {
+            s.index += 1;
+            s.step = Some(step.name().to_string());
+        }
+        self.setup_run += 1;
+        let (run, tx, generation) = (self.setup_run, self.tx.clone(), self.job.generation);
+        let done = move |result| {
+            let _ = tx.send(Msg::WorkDone {
+                generation,
+                result: WorkResult::Setup { run, result },
+            });
+        };
+        match step {
+            setup::Step::Copy(entries) => {
+                let copy = setup::copy(
+                    self.env.settings.get().xherd_bin.clone(),
+                    entries,
+                    self.job.clone(),
+                    self.env.hook_files.clone(),
+                );
+                tokio::spawn(async move { done(copy.await) });
+            }
+            setup::Step::Command(line) => {
+                let argv = self
+                    .session_argv(vec!["sh".into(), "-c".into(), format!("exec 2>&1\n{line}")])
+                    .await;
+                // No job token: the commands are the user's, not the agent's.
+                let env = self.session_env(self.job.port_base.unwrap_or_default(), None);
+                let wd = PathBuf::from(self.job.workdir.clone().unwrap_or_default());
+                let command = setup::command(argv, env, wd, self.env.secrets.clone());
+                tokio::spawn(async move { done(command.await) });
+            }
+        }
+    }
+
+    /// A setup step ended: run the next, start the session after the last, or
+    /// stop the job with the failed step and its output (R8).
+    async fn setup_step_done(&mut self, run: u64, result: Result<Vec<String>, setup::Failure>) {
+        let before = self.job.status;
+        if run != self.setup_run || before != Status::Running {
+            return;
+        }
+        let Some(state) = self
+            .job
+            .setup
+            .as_mut()
+            .filter(|s| s.state == SetupState::Running)
+        else {
+            return;
+        };
+        match result {
+            Ok(warnings) => {
+                state.warnings.extend(warnings);
+                if !self.setup_steps.is_empty() {
+                    self.next_setup_step().await;
+                    self.commit(before).await;
+                    return;
+                }
+                state.state = SetupState::Done;
+                state.step = None;
+                self.log(None, "setup-done", None).await;
+                let port_base = self.job.port_base.unwrap_or_default();
+                // The failure is on the job and notified: nobody to answer.
+                let _ = self.start_session(port_base, before).await;
+            }
+            Err(f) => {
+                state.state = SetupState::Failed;
+                state.output = Some(f.output);
+                let step = state.step.clone().unwrap_or_default();
+                self.setup_steps.clear();
+                self.job.fire(Trigger::SessionLost, self.now());
+                self.log(
+                    None,
+                    "setup-failed",
+                    Some(json!({"step": step, "why": f.why})),
+                )
+                .await;
+                self.notify(
+                    "error",
+                    format!("{}: setup failed at `{step}` ({})", self.job.name, f.why),
+                );
+                self.commit(before).await;
+            }
+        }
     }
 
     async fn launch(&mut self, port_base: u16) -> Result<(), ActionError> {
@@ -7268,6 +7429,7 @@ impl Actor {
 
     async fn on_work(&mut self, w: WorkResult) {
         match w {
+            WorkResult::Setup { run, result } => self.setup_step_done(run, result).await,
             WorkResult::ActionEnded {
                 id,
                 exit,

@@ -44,6 +44,7 @@ pub mod runtime_install;
 pub mod scheduler;
 pub mod security;
 pub mod settings;
+pub mod setup;
 pub mod skills;
 pub mod storage;
 pub mod supervisor;
@@ -517,8 +518,11 @@ impl Daemon {
         let (config, secrets, plugins) = (Arc::new(config), Arc::new(secrets), Arc::new(plugins));
         let (limit_tx, mut limit_rx) =
             tokio::sync::mpsc::unbounded_channel::<actor::LimitSwitchReq>();
+        let (hooks_tx, mut hooks_rx) =
+            tokio::sync::mpsc::unbounded_channel::<setup::HookFilesReq>();
         let env = actor::Env {
             limit_switch: limit_tx,
+            hook_files: hooks_tx,
             providers: providers::ProviderEnv::new(
                 &paths,
                 &config,
@@ -649,6 +653,12 @@ impl Daemon {
         tokio::spawn(async move {
             while let Some(r) = limit_rx.recv().await {
                 let _ = r.reply.send(switcher.limit_switch(&r.job, &r.to).await);
+            }
+        });
+        let hooks = d.clone();
+        tokio::spawn(async move {
+            while let Some(r) = hooks_rx.recv().await {
+                let _ = r.reply.send(hooks.rewrite_hook_files(&r.job).await);
             }
         });
         if let Some(iv) = opts.scheduler {
