@@ -1,5 +1,57 @@
 import { describe, expect, it } from 'vitest';
-import { nameFromTicket, nextName, waits } from './newJob';
+import { changes, nameFromTicket, nextName, toolsAll, waits } from './newJob';
+
+describe('changes', () => {
+  const base = { pack: 'xherd', flow: 'auto', agent: '', base: '', own: true, runtime: '', driver: '', model: '', mode: '', stageAgents: 0, override: false };
+  it('is empty for what the form sends by default', () => {
+    expect(changes(base)).toEqual([]);
+    expect(changes({ ...base, model: '  ', base: ' ' })).toEqual([]);
+  });
+  it('names each setting that differs', () => {
+    expect(changes({ ...base, flow: 'feature', base: 'dev', runtime: 'codex', driver: 'acp', model: ' opus ', mode: 'auto', stageAgents: 1, override: true }))
+      .toEqual(['flow feature', 'base dev', 'runtime codex', 'driver acp', 'model opus', 'tools auto', 'stage agents', 'override for all stages']);
+  });
+  it('names no flow, the agent and another pack', () => {
+    expect(changes({ ...base, flow: 'none', agent: 'coder' })).toEqual(['no flow', 'agent coder']);
+    expect(changes({ ...base, pack: 'acme' })).toEqual(['flow acme / auto']);
+  });
+  it("leaves out what each stage's agent owns, which is not sent", () => {
+    expect(changes({ ...base, own: false, runtime: 'codex', driver: 'acp', model: 'opus', mode: 'all' })).toEqual([]);
+  });
+});
+
+describe('toolsAll', () => {
+  const base = { own: true, mode: '', settings: 'edits', runners: [undefined] };
+  const loose = { name: 'loose', permissionMode: 'all' as const };
+  const plain = { name: 'plain' };
+  it('is empty when nobody runs with all', () => {
+    expect(toolsAll(base)).toEqual([]);
+  });
+  it('reads the form first, over Settings and the agent', () => {
+    expect(toolsAll({ ...base, mode: 'all' })).toEqual(['this form']);
+    expect(toolsAll({ ...base, mode: 'edits', settings: 'all', runners: [loose] })).toEqual([]);
+  });
+  it("takes the job agent's mode, else Settings", () => {
+    expect(toolsAll({ ...base, runners: [loose] })).toEqual(['agent loose']);
+    expect(toolsAll({ ...base, settings: 'all', runners: [plain] })).toEqual(['Settings']);
+    expect(toolsAll({ ...base, settings: 'all', runners: [{ name: 'safe', permissionMode: 'ask' }] })).toEqual([]);
+  });
+  it('checks every stage and names each source once', () => {
+    expect(toolsAll({ ...base, own: false, settings: 'all', runners: [undefined, plain, loose, loose] }))
+      .toEqual(['Settings', 'agent loose']);
+  });
+  it("ignores the form's mode while each stage's agent owns it", () => {
+    expect(toolsAll({ ...base, own: false, mode: 'all', runners: [plain] })).toEqual([]);
+  });
+  it('applies an override to all stages', () => {
+    expect(toolsAll({ ...base, mode: 'edits', runners: [loose, plain] })).toEqual([]);
+  });
+  it('is lowered by the profile, which never raises', () => {
+    expect(toolsAll({ ...base, mode: 'all', profile: 'auto' })).toEqual([]);
+    expect(toolsAll({ ...base, profile: 'all' })).toEqual([]);
+    expect(toolsAll({ ...base, mode: 'all', profile: 'all' })).toEqual(['this form']);
+  });
+});
 
 describe('nameFromTicket', () => {
   it('lower-cases a key and a number', () => {

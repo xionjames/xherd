@@ -30,6 +30,52 @@ export function nextName(i: { name: string; filled: string; key: string; agent: 
 }
 
 /**
+ * What the New job form will send that differs from its defaults, for the
+ * closed More options summary. Without `own` (each stage's agent decides) the
+ * runtime, driver, model and tools are not sent.
+ */
+export function changes(f: {
+  pack: string; flow: string; agent: string; base: string; own: boolean; runtime: string;
+  driver: string; model: string; mode: string; stageAgents: number; override: boolean;
+}): string[] {
+  const out: string[] = [];
+  const add = (label: string, value: string) => { if (value.trim()) out.push(`${label} ${value.trim()}`); };
+  if (f.flow === 'none') out.push('no flow');
+  else if (f.pack !== 'xherd') out.push(`flow ${f.pack} / ${f.flow}`);
+  else if (f.flow !== 'auto') out.push(`flow ${f.flow}`);
+  add('agent', f.agent);
+  add('base', f.base);
+  if (f.own) {
+    add('runtime', f.runtime);
+    add('driver', f.driver);
+    add('model', f.model);
+    add('tools', f.mode);
+  }
+  if (f.stageAgents > 0) out.push('stage agents');
+  if (f.override) out.push('override for all stages');
+  return out;
+}
+
+/**
+ * Where tool permissions `all` come from for the job about to start; empty when
+ * nothing runs with it. Same order as `effective` in
+ * `crates/xherd-core/src/resolve.rs`: the form's mode (only when `own`), else
+ * the agent's, else Settings'; the profile is a ceiling. `runners` has one
+ * entry per stage, or the job's agent alone; undefined = no agent.
+ */
+export function toolsAll(i: {
+  own: boolean; mode: string; settings: string; profile?: string;
+  runners: readonly ({ name: string; permissionMode?: string } | undefined)[];
+}): string[] {
+  if (i.profile && i.profile !== 'all') return [];
+  if (i.own && i.mode) return i.mode === 'all' ? ['this form'] : [];
+  const from = i.runners
+    .filter((a) => (a?.permissionMode || i.settings) === 'all')
+    .map((a) => (a?.permissionMode ? `agent ${a.name}` : 'Settings'));
+  return [...new Set(from)];
+}
+
+/**
  * Why a stage waits for you, or null when it does not. Mirrors
  * `may_auto_approve` in `crates/xherd-core/src/autonomy.rs`: a gate waits when
  * a human is required or the autonomy level does not let it pass.
