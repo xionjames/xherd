@@ -268,7 +268,8 @@
     stageAgents: Object.keys(stageOverrides(stagePick)).length, override,
   }));
   const allFrom = $derived(toolsAll({
-    own, mode: f.mode, settings: String(cfg.permissionMode ?? 'edits'), profile: prof?.permissionMode,
+    // A mode copied from the saved agent is the agent's, not the form's.
+    own, mode: from('mode') ? '' : f.mode, settings: String(cfg.permissionMode ?? 'edits'), profile: prof?.permissionMode,
     runners: !agent && picks.length ? picks.map((pk) => app.state?.agents.find((a) => a.name === pk.agent)) : [agent],
   }));
   let confirming = $state(false);
@@ -448,7 +449,8 @@
       {#if flowDesc}<span class="hint">{flowDesc}</span>{/if}
       {#if flowView && (agents.length || anyStageAgent)}
         <div class="stages">
-          <button type="button" class="btn ghost sm" aria-expanded={stagesShown}
+          <!-- A broken stage holds the list open: closing it would only drop the other picks. -->
+          <button type="button" class="btn ghost sm" aria-expanded={stagesShown} disabled={brokenStage}
             onclick={() => { stagesOpen = !stagesShown; if (!stagesOpen) stagePick = {}; }}>Change agents for this job</button>
           {#if stagesShown}
           <ul class="list">

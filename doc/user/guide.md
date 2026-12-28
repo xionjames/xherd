@@ -87,7 +87,7 @@ Everything else is under **More options** (a toggle in the footer, its options o
 - the **base branch** (not for a new project);
 - the **runtime**, its **driver** (where the runtime has a chat-only one), its **model** and the **tool permissions**. With agents on the stages these are set by each stage's agent and the form sends none of them; **Override for all stages** brings them and the autonomy back.
 
-More options is closed each time you open the page. While closed, the form lists what you changed from the defaults (flow, agent, base branch, runtime, driver, model, tools, stage agents), and the toggle's title says which runtime, model and tool permissions will apply. Tool permissions `all`, from the form, a profile, Settings or an agent, show as a warning outside it. It opens by itself, and stays open, while something in it stops **Start job** (an invalid model, a problem with a stage's agent), and when you come from an agent's *Start job*.
+More options is closed each time you open the page. While closed, the form lists what you changed from the defaults (flow, agent, base branch, runtime, driver, model, tools, stage agents), and the toggle's title says which runtime, model and tool permissions will apply. Tool permissions `all`, from the form, Settings or an agent, show as a warning outside it (a repo profile only limits them). It opens by itself, and stays open, while something in it stops **Start job** (an invalid model, a problem with a stage's agent), and when you come from an agent's *Start job*.
 
 The page has its own keys to start the job and to leave it: see [Keyboard shortcuts](#keyboard-shortcuts).
 
