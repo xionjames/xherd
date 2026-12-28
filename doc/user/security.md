@@ -48,6 +48,8 @@ Whatever runs `xherd` as your user has your rights, approvals included: a coding
 - A repo profile's `copy` puts files such as `.env` into the job's worktree. **The coding agent, and the model behind it, can read them**, and so can the job's servers and commands. Copy development and test credentials only, never production ones.
 - Only listed entries are copied, as the agents' user, from the repository the worktree is made from. Tracked files are never overwritten, and a symlink that leads out of the source or the worktree is refused. Copied files are hidden from git in that worktree and a commit proposal that names one is refused; this does not stop an agent from force-adding one itself.
 - `setup` commands come only from the profile, never from the repository, the agent or a profile drafted from a job. Saving or importing a profile approves them: they then run without asking for every new job, including jobs a paired device creates. Read an imported profile's commands first. They run as the agents' user without the job token.
+- `teardown` commands follow the same rules: only from the profile, approved by saving or importing it, the same user, no job token. They run without asking whenever a matching job's worktree is removed. They run in the worktree, so a command that runs a script or a config file from it (`make clean-db`, `docker compose down`) runs what the job left there.
+- Removing without teardown is yours alone: a paired device cannot remove a worktree.
 - A failed command's output is shown on the job page, paired devices included. Only values stored in `secrets.json` are redacted, so a command that prints a copied file shows it.
 
 ## Runtime binaries
