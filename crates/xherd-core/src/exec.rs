@@ -231,7 +231,10 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
         .take()
         .map(|e| tokio::spawn(read_capped(e, cmd.max_output)));
 
-    let (code, timed_out) = match tokio::time::timeout(cmd.timeout, child.wait()).await {
+    // One deadline for the exit and for the output: a background process can
+    // hold the pipes long after the command has exited.
+    let deadline = tokio::time::Instant::now() + cmd.timeout;
+    let (mut code, mut timed_out) = match tokio::time::timeout_at(deadline, child.wait()).await {
         Ok(status) => {
             let status = status.map_err(|source| ExecError::Io {
                 program: program.clone(),
@@ -245,16 +248,23 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
             (None, true)
         }
     };
-    // After a timeout, grandchildren holding the pipes were killed with the group.
-    type Reader = tokio::task::JoinHandle<std::io::Result<(Vec<u8>, bool)>>;
-    async fn join(h: Option<Reader>) -> (Vec<u8>, bool) {
-        match h {
-            Some(h) => h.await.ok().and_then(Result::ok).unwrap_or_default(),
-            None => Default::default(),
+    let (mut out, mut err) = (out, err);
+    let mut stdout = join(&mut out, deadline).await;
+    let mut stderr = join(&mut err, deadline).await;
+    if stdout.is_none() || stderr.is_none() {
+        kill_group(pid);
+        (code, timed_out) = (None, true);
+        // A process that left the group survives the kill: give up on its pipe.
+        let grace = tokio::time::Instant::now() + Duration::from_secs(1);
+        if stdout.is_none() {
+            stdout = join(&mut out, grace).await;
+        }
+        if stderr.is_none() {
+            stderr = join(&mut err, grace).await;
         }
     }
-    let (stdout, t1) = join(out).await;
-    let (stderr, t2) = join(err).await;
+    let (stdout, t1) = stdout.unwrap_or_default();
+    let (stderr, t2) = stderr.unwrap_or_default();
     // Done: what still runs detached itself from our pipes and is left alone.
     group.0 = None;
     let stderr = redact(&String::from_utf8_lossy(&stderr), &cmd.redact);
@@ -268,6 +278,17 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
         timed_out,
         truncated: t1 || t2,
     })
+}
+
+type Reader = tokio::task::JoinHandle<std::io::Result<(Vec<u8>, bool)>>;
+
+/// What a pipe's reader collected; `None` when the pipe is still open at `until`.
+async fn join(reader: &mut Option<Reader>, until: tokio::time::Instant) -> Option<(Vec<u8>, bool)> {
+    let Some(handle) = reader else {
+        return Some(Default::default());
+    };
+    let done = tokio::time::timeout_at(until, handle).await.ok()?;
+    Some(done.ok().and_then(Result::ok).unwrap_or_default())
 }
 
 /// Kills the process group when dropped while still armed.
@@ -325,6 +346,31 @@ mod tests {
         assert!(o.timed_out);
         assert!(!o.success());
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn timeout_covers_output_held_by_a_background_process() {
+        let start = std::time::Instant::now();
+        // The shell exits at once; its background `sleep` keeps the pipes.
+        let o = run(Cmd::new(["sh", "-c", "echo hi; sleep 30 &"]).timeout(Duration::from_secs(1)))
+            .await
+            .unwrap();
+        assert!(o.timed_out);
+        assert_eq!(o.code, None);
+        assert_eq!(o.stdout, b"hi\n");
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn timeout_does_not_wait_for_a_process_outside_the_group() {
+        let start = std::time::Instant::now();
+        // Leaves the group, so the kill misses it while it holds the pipes.
+        let script = "perl -e 'setpgrp(0,0); sleep 20' & sleep 30";
+        let o = run(Cmd::new(["sh", "-c", script]).timeout(Duration::from_secs(1)))
+            .await
+            .unwrap();
+        assert!(o.timed_out);
+        assert!(start.elapsed() < Duration::from_secs(10));
     }
 
     #[tokio::test]
