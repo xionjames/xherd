@@ -49,38 +49,45 @@ impl Git {
                     .map(str::to_lowercase),
             );
         }
+        // A file where git tracks a folder would replace what is in it.
+        let folders: HashSet<String> = tracked
+            .iter()
+            .flat_map(|f| f.match_indices('/').map(|(i, _)| f[..i].to_string()))
+            .collect();
         let global = self.global_excludes(&worktree).await?;
 
         let entries = entries.to_vec();
-        let (dest, wt) = (worktree.clone(), worktree.clone());
-        let copied = tokio::task::spawn_blocking(move || {
+        let dest = worktree.clone();
+        let plan = blocking(move || {
             let mut plan = Plan {
                 source,
                 tracked,
+                folders,
                 files: Vec::new(),
                 warnings: Vec::new(),
             };
             for entry in &entries {
                 plan.entry(entry)?;
             }
-            plan.write(&dest, &global)
+            plan.hide(&dest, &global)?;
+            Ok(plan)
         })
-        .await
-        .map_err(|e| refused(format!("copy: {e}")))??;
+        .await?;
 
-        self.run(&wt, &["config", "extensions.worktreeConfig", "true"])
+        // Before the first file: a copy that fails partway stays hidden.
+        self.run(&worktree, &["config", "extensions.worktreeConfig", "true"])
             .await?;
         self.run(
-            &wt,
+            &worktree,
             &[
                 "config",
                 "--worktree",
                 "core.excludesFile",
-                &wt.join(EXCLUDES).to_string_lossy(),
+                &worktree.join(EXCLUDES).to_string_lossy(),
             ],
         )
         .await?;
-        Ok(copied)
+        blocking(move || plan.write(&worktree)).await
     }
 
     /// The text of the excludes file git uses without ours.
@@ -155,6 +162,12 @@ fn refused(msg: String) -> GitError {
     GitError::Refused(msg)
 }
 
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| refused(format!("copy: {e}")))?
+}
+
 fn io(path: &Path) -> impl Fn(std::io::Error) -> GitError + '_ {
     move |e| refused(format!("copy {}: {e}", path.display()))
 }
@@ -179,6 +192,8 @@ struct Plan {
     source: PathBuf,
     /// Lowercased paths git tracks in the source or the worktree.
     tracked: HashSet<String>,
+    /// The folders of those paths.
+    folders: HashSet<String>,
     /// `(resolved source, path in the repository)`.
     files: Vec<(PathBuf, String)>,
     warnings: Vec<String>,
@@ -272,7 +287,11 @@ impl Plan {
     }
 
     fn file(&mut self, from: PathBuf, rel: String, tracked: &mut Vec<String>) {
-        if self.tracked.contains(&rel.to_lowercase()) {
+        // Itself, or a folder of it that git tracks as a file or a link.
+        let lower = rel.to_lowercase();
+        let mut ends = lower.match_indices('/').map(|(i, _)| i);
+        let under_file = ends.any(|i| self.tracked.contains(&lower[..i]));
+        if under_file || self.tracked.contains(&lower) || self.folders.contains(&lower) {
             tracked.push(rel);
         } else if rel.chars().any(char::is_control) {
             // It cannot be written in an excludes file.
@@ -286,12 +305,25 @@ impl Plan {
         }
     }
 
-    /// Check every destination, write the excludes file, then copy.
-    fn write(mut self, worktree: &Path, global: &str) -> Result<Copied> {
+    /// Check every destination and write the excludes file.
+    fn hide(&mut self, worktree: &Path, global: &str) -> Result<()> {
         self.files.sort_by(|a, b| a.1.cmp(&b.1));
         self.files.dedup_by(|a, b| a.1 == b.1);
-        for (_, rel) in &self.files {
-            check_destination(worktree, rel)?;
+        // Writing through a folder link lands on another path than the one
+        // checked against git and hidden from it.
+        let mut links = Vec::new();
+        for (from, rel) in std::mem::take(&mut self.files) {
+            check_destination(worktree, &rel)?;
+            match linked_folder(worktree, &rel) {
+                Some(link) => links.push(link),
+                None => self.files.push((from, rel)),
+            }
+        }
+        links.dedup();
+        for link in links {
+            self.warnings.push(format!(
+                "{link:?} is a link in the worktree: nothing was copied into it"
+            ));
         }
 
         // A retry keeps hiding what an earlier attempt left in the worktree.
@@ -314,8 +346,10 @@ impl Plan {
         check_destination(worktree, EXCLUDES)?;
         fs::create_dir_all(worktree.join(".xherd")).map_err(io(&excludes))?;
         xherd_core::paths::write_atomic(&excludes, text.as_bytes(), Some(0o644))
-            .map_err(io(&excludes))?;
+            .map_err(io(&excludes))
+    }
 
+    fn write(self, worktree: &Path) -> Result<Copied> {
         let mut files = Vec::new();
         for (from, rel) in self.files {
             let to = worktree.join(&rel);
@@ -336,6 +370,14 @@ impl Plan {
             warnings: self.warnings,
         })
     }
+}
+
+/// The first folder on the way to `rel` in `worktree` that is a symlink.
+fn linked_folder(worktree: &Path, rel: &str) -> Option<String> {
+    rel.match_indices('/')
+        .map(|(i, _)| &rel[..i])
+        .find(|dir| worktree.join(dir).is_symlink())
+        .map(str::to_string)
 }
 
 /// Refuse a destination that a symlink takes outside the worktree, or that is
@@ -567,6 +609,63 @@ mod tests {
             assert!(r.copy(&[entry]).await.is_err(), "{entry}");
         }
         assert!(!r.worktree.join("escape").exists());
+    }
+
+    #[tokio::test]
+    async fn nothing_is_written_through_a_folder_link_of_the_worktree() {
+        let r = repo().await;
+        symlink("conf", r.source.join("cfg")).unwrap();
+        r.git.run(&r.source, &["add", "cfg"]).await.unwrap();
+        r.git
+            .run(&r.source, &["commit", "-qm", "link"])
+            .await
+            .unwrap();
+        r.git
+            .run(&r.worktree, &["merge", "-q", "main"])
+            .await
+            .unwrap();
+        // A link git does not track, such as one a setup command made.
+        symlink("conf", r.worktree.join("made")).unwrap();
+        put(&r.source, "conf/app.yml", "local edit");
+        put(&r.source, "conf/local.yml", "local");
+        put(&r.source, "made/x", "x");
+
+        let done = r.copy(&["cfg", "made"]).await.unwrap();
+        assert!(done.files.is_empty(), "{:?}", done.files);
+        assert_eq!(
+            done.warnings,
+            [
+                "2 tracked files in \"cfg\" were not copied",
+                "\"made\" is a link in the worktree: nothing was copied into it"
+            ]
+        );
+        assert_eq!(r.read("conf/app.yml"), "tracked");
+        assert!(!r.worktree.join("conf/local.yml").exists());
+        assert!(!r.worktree.join("conf/x").exists());
+    }
+
+    #[tokio::test]
+    async fn a_file_and_a_tracked_folder_of_one_name_are_skipped() {
+        let r = repo().await;
+        fs::remove_dir_all(r.source.join("conf")).unwrap();
+        put(&r.source, "conf", "now a file");
+
+        let done = r.copy(&["conf"]).await.unwrap();
+        assert!(done.files.is_empty());
+        assert_eq!(done.warnings, ["\"conf\" is tracked by git: not copied"]);
+        assert_eq!(r.read("conf/app.yml"), "tracked");
+    }
+
+    #[tokio::test]
+    async fn a_copy_that_fails_partway_hides_what_it_copied() {
+        let r = repo().await;
+        put(&r.source, "a.local", "secret");
+        put(&r.source, "z.local", "unreadable");
+        fs::set_permissions(r.source.join("z.local"), fs::Permissions::from_mode(0o000)).unwrap();
+
+        assert!(r.copy(&["a.local", "z.local"]).await.is_err());
+        assert_eq!(r.read("a.local"), "secret");
+        assert_eq!(r.status(&r.worktree).await, "");
     }
 
     #[tokio::test]
