@@ -428,8 +428,8 @@
         {:else}
           <span class="hint">A URL is cloned into the workspace once and fetched before each new job.</span>
         {/if}</label>
-    {#if repo.data?.profile}<span class="hint">Profile <b>{repo.data.profile.name}</b> applies.</span>
-    {:else if repo.data}<span class="hint">No profile for this repository, so the global settings apply.
+    {#if prof}<span class="hint">Profile <b>{prof.name}</b> applies.</span>
+    {:else if repo.data && repo.input === input}<span class="hint">No profile for this repository, so the global settings apply.
       <a href={href('/settings', { tab: 'profiles', new: repo.data.suggestedMatch })}>Create one</a> for a base branch, test command or sensitive paths.</span>{/if}
     {/if}
     <label class="f">Name
