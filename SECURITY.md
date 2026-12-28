@@ -6,7 +6,7 @@ Only the latest release gets fixes. xherd is at 0.x: update before you report, i
 
 ## Reporting a vulnerability
 
-There is no private reporting channel yet. Open a [GitHub issue](https://github.com/xionjames/xherd/issues/new) that says which part is affected (for example "approval gates" or "remote access") and your xherd version, and that you have details to share. Leave out the exploit, logs, tokens and any private code: the issue is public.
+[Report it privately on GitHub](https://github.com/xionjames/xherd/security/advisories/new); do not open a public issue. Say which part is affected (for example "approval gates" or "remote access"), your xherd version, whether you run Docker or native, and how to reproduce it. Remove tokens and private code from logs.
 
 xherd is maintained by one person, so there is no promised response time.
 

@@ -738,7 +738,7 @@ Tick an item when it is done (tests green on its branch). The per-feature detail
   - [ ] Worktree setup: untracked-file copy (R-005a), `setup:` commands (R-654), teardown commands, a recipe for one database per job (#340, #362)
   - [ ] Gate defaults: `important` as the default autonomy, design moved to class `critical` (changes the spec §6.3 table; update it in the same change; #361)
   - [ ] Codex (#356) and OpenRouter (#357) run for real; unverified runtimes and providers labelled experimental (#363)
-  - [ ] First users: five outside users to a first approved commit (#364); `CONTRIBUTING.md`, private vulnerability reporting, templates (#40), repository topics and homepage; decide again on an install script (#354)
+  - [ ] First users: five outside users to a first approved commit (#364); `CONTRIBUTING.md`, templates (#40), repository topics and homepage; decide again on an install script (#354)
   - [ ] A middle flow: one plan gate (spec, design, tasks), then implement, review, ship (#365)
   - [ ] Run the job's branch from the review gate, and a Ports panel (on job actions and the port proxy, R-609…R-614; #366)
   - [ ] Ticket text given to jobs through `untrusted::wrap` (R-1201, #367); Linear tracker plugin (#368)

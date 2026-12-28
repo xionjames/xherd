@@ -125,4 +125,4 @@ Built-in plugins are embedded. External plugins in `<data root>/plugins/` are co
 
 ## Reporting a problem
 
-See [`SECURITY.md`](../../SECURITY.md). There is no private reporting channel yet: open a GitHub issue and leave out exploit details.
+[Report a vulnerability privately on GitHub](https://github.com/xionjames/xherd/security/advisories/new), not in a public issue. [`SECURITY.md`](../../SECURITY.md) says what to include.
