@@ -42,7 +42,7 @@ The aim is a first job that works for someone new, and formats that stay stable.
 **2. First users and daily use**
 
 - [ ] Five people other than the author reach a first approved commit, aiming for under 10 minutes from install ([#364](https://github.com/xionjames/xherd/issues/364))
-- [ ] Repository front door: topics, homepage, `CONTRIBUTING.md`, issue and pull request templates ([#40](https://github.com/xionjames/xherd/issues/40)); decide again on an install script ([#354](https://github.com/xionjames/xherd/issues/354))
+- [ ] Repository front door: topics, homepage, issue and pull request templates ([#40](https://github.com/xionjames/xherd/issues/40)); decide again on an install script ([#354](https://github.com/xionjames/xherd/issues/354))
 - [ ] A middle flow between `quick` and `feature`: one plan gate (spec, design and tasks together), then implement, review and ship ([#365](https://github.com/xionjames/xherd/issues/365))
 - [ ] Run the job's branch from the review gate in one click, and a Ports panel ([#366](https://github.com/xionjames/xherd/issues/366))
 - [ ] Ticket text given to jobs, wrapped as untrusted text ([#367](https://github.com/xionjames/xherd/issues/367)); a Linear tracker plugin ([#368](https://github.com/xionjames/xherd/issues/368))

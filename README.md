@@ -168,7 +168,7 @@ Start with **[Getting started](doc/user/getting-started.md)** (install with Dock
 | Running it | [Getting started](doc/user/getting-started.md) · [Tour](doc/user/tour.md) · [Using xherd](doc/user/guide.md) · [Docker](doc/user/docker.md) · [Remote access](doc/user/remote.md) · [Security model](doc/user/security.md) |
 | Reference | [CLI](doc/reference/cli.md) · [Configuration](doc/reference/configuration.md) · [HTTP API](doc/reference/http-api.md) · [XAP](doc/reference/xap.md) |
 | Extending | [Plugins](doc/extend/plugins.md) · [Flow packs](doc/extend/flow-packs.md) · [Add xherd support to your SDD](doc/extend/integrate-your-sdd.md) |
-| Contributing | [Running from source](doc/dev/from-source.md) · [Development](doc/dev/development.md) · [Architecture](doc/dev/architecture.md) · [Roadmap](ROADMAP.md) |
+| Contributing | [How to contribute](CONTRIBUTING.md) · [Running from source](doc/dev/from-source.md) · [Development](doc/dev/development.md) · [Architecture](doc/dev/architecture.md) · [Roadmap](ROADMAP.md) |
 
 ## Inspirations
 
