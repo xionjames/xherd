@@ -137,7 +137,9 @@
   // shown as facts. Changing one here pins the job to the current agent (it
   // stops switching agents per stage), so it takes a deliberate click.
   let override = $state(false);
-  $effect(() => { void agent.id; override = false; });
+  // Branch, runtime, times and the controls are behind Details, closed on each job.
+  let details = $state(false);
+  $effect(() => { void timeId; override = false; details = false; });
   const owned = $derived(hasAgents(agent) && !agent.pinned && !override && !finished);
   async function setAutonomy(e: Event) {
     const level = (e.currentTarget as HTMLSelectElement).value;
@@ -230,15 +232,20 @@
         <span class="lbl">{repoName(agent)} · {agent.flow ?? 'no flow'}</span>
         <TicketPill ticket={agent.ticket} />
       </div>
-      <div class="hline"><h1 class="hname"><AgentDot {agent} />{agent.name}</h1><StatusPill {agent} /></div>
-      <div class="hmeta">
-        <div class="hfacts">
+      <div class="hline">
+        <h1 class="hname"><AgentDot {agent} />{agent.name}</h1><StatusPill {agent} />
           {#if curAgent}
-            <span>agent {#if def}<a href={href(`/agents/${def.name}`)}>{agentLabel(curAgent.name, curAgent.source)}</a>{:else}{agentLabel(curAgent.name, curAgent.source)}{/if} <span class="muted">v{curAgent.version}</span>
+            <span class="hagent">agent {#if def}<a href={href(`/agents/${def.name}`)}>{agentLabel(curAgent.name, curAgent.source)}</a>{:else}{agentLabel(curAgent.name, curAgent.source)}{/if} <span class="muted">v{curAgent.version}</span>
               {#if newer && def}<a class="hint" href={href(`/agents/${def.name}`, { s: 'versions', since: String(curAgent.version) })} title="This job keeps the settings it started with">· agent changed since this job started (now v{def.version})</a>{/if}
               {#if curAgent.fellBack}<span class="hint" title="The agent's runtime was off when the job started"> · fell back to {curAgent.runtime}</span>{/if}
               {#if queuedForAgent}<span class="hint"> · waits for its agent: {def?.liveJobs} of {def?.maxLiveJobs} live jobs</span>{/if}</span>
           {/if}
+        {#if !finished && agent.permissionMode === 'all'}<span class="pill halt" title={MODE_HINT.all}><Icon name="alert" />tools all</span>{/if}
+        {#if !finished && agent.autonomy === 'important' && agent.flow && agent.flow !== 'none'}<span class="pill" title="Autonomy">autonomy important</span>{/if}
+        <button class="btn ghost sm" aria-expanded={details} onclick={() => (details = !details)}>Details<span class="hchev" class:shut={!details}><Icon name="chevron" size={14} /></span></button>
+      </div>
+      {#if details}<div class="hmeta">
+        <div class="hfacts">
           {#if agent.base}<span class="mono">{agent.branch} ← {shortBase(agent)}</span>{/if}
           <span>{agent.runtime ?? 'claude-code'}</span>
           {#if curAgent?.provider ?? agent.provider}<span class="mono" title="Model provider">via {curAgent?.provider ?? agent.provider}</span>{/if}
@@ -280,7 +287,7 @@
           {/if}
           {/if}
         </div>
-      </div>
+      </div>{/if}
     </div>
     <div class="row">
       {#if agent.askHold}
@@ -312,7 +319,7 @@
               <button role="menuitem" class="btn ghost" title="This job has no pull request to merge: end it here" onclick={() => { menu = false; commitFirst?.before(() => act('mark-done', 'Could not mark it done')); }}>Mark done</button>
             {/if}
             {#if owned && !app.device}
-              <button role="menuitem" class="btn ghost" title="Set the model, autonomy or tools for this job only. The job then stops switching agents at each stage." onclick={() => { menu = false; override = true; }}>Override for this job…</button>
+              <button role="menuitem" class="btn ghost" title="Set the model, autonomy or tools for this job only. The job then stops switching agents at each stage." onclick={() => { menu = false; override = true; details = true; }}>Override for this job…</button>
             {/if}
             {#if !hasAgents(agent)}
               <button role="menuitem" class="btn ghost" onclick={() => { menu = false; saveOpen = true; }}>Save as agent…</button>
@@ -412,4 +419,7 @@
 
 <style>
   .anchor { position: relative; }
+  .hagent { font-size: 12px; color: var(--ink-3); }
+  .hchev { display: inline-flex; transition: transform .15s var(--ease); }
+  .hchev.shut { transform: rotate(-90deg); }
 </style>
