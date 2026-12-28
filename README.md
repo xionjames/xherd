@@ -47,7 +47,7 @@ You give xherd work: a sentence describing a change, or a ticket from your track
 - **One screen for the herd.** The browser shows what every job is doing and which ones are waiting for you.
 - **You approve the important steps.** Jobs follow a spec-driven flow (spec, design, tasks, commits, pull request) and stop at gates. You read what they propose, then approve or ask for changes.
 - **A team of agents.** Save agents (runtime, model, instructions, autonomy) and give each the stages it is good at: one writes the spec, another builds, another reviews. Several agents can work on the same job, one stage after another.
-- **Bring your own runtime and process.** Claude Code, opencode, Codex or Pi; runtimes, flows and integrations are plugins.
+- **Bring your own runtime and process.** Claude Code, opencode, Codex or Pi (Codex and Pi are [not yet run end to end with a real model](ROADMAP.md#built-not-yet-verified)); runtimes, flows and integrations are plugins.
 - **Docker or native.** Docker keeps jobs and toolchains in a container and shares only your workspace; native runs on your own machine with your own tools. [Choose how to run it](doc/user/getting-started.md#choose-how-to-run-it).
 
 > **Status: early, but it runs.** Jobs work end to end (worktree, runtime in tmux, approval gates, commits, draft PR, PR follow-up), with a web UI, a Docker image, Linux packages and macOS binaries ([releases](https://github.com/xionjames/xherd/releases)). It is a single-user tool for now, and the planned items below are not built yet. See the [roadmap](ROADMAP.md) and open an issue with feedback.
@@ -140,9 +140,21 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 
 ### Planned
 
+For v1.0 ([the full list](ROADMAP.md#v10)):
+
 - Worktree setup: copy untracked files such as `.env` and run setup commands for each new worktree ([#340](https://github.com/xionjames/xherd/issues/340)).
+- Defaults that stop you only where it helps: routine commits approved for you, spec and design always yours ([#361](https://github.com/xionjames/xherd/issues/361)).
+- A middle flow between `quick` and `feature`, with one plan to approve ([#365](https://github.com/xionjames/xherd/issues/365)).
+- Run a job's branch from its review gate in one click, and a Ports panel ([#366](https://github.com/xionjames/xherd/issues/366)).
+- The ticket's text given to the job ([#367](https://github.com/xionjames/xherd/issues/367)), and Linear as a tracker ([#368](https://github.com/xionjames/xherd/issues/368)).
+- Linked jobs for a change that touches several repositories ([#369](https://github.com/xionjames/xherd/issues/369)).
+- A network allowlist for the container ([#370](https://github.com/xionjames/xherd/issues/370)), signed releases ([#353](https://github.com/xionjames/xherd/issues/353)), and a written compatibility promise ([#371](https://github.com/xionjames/xherd/issues/371)).
+
+Later:
+
+- An MCP server (`xherd mcp`).
 - A runtime, model and effort per step.
-- Job actions declared by plugins and flow packs, and a Ports panel.
+- Job actions declared by plugins and flow packs.
 - Server and Kubernetes deployment, with a Helm chart.
 - Board cards and views declared by flow packs and profiles.
 - Your own spec-driven method under xherd, through a few `xherd` calls, without writing a flow pack ([draft guide](doc/extend/integrate-your-sdd.md)).
