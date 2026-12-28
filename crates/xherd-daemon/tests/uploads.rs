@@ -249,7 +249,14 @@ async fn a_job_without_a_worktree_takes_no_uploads() {
     .await
     .unwrap();
     std::fs::remove_dir_all(&t.wd).unwrap();
-    t.d.action("up", UserAction::RemoveWorktree).await.unwrap();
+    t.d.action(
+        "up",
+        UserAction::RemoveWorktree {
+            skip_teardown: false,
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(
         t.d.begin_upload("up").await.err().unwrap().code,
         "worktree_removed"

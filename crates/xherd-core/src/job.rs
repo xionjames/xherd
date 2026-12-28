@@ -142,7 +142,7 @@ pub enum SetupState {
 }
 
 /// Copying files and running the profile's commands before the agent starts
-/// (issue #340, R6, R8, R10).
+/// (issue #340, R6, R8, R10). Also where the teardown commands stand (#362).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Setup {
@@ -221,6 +221,10 @@ pub struct Job {
     /// Set when the matched profile may need setup; `None` = none to run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<Setup>,
+    /// The profile's teardown before the worktree is removed (#362, R2-R4).
+    /// `done` with `output`: the removal failed afterwards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teardown: Option<Setup>,
     /// Runtime plugin name (`claude-code` when unset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
@@ -497,6 +501,7 @@ impl Job {
             base: None,
             profile: None,
             setup: None,
+            teardown: None,
             runtime: None,
             driver: Driver::Terminal,
             next_prompt: None,

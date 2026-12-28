@@ -403,7 +403,12 @@ impl Daemon {
                 let res = match (kept, kind) {
                     (Err(e), _) => Err(e),
                     (Ok(()), CleanupKind::Worktree) => d
-                        .action(&target, UserAction::RemoveWorktree)
+                        .action(
+                            &target,
+                            UserAction::RemoveWorktree {
+                                skip_teardown: false,
+                            },
+                        )
                         .await
                         .map(drop),
                     (Ok(()), CleanupKind::Delete) => d.delete_job(&target).await,
@@ -553,7 +558,13 @@ impl Daemon {
             });
         }
         if job.worktree_removed_at.is_none() && job.workdir.is_some() {
-            self.action(&job.id, UserAction::RemoveWorktree).await?;
+            self.action(
+                &job.id,
+                UserAction::RemoveWorktree {
+                    skip_teardown: false,
+                },
+            )
+            .await?;
         }
         // The actor stops before the row goes, or it would save it again.
         self.sup.forget(&job.id).await?;
