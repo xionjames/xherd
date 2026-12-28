@@ -21,6 +21,9 @@
   const to = (n: number) => go('/welcome', { step: String(n) });
   const blocked = $derived(failingRequired().length > 0);
   const workspace = $derived(String(app.state?.config.workspace ?? '') || '~/xherd (default)');
+  const waits = $derived(app.state?.config.autonomy === 'ask'
+    ? 'Every gate waits for your approval.'
+    : 'The spec, the design and the pull request wait for you; tasks, review and commits are approved for you unless something needs a human.');
 
   // The checks decide whether setup can be skipped, so load them on every step.
   $effect(() => { if (!setup.checks && !setup.running) loadChecks(); });
@@ -84,7 +87,7 @@
   <main class="stack narrow wmain">
     {#if step === 1}
       <h1 class="big">Run many coding agents, decide only what matters</h1>
-      <p class="muted lead">xherd starts each agent in its own git worktree and terminal session, follows it through spec, design, tasks, build, review and ship, and stops it at the gates where your call is needed. Everything else runs on its own.</p>
+      <p class="muted lead">xherd starts each agent in its own git worktree and terminal session, follows it through spec, design, tasks, build, review and ship, and stops it at the gates where your call is needed. {waits}</p>
       <p class="muted">A few steps set it up: how it looks, the plugins it uses, who commits, how it reaches your git hosts, and a check that everything works.</p>
       <h2>Where xherd runs</h2>
       <Panel>
