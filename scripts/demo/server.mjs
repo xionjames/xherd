@@ -93,6 +93,9 @@ const jobById = Object.fromEntries(JOBS.map((j) => [j.name, j]));
 // Repo profile setup (#340): one job installing, one whose install failed.
 jobById['push-prefs'].setup = { state: 'running', step: 'pnpm install', index: 2, total: 3, warnings: ['.env.local is not in the source checkout'] };
 Object.assign(jobById['onboarding-tour'], { status: 'error', setup: { state: 'failed', step: 'pnpm install', index: 2, total: 2, output: ' ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/@acme%2Ftour: Not Found - 404\n\nexit status: 1' } });
+// Repo profile teardown (#362): one job tearing down, one whose teardown failed.
+jobById['dark-mode'].teardown = { state: 'running', step: 'dropdb --if-exists "app_$XHERD_JOB_ID"', index: 2, total: 2 };
+jobById['webhook-retries'].teardown = { state: 'failed', step: 'docker compose down --volumes', index: 1, total: 2, output: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n\nexit status: 1' };
 // A runtime usage limit (#280): offline-sync waits for the reset; api-docs-refresh moved to its fallback.
 jobById['offline-sync'].limitWait = { runtime: 'claude-code', retryAt: now + 42 * 60000, resetFromBanner: true };
 jobById['api-docs-refresh'].limitMove = { from: 'claude-code', to: 'opencode', at: ago(20) };

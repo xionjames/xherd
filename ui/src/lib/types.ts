@@ -212,6 +212,8 @@ export interface Setup {
 export interface Job {
   id: string;
   setup?: Setup;
+  /** The profile's teardown commands before the worktree is removed (#362). */
+  teardown?: Setup;
   limitMove?: LimitMove;
   limitWait?: LimitWait;
   /** Lowercase slug: what the UI shows, the tmux session and worktree folder. */
