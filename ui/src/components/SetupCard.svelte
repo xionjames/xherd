@@ -27,7 +27,7 @@
       </Panel>
     {/if}
     {#if s.warnings?.length}
-      <Callout tone="info">{#each s.warnings as w (w)}<div class="wrap-any">{w}</div>{/each}</Callout>
+      <Callout tone="info">{#each s.warnings as w}<div class="wrap-any">{w}</div>{/each}</Callout>
     {/if}
   </div>
 {/if}
