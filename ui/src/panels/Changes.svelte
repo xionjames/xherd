@@ -20,7 +20,8 @@
   import OpenMenu from '../components/OpenMenu.svelte';
   import { loadChanges, yourChanges } from '../lib/changes.svelte';
   import { app } from '../lib/store.svelte';
-  import { needsYou } from '../lib/format';
+  import { holdsComments, needsYou } from '../lib/format';
+  import { pendingCount } from '../lib/pending';
   import { tick } from 'svelte';
 
   let { agent }: { agent: Job } = $props();
@@ -154,6 +155,12 @@
     const i = files.findIndex((f) => f.path === path);
     document.getElementById(`cf-${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
+  // R2: the band above shows this commit's message, editable, so the panel does
+  // not repeat it. Same condition as the band's in Job.svelte.
+  const bandHasCommit = $derived(
+    gate?.kind === 'commit' && !!d?.commit && !d.commit.sha && d.commit.id === gate.id
+      && (needsYou(agent) || holdsComments(agent, pendingCount(pendingOf(id), []))),
+  );
   // The open proposal's tasks, with what proved each one (title, evidence from the agent).
   const commitTasks = $derived(
     d?.commit && !d.commit.sha
@@ -184,16 +191,16 @@
           {#each agent.commits as c (c.id)}<option value={c.id}>{c.id} · {c.subject} ({c.status})</option>{/each}
         </select>
       {/if}
+      {#if d && !error}
+        {#if !bandHasCommit}<h2 class="wrap-any">{what}</h2>{/if}
+        <span class="grow"></span>
+        <span class="mono muted">HEAD {d.head.slice(0, 8)}</span>
+        <button class="btn sm" onclick={() => { if (offersYours) loadChanges(id); load(); }} disabled={loading}>Refresh</button>
+      {/if}
     </div>
     {#if error}
       <div class="card cb"><p class="err">{error}</p></div>
     {:else if d}
-      <div class="row">
-        <h2 class="wrap-any">{what}</h2>
-        <span class="grow"></span>
-        <span class="mono muted">HEAD {d.head.slice(0, 8)}</span>
-        <button class="btn sm" onclick={() => { if (offersYours) loadChanges(id); load(); }} disabled={loading}>Refresh</button>
-      </div>
       {#if !files.length}<div class="card cb"><p class="empty">No changes.</p></div>{/if}
       {#each files as f, i (f.path)}
         <section class="card" id="cf-{i}">
@@ -240,7 +247,7 @@
       {#if view === 'yours' && set?.files.length}
         <CommitChanges {agent} {set} primary={!needsYou(agent)} onpick={goTo} />
       {/if}
-      {#if d.commit}
+      {#if d.commit && !bandHasCommit}
         <section class="card cb">
           <span class="lbl">Commit message</span>
           <pre class="mono pre msg">{d.commit.message ?? d.commit.subject}</pre>
@@ -273,7 +280,8 @@
 </div>
 
 <style>
-  .csel { width: auto; max-width: 100%; }
+  .body { padding-top: 12px; }
+  .csel { width: auto; max-width: min(100%, 40ch); }
   .fpath { min-width: 0; flex: 1 1 200px; }
   .adds { color: var(--live); font-weight: 600; }
   .dels { color: var(--halt); font-weight: 600; }
