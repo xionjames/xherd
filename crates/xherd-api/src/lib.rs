@@ -728,7 +728,7 @@ const DEVICE_ACTIONS: [&str; 15] = [
 
 /// What the UI needs of the config to show jobs and fill the New job form; a
 /// device sees nothing more (R5, R-672).
-const DEVICE_CONFIG_KEYS: [&str; 9] = [
+const DEVICE_CONFIG_KEYS: [&str; 10] = [
     "ui",
     "maxConcurrentJobs",
     "freshSessions",
@@ -738,6 +738,7 @@ const DEVICE_CONFIG_KEYS: [&str; 9] = [
     "uploadMaxBytes",
     "uploadMaxJobBytes",
     "uploadMaxFiles",
+    "autonomy",
 ];
 
 /// The local user: full rights.
@@ -897,7 +898,8 @@ async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
         c.remove("userToken");
         // `d.config` is the config at daemon start; `ui` applies live, so show
         // the saved value or the job page keeps the old view until a restart.
-        // The upload limits apply live too (the New job page checks them).
+        // The upload limits and `autonomy` apply live too (the New job page
+        // checks the limits and starts from the level).
         if let Ok(saved) = d.saved_config() {
             c.insert("ui".into(), json!(saved.ui));
             c.insert("uploadMaxBytes".into(), json!(saved.upload_max_bytes));
@@ -906,6 +908,7 @@ async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
                 json!(saved.upload_max_job_bytes),
             );
             c.insert("uploadMaxFiles".into(), json!(saved.upload_max_files));
+            c.insert("autonomy".into(), json!(saved.autonomy));
         }
         if steer.device {
             c.retain(|k, _| DEVICE_CONFIG_KEYS.contains(&k.as_str()));
