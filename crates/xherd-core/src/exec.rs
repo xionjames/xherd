@@ -46,6 +46,10 @@ pub struct Cmd {
     /// Stdout and stderr go to ours instead of being captured (a live log in
     /// a terminal); `Output` then has them empty.
     pub inherit_output: bool,
+    /// A process the command leaves behind may hold its output: after the
+    /// command has exited, the deadline gives up on the output and keeps the
+    /// exit code instead of killing the group. Not carried to the runner.
+    pub leave_background: bool,
     /// Runs as the agent user: through the runner when the daemon has one
     /// (`runner::use_runner`, in the container, R-1203), else in place.
     pub as_agent: bool,
@@ -66,6 +70,7 @@ impl Cmd {
             max_output: DEFAULT_MAX_OUTPUT,
             redact: Vec::new(),
             inherit_output: false,
+            leave_background: false,
             as_agent: false,
         }
     }
@@ -91,6 +96,11 @@ impl Cmd {
     }
     pub fn inherit_output(mut self) -> Cmd {
         self.inherit_output = true;
+        self
+    }
+    /// See `leave_background`.
+    pub fn leave_background(mut self) -> Cmd {
+        self.leave_background = true;
         self
     }
     /// See `as_agent`.
@@ -251,7 +261,8 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
     let (mut out, mut err) = (out, err);
     let mut stdout = join(&mut out, deadline).await;
     let mut stderr = join(&mut err, deadline).await;
-    if stdout.is_none() || stderr.is_none() {
+    let held = stdout.is_none() || stderr.is_none();
+    if held && (timed_out || !cmd.leave_background) {
         kill_group(pid);
         (code, timed_out) = (None, true);
         // A process that left the group survives the kill: give up on its pipe.
@@ -359,6 +370,27 @@ mod tests {
         assert_eq!(o.code, None);
         assert_eq!(o.stdout, b"hi\n");
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn a_background_process_can_be_left_running() {
+        let dir = tempfile::tempdir().unwrap();
+        // `late` appears only if the process outlives the run.
+        let cmd = Cmd::new(["sh", "-c", "(sleep 2; touch late) & exit 3"])
+            .cwd(dir.path())
+            .timeout(Duration::from_secs(1))
+            .leave_background();
+        let o = run(cmd).await.unwrap();
+        assert!(!o.timed_out);
+        assert_eq!(o.code, Some(3));
+        let late = dir.path().join("late");
+        for _ in 0..500 {
+            if late.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(late.exists());
     }
 
     #[tokio::test]
