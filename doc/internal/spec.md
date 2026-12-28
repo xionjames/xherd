@@ -270,6 +270,8 @@ Each stage has an **autonomy class**. The level decides which classes xherd may 
 | `code` | wait | approve | approve | commit |
 | `human-only` | wait | wait | wait | PR triage, PR replies |
 
+Planned for v1.0 (#361), not built: `important` becomes the default level, and design moves from `routine` to `critical`.
+
 | ID | Requirement |
 |---|---|
 | R-109 | Autonomy is set per job (default from profile, then Settings) and can change live; `instructions.md` is rewritten when it does. |
