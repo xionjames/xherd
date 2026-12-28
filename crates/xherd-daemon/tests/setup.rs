@@ -409,7 +409,9 @@ async fn a_restart_fails_the_interrupted_setup() {
 #[tokio::test]
 async fn a_copied_file_is_refused_in_a_commit() {
     let t = daemon().await;
-    profile(&t, &[".env"], &[]).await;
+    std::fs::create_dir(t.repo.path().join("conf")).unwrap();
+    std::fs::write(t.repo.path().join("conf/local.yml"), "key: dev\n").unwrap();
+    profile(&t, &[".env", "conf"], &[]).await;
     let job = new_job(&t, "s-10").await;
     let job = wait(&t, &job.name, "started", |j| j.session_since.is_some()).await;
     let spec = worktree(&job).join(".xherd/spec");
@@ -418,23 +420,29 @@ async fn a_copied_file_is_refused_in_a_commit() {
         "## State\n## Decisions\n## Code map\n## Watch out\n",
     )
     .unwrap();
-    let e =
-        t.d.xap(XapCall {
-            job_id: job.id.clone(),
-            id: "c1".into(),
-            at: 1,
-            cmd: XapCmd::CommitPropose {
-                id: "C01".into(),
-                subject: "Add it".into(),
-                message: None,
-                files: vec!["./.env".into()],
-                tasks: Vec::new(),
-                needs_human: None,
-            },
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(e.code, "copied_file", "{e:?}");
+    // The file itself, a folder holding it and other spellings of both.
+    for (i, file) in ["./.env", "conf", "conf/", "conf//local.yml", "."]
+        .into_iter()
+        .enumerate()
+    {
+        let e =
+            t.d.xap(XapCall {
+                job_id: job.id.clone(),
+                id: format!("c{i}"),
+                at: 1,
+                cmd: XapCmd::CommitPropose {
+                    id: "C01".into(),
+                    subject: "Add it".into(),
+                    message: None,
+                    files: vec![file.into()],
+                    tasks: Vec::new(),
+                    needs_human: None,
+                },
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "copied_file", "{file}: {e:?}");
+    }
 }
 
 #[tokio::test]
@@ -473,4 +481,35 @@ async fn a_restored_worktree_is_set_up_again() {
     assert!(restored.join(".xherd").is_dir());
     assert!(!restored.join(".xherd/excludes").exists());
     assert!(!restored.join("local.yml").exists(), "a copy was backed up");
+
+    // The session limit does not count the session from before the backup.
+    drop(store);
+    let (mut cfg, _) = xherd_core::config::Config::load(&paths.config()).unwrap();
+    cfg.max_session_minutes = 30;
+    cfg.save(&paths.config()).unwrap();
+    let later = xherd_core::now_ms() + 3_600_000;
+    let o = Options::new(
+        Arc::new(FakeDriver::default()),
+        Arc::new(ManualClock::new(later)),
+    );
+    let d = Daemon::start(paths, o).await.unwrap();
+    let mut p = d.profiles().await.unwrap().remove(0);
+    p.setup = vec!["sleep 60".into()];
+    let id = p.id.clone();
+    d.update_profile(&id, p).await.unwrap();
+    d.action(&job.name, UserAction::Resume).await.unwrap();
+    for i in 0.. {
+        let j = d.action(&job.name, UserAction::Get).await.unwrap();
+        if state(&j) == Some(SetupState::Running) {
+            break;
+        }
+        assert!(i < 500, "setup never started: {j:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    d.sup.tick(TickKind::SessionLimit);
+    // Answered after the tick: the actor takes its messages in order.
+    let after = d.action(&job.name, UserAction::Get).await.unwrap();
+    assert_eq!(after.status, Status::Running);
+    assert_eq!(state(&after), Some(SetupState::Running));
+    d.action(&job.name, UserAction::PauseNow).await.unwrap();
 }

@@ -4,7 +4,7 @@
 //! tagged with the agent's generation; stale results are dropped.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -3575,15 +3575,18 @@ impl Actor {
         {
             let copied = xherd_git::copied_files(&self.workdir()?)
                 .map_err(|e| refusal("io", format!("the list of copied files: {e}")))?;
-            if let Some(f) = files
-                .iter()
-                .map(|f| f.trim_start_matches("./"))
-                .find(|f| copied.iter().any(|c| c == f))
-            {
+            // By path components, so a folder holding a copy is refused too.
+            if let Some(f) = files.iter().find(|f| {
+                let p: PathBuf = Path::new(f)
+                    .components()
+                    .filter(|c| *c != Component::CurDir)
+                    .collect();
+                copied.iter().any(|c| Path::new(c).starts_with(&p))
+            }) {
                 return Err(refusal(
                     "copied_file",
                     format!(
-                        "{f} was copied into the worktree by the repo profile: do not commit it"
+                        "{f} is or holds a file the repo profile copied into the worktree: do not commit it"
                     ),
                 ));
             }
@@ -5197,6 +5200,8 @@ impl Actor {
         {
             return false;
         }
+        // No session runs: the session limit must not count an earlier one.
+        self.job.session_since = None;
         let (copy, commands) = match self.read_profile().await {
             Ok(p) => p.map(|p| (p.copy, p.setup)).unwrap_or_default(),
             Err(e) => {
