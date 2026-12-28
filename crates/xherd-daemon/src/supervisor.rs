@@ -271,7 +271,7 @@ impl Supervisor {
                 if self.agents.values().any(|e| e.name == a.name) {
                     let _ = reply.send(Err(ActionError {
                         code: "name_taken",
-                        message: format!("agent {} exists", a.name),
+                        message: format!("job {} exists", a.name),
                     }));
                     return;
                 }
@@ -303,7 +303,7 @@ impl Supervisor {
                 if matches!(action, UserAction::Start { .. }) {
                     let _ = reply.send(Err(ActionError {
                         code: "not_allowed",
-                        message: "agents start when a slot is free".into(),
+                        message: "jobs start when a slot is free".into(),
                     }));
                     return;
                 }

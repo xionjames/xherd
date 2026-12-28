@@ -48,7 +48,7 @@ fn budget_text(n: u64) -> String {
 fn autonomy_finding(c: &Config, levels: &[Autonomy]) -> Finding {
     let count = |l: Autonomy| levels.iter().filter(|x| **x == l).count();
     let detail = format!(
-        "new agents start at {}; active agents: {} ask, {} important, {} never; important still waits at spec (or a bug's analysis) and ship, and any tripwire holds a gate",
+        "new jobs start at {}; active jobs:{} ask, {} important, {} never; important still waits at spec (or a bug's analysis) and ship, and any tripwire holds a gate",
         c.autonomy,
         count(Autonomy::Ask),
         count(Autonomy::Important),
@@ -180,7 +180,7 @@ pub fn findings(
             true,
             "Token budgets",
             format!(
-                "per agent {}, per day {}",
+                "per job {}, per day {}",
                 budget_text(c.job_token_budget),
                 budget_text(c.daily_token_budget)
             ),
@@ -190,7 +190,7 @@ pub fn findings(
             "budgets",
             false,
             "Token budgets",
-            "none: set jobTokenBudget / dailyTokenBudget to pause runaway agents",
+            "none: set jobTokenBudget / dailyTokenBudget to pause runaway jobs",
         )
     });
     out.push(if c.sensitive_paths.is_empty() {
@@ -357,7 +357,7 @@ mod tests {
         };
         let v = findings(&c, false, false, &[mine], &[]);
         assert!(get(&v, "session-limit").ok && get(&v, "sensitive-paths").ok);
-        assert!(get(&v, "budgets").detail.contains("per agent off"));
+        assert!(get(&v, "budgets").detail.contains("per job off"));
         let p = get(&v, "plugins");
         assert!(!p.ok && p.detail.contains("mine (installed by hand, not pinned)"));
     }

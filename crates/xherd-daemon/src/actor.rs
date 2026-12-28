@@ -4029,7 +4029,7 @@ impl Actor {
                     return Err(refuse(
                         "not_allowed",
                         format!(
-                            "{} is {}: only a done or cancelled agent's worktree can be removed",
+                            "{} is {}: only a done or cancelled job's worktree can be removed",
                             self.job.name, self.job.status
                         ),
                     ));
@@ -4749,7 +4749,7 @@ impl Actor {
             return Err(refuse(
                 "not_allowed",
                 format!(
-                    "{} is {status}: Ask needs an agent with no session",
+                    "{} is {status}: Ask needs a job with no session",
                     self.job.name
                 ),
             ));
@@ -4816,7 +4816,7 @@ impl Actor {
             return Err(refuse(
                 "not_allowed",
                 format!(
-                    "{name} is {status}: resolving conflicts needs an agent with no turn under way"
+                    "{name} is {status}: resolving conflicts needs a job with no turn under way"
                 ),
             ));
         }

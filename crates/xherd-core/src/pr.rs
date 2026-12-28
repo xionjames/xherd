@@ -493,7 +493,7 @@ pub fn fix_checks_refusal(job: &Job) -> Option<(&'static str, String)> {
         return Some((
             "not_allowed",
             format!(
-                "{name} is {}: fixing checks needs an agent with no turn under way",
+                "{name} is {}: fixing checks needs a job with no turn under way",
                 job.status
             ),
         ));
