@@ -9,7 +9,8 @@
   let { job, onretry }: { job: Job; onretry: () => void } = $props();
   const s = $derived(job.setup);
   const step = $derived(s?.step === 'copy' ? 'Copying files' : s?.step);
-  const failed = $derived(s?.state === 'failed');
+  // A queued job was retried: its failure is old until setup starts again.
+  const failed = $derived(s?.state === 'failed' && job.status !== 'queued');
 </script>
 
 {#snippet retry()}
