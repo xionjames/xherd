@@ -197,8 +197,21 @@ export interface LimitWait { runtime: string; retryAt: number; resetFromBanner?:
 /** A choice list the agent wrote as text, and the question it asks (R-518). */
 export interface TextQuestion { question: string; options: { marker: string; text: string }[] }
 
+/** Copy and setup of the repo profile, run before the agent starts (#340). */
+export interface Setup {
+  state: 'pending' | 'running' | 'failed' | 'done';
+  /** `copy` or the command of the step running or failed. */
+  step?: string;
+  index: number;
+  total: number;
+  /** Of the failed step only. */
+  output?: string;
+  warnings?: string[];
+}
+
 export interface Job {
   id: string;
+  setup?: Setup;
   limitMove?: LimitMove;
   limitWait?: LimitWait;
   /** Lowercase slug: what the UI shows, the tmux session and worktree folder. */

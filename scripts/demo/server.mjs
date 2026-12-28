@@ -90,6 +90,9 @@ const JOBS = [
   job({ name: 'profile-settings', ticket: 'APP-214', repo: 'mobile-app', flow: 'feature', stage: 'implement', status: 'blocked', ago: 2 }),
 ];
 const jobById = Object.fromEntries(JOBS.map((j) => [j.name, j]));
+// Repo profile setup (#340): one job installing, one whose install failed.
+jobById['push-prefs'].setup = { state: 'running', step: 'pnpm install', index: 2, total: 3, warnings: ['.env.local is not in the source checkout'] };
+Object.assign(jobById['onboarding-tour'], { status: 'error', setup: { state: 'failed', step: 'pnpm install', index: 2, total: 2, output: ' ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/@acme%2Ftour: Not Found - 404\n\nexit status: 1' } });
 // A runtime usage limit (#280): offline-sync waits for the reset; api-docs-refresh moved to its fallback.
 jobById['offline-sync'].limitWait = { runtime: 'claude-code', retryAt: now + 42 * 60000, resetFromBanner: true };
 jobById['api-docs-refresh'].limitMove = { from: 'claude-code', to: 'opencode', at: ago(20) };
@@ -319,6 +322,7 @@ const srv = http.createServer((q, r) => {
     if (k === '/checks') return json(r, packChecks());
     if (k === '/install/review') return json(r, { files: packResolved ? [] : packFiles });
     if (k === '/install/resolve') { packResolved = true; return json(r, packChecks()); }
+    if (k === '/profiles' && q.method === 'GET') return json(r, { profiles: [{ id: 'web-store', name: 'web-store', match: ['github.com/acme/web-store'], copy: ['.env', 'config/local.json'], setup: ['pnpm install'] }] });
     if (routes[k]) return json(r, routes[k]);
     if (k === '/git/hosts' && q.method === 'PUT') return readJson(q, (b) => { gitHosts.splice(0, gitHosts.length, ...(b.hosts ?? []).map((h) => ({ ...h, hasToken: b.tokens?.[h.host] === null ? false : !!b.tokens?.[h.host] || !!gitHosts.find((g) => g.host === h.host)?.hasToken }))); json(r, gitView()); });
     if (k === '/git/hosts') return json(r, gitView());

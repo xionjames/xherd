@@ -9,6 +9,7 @@
   import YourCallBand from '../components/YourCallBand.svelte';
   import Dialog from '../components/Dialog.svelte';
   import Callout from '../components/Callout.svelte';
+  import SetupCard from '../components/SetupCard.svelte';
   import TicketPrompt from '../components/TicketPrompt.svelte';
   import ProfilePrompt from '../components/ProfilePrompt.svelte';
   import SuggestAgent from '../components/SuggestAgent.svelte';
@@ -365,6 +366,7 @@
     {/each}
   </nav>
   <div class="apanel">
+    <SetupCard job={agent} onretry={() => act('resume', 'Could not retry the setup')} />
     {#if removed && tab?.worktree}
       <Callout tone="plain">The worktree was removed {agoText(agent.worktreeRemovedAt ?? 0)}. The branch <span class="mono">{agent.branch}</span> is kept.</Callout>
     {:else if openAction}
