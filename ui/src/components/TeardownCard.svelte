@@ -12,7 +12,7 @@
   const t = $derived(job.teardown);
   const running = $derived(t?.state === 'running');
   const failed = $derived(t?.state === 'failed');
-  // Succeeded, but the worktree could not be removed afterwards.
+  // Succeeded or skipped, but the worktree could not be removed afterwards.
   const removalError = $derived(t?.state === 'done' ? t.output : undefined);
   let confirm = $state(false);
   $effect(() => { void job.id; confirm = false; });
@@ -34,7 +34,7 @@
       </Panel>
     {/if}
     {#if removalError}
-      <Callout tone="info"><div class="wrap-any">Teardown succeeded, but the worktree could not be removed: {removalError}</div></Callout>
+      <Callout tone="info"><div class="wrap-any">The worktree could not be removed:{removalError}</div></Callout>
     {/if}
     {#if t.warnings?.length}
       <Callout tone="info">{#each t.warnings as w}<div class="wrap-any">{w}</div>{/each}</Callout>

@@ -374,6 +374,7 @@ What a setup command creates outside the worktree (a database, a container) outl
 - While they run the job page shows **Tearing down the worktree** with the current step, and the job cannot be resumed nor its actions started. The worktree is removed after the last command succeeds.
 - When a command fails or times out, or the daemon restarts during teardown, the worktree and the job stay. The card shows **Teardown failed** with the step and its output: **Run teardown again** runs every command again, so write commands that are safe to run twice.
 - **Remove without teardown…** on the same card, or `xherd remove-worktree <job> --skip-teardown`, removes the worktree anyway, also while a command is running (it is stopped). What teardown would have removed stays.
+- When teardown succeeded or was skipped but the worktree could not be removed, removing it again does not run teardown. Resume the job to set it up again.
 - If the worktree folder is already gone, teardown does not run and the job page says so.
 - Resuming a cancelled job after teardown ran, or partly ran, with its worktree still there, runs setup again.
 
