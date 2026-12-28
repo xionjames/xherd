@@ -49,34 +49,53 @@ fn failure(why: &str, output: impl Into<String>) -> Failure {
     }
 }
 
-/// The daemon writes the hook files again after a copy, which may have brought
-/// a runtime's settings file over them: it holds the plugins and packs.
+/// The daemon writes the hook files again during setup, as a copy or a command
+/// may replace a runtime's settings file: it holds the plugins and packs.
 pub struct HookFilesReq {
     pub job: Job,
     pub reply: oneshot::Sender<Result<(), ActionError>>,
 }
 
 /// Copy the profile's entries (R2), in process or through `xherd copy-files`
-/// as the agents' user, then write the hook files. Returns the warnings.
+/// as the agents' user. Returns the warnings.
 pub(crate) async fn copy(
     xherd_bin: String,
     entries: Vec<String>,
     job: Job,
-    hooks: mpsc::UnboundedSender<HookFilesReq>,
 ) -> Result<Vec<String>, Failure> {
     let (Some(source), Some(worktree)) = (job.repo.clone(), job.workdir.clone()) else {
         return Err(failure("no worktree", "the job has no worktree"));
     };
     let (source, worktree) = (PathBuf::from(source), PathBuf::from(worktree));
-    let warnings = if xherd_core::runner::runner_socket().is_some() {
-        copy_as_agent(&xherd_bin, &source, &worktree, &entries).await?
-    } else {
-        xherd_git::Git::new("git")
-            .copy_untracked(&source, &worktree, &entries)
-            .await
-            .map_err(|e| failure("copy refused", e.to_string()))?
-            .warnings
-    };
+    if xherd_core::runner::runner_socket().is_some() {
+        return copy_as_agent(&xherd_bin, &source, &worktree, &entries).await;
+    }
+    xherd_git::Git::new("git")
+        .copy_untracked(&source, &worktree, &entries)
+        .await
+        .map(|c| c.warnings)
+        .map_err(|e| failure("copy refused", e.to_string()))
+}
+
+/// Run a step, then write the hook files when it failed or `due` (it copied,
+/// or it is the last). The step's own failure is the one reported.
+pub(crate) async fn with_hooks(
+    step: impl Future<Output = Result<Vec<String>, Failure>>,
+    due: bool,
+    job: Job,
+    hooks: mpsc::UnboundedSender<HookFilesReq>,
+) -> Result<Vec<String>, Failure> {
+    let result = step.await;
+    if !due && result.is_ok() {
+        return result;
+    }
+    let written = write_hooks(job, hooks).await;
+    let warnings = result?;
+    written?;
+    Ok(warnings)
+}
+
+async fn write_hooks(job: Job, hooks: mpsc::UnboundedSender<HookFilesReq>) -> Result<(), Failure> {
     let (reply, done) = oneshot::channel();
     let gone = || failure("hook files", "the daemon is stopping");
     hooks
@@ -84,8 +103,7 @@ pub(crate) async fn copy(
         .map_err(|_| gone())?;
     done.await
         .map_err(|_| gone())?
-        .map_err(|e| failure("hook files", e.message))?;
-    Ok(warnings)
+        .map_err(|e| failure("hook files", e.message))
 }
 
 async fn copy_as_agent(

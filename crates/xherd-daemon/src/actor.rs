@@ -3431,14 +3431,18 @@ impl Actor {
     /// The profile the agent was created on, read at each use so a change in
     /// Settings applies at once; `None` when unset or deleted.
     async fn profile(&self) -> Option<xherd_core::profile::Profile> {
-        let id = self.job.profile.as_deref()?;
-        self.env
-            .store
-            .list_profiles()
-            .await
-            .ok()?
-            .into_iter()
-            .find(|p| p.id == id)
+        self.read_profile().await.ok().flatten()
+    }
+
+    /// `profile`, telling a store that cannot be read from no profile.
+    async fn read_profile(
+        &self,
+    ) -> Result<Option<xherd_core::profile::Profile>, xherd_store::StoreError> {
+        let Some(id) = self.job.profile.as_deref() else {
+            return Ok(None);
+        };
+        let all = self.env.store.list_profiles().await?;
+        Ok(all.into_iter().find(|p| p.id == id))
     }
 
     /// The profile's test or lint command (R-115), run in the worktree like a task's
@@ -5193,11 +5197,18 @@ impl Actor {
         {
             return false;
         }
-        let (copy, commands) = self
-            .profile()
-            .await
-            .map(|p| (p.copy, p.setup))
-            .unwrap_or_default();
+        let (copy, commands) = match self.read_profile().await {
+            Ok(p) => p.map(|p| (p.copy, p.setup)).unwrap_or_default(),
+            Err(e) => {
+                let why = "the profile cannot be read";
+                self.fail_setup(setup::Failure {
+                    why: why.into(),
+                    output: format!("{why}: {e}"),
+                })
+                .await;
+                return true;
+            }
+        };
         self.setup_steps = (!copy.is_empty())
             .then_some(setup::Step::Copy(copy))
             .into_iter()
@@ -5240,15 +5251,17 @@ impl Actor {
                 result: WorkResult::Setup { run, result },
             });
         };
+        let due = matches!(step, setup::Step::Copy(_)) || self.setup_steps.is_empty();
+        let (job, hooks) = (self.job.clone(), self.env.hook_files.clone());
         match step {
             setup::Step::Copy(entries) => {
                 let copy = setup::copy(
                     self.env.settings.get().xherd_bin.clone(),
                     entries,
                     self.job.clone(),
-                    self.env.hook_files.clone(),
                 );
-                self.setup_task = Some(tokio::spawn(async move { done(copy.await) }));
+                let step = setup::with_hooks(copy, due, job, hooks);
+                self.setup_task = Some(tokio::spawn(async move { done(step.await) }));
             }
             setup::Step::Command(line) => {
                 let argv = self
@@ -5258,7 +5271,8 @@ impl Actor {
                 let env = self.session_env(self.job.port_base.unwrap_or_default(), None);
                 let wd = PathBuf::from(self.job.workdir.clone().unwrap_or_default());
                 let command = setup::command(argv, env, wd, self.env.secrets.clone());
-                self.setup_task = Some(tokio::spawn(async move { done(command.await) }));
+                let step = setup::with_hooks(command, due, job, hooks);
+                self.setup_task = Some(tokio::spawn(async move { done(step.await) }));
             }
         }
     }
@@ -5271,8 +5285,9 @@ impl Actor {
     }
 
     /// Stop the running setup step (cancel, pause): the next start runs
-    /// setup again from the beginning. Waits for the task, so nothing still
-    /// writes into a worktree that is about to be removed.
+    /// setup again from the beginning. Waits for the task, which ends a
+    /// command; a copy run in this process cannot be interrupted and may
+    /// still be writing.
     async fn abort_setup(&mut self) {
         if let Some(task) = self.setup_task.take() {
             task.abort();
@@ -5347,24 +5362,35 @@ impl Actor {
                 let _ = self.start_session(port_base, before).await;
             }
             Err(f) => {
-                state.state = SetupState::Failed;
-                state.output = Some(f.output);
-                let step = state.step.clone().unwrap_or_default();
-                self.setup_steps.clear();
-                self.job.fire(Trigger::SessionLost, self.now());
-                self.log(
-                    None,
-                    "setup-failed",
-                    Some(json!({"step": step, "why": f.why})),
-                )
-                .await;
-                self.notify(
-                    "error",
-                    format!("{}: setup failed at `{step}` ({})", self.job.name, f.why),
-                );
+                self.fail_setup(f).await;
                 self.commit(before).await;
             }
         }
+    }
+
+    /// Stop the job over a setup failure; the caller commits.
+    async fn fail_setup(&mut self, f: setup::Failure) {
+        let s = self.job.setup.get_or_insert_default();
+        s.state = SetupState::Failed;
+        s.output = Some(f.output);
+        let step = s.step.clone().unwrap_or_default();
+        self.setup_steps.clear();
+        self.job.fire(Trigger::SessionLost, self.now());
+        self.log(
+            None,
+            "setup-failed",
+            Some(json!({"step": step, "why": f.why})),
+        )
+        .await;
+        let at = if step.is_empty() {
+            String::new()
+        } else {
+            format!(" at `{step}`")
+        };
+        self.notify(
+            "error",
+            format!("{}: setup failed{at} ({})", self.job.name, f.why),
+        );
     }
 
     async fn launch(&mut self, port_base: u16) -> Result<(), ActionError> {

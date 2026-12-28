@@ -252,6 +252,27 @@ async fn a_failed_command_stops_the_job_and_retry_reads_the_profile_again() {
 }
 
 #[tokio::test]
+async fn the_hooks_are_written_again_after_the_commands() {
+    let drop_hooks = "mkdir -p .claude && echo {} > .claude/settings.local.json";
+    let last = format!("{drop_hooks}; exit 1");
+    for (name, command, status) in [
+        ("h-1", drop_hooks, Status::Running),
+        ("h-2", last.as_str(), Status::Error),
+    ] {
+        let t = daemon().await;
+        profile(&t, &[], &[command]).await;
+        let job = new_job(&t, name).await;
+        let job = wait(&t, &job.name, "ended setup", |j| {
+            j.status == status && (j.session_since.is_some() || status == Status::Error)
+        })
+        .await;
+        let hooks =
+            std::fs::read_to_string(worktree(&job).join(".claude/settings.local.json")).unwrap();
+        assert!(hooks.contains("session-start"), "{name}: {hooks}");
+    }
+}
+
+#[tokio::test]
 async fn a_refused_copy_stops_the_job() {
     let t = daemon().await;
     let outside = t.home.path().join("outside");
@@ -419,7 +440,11 @@ async fn a_copied_file_is_refused_in_a_commit() {
 #[tokio::test]
 async fn a_restored_worktree_is_set_up_again() {
     let t = daemon().await;
-    profile(&t, &[".env"], &[]).await;
+    // A negated rule beats the excludes file: git lists the copy as untracked.
+    std::fs::write(t.repo.path().join(".gitignore"), ".env\n!local.yml\n").unwrap();
+    git(t.repo.path(), &["commit", "-q", "-am", "negate"]);
+    std::fs::write(t.repo.path().join("local.yml"), "key: dev\n").unwrap();
+    profile(&t, &[".env", "local.yml"], &[]).await;
     let job = new_job(&t, "s-11").await;
     let job = wait(&t, &job.name, "started", |j| j.session_since.is_some()).await;
     let g = xherd_git::Git::new("git");
@@ -447,4 +472,5 @@ async fn a_restored_worktree_is_set_up_again() {
     let restored = PathBuf::from(back.workdir.unwrap());
     assert!(restored.join(".xherd").is_dir());
     assert!(!restored.join(".xherd/excludes").exists());
+    assert!(!restored.join("local.yml").exists(), "a copy was backed up");
 }
