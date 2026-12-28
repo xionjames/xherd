@@ -717,3 +717,74 @@ async fn a_profile_without_teardown_removes_at_once() {
     assert!(job.worktree_removed_at.is_some());
     assert_eq!(job.teardown, None);
 }
+
+#[tokio::test]
+async fn resume_and_actions_wait_for_teardown() {
+    let t = daemon().await;
+    let file = t.home.path().join("pid");
+    let go = t.home.path().join("go");
+    let command = format!(
+        "echo $$ > '{}'; while [ ! -e '{}' ]; do sleep 0.02; done; exit 1",
+        file.display(),
+        go.display()
+    );
+    let (mut p, job) = torn(&t, "t-7", &[&command]).await;
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    pid_in(&file).await;
+    for action in [
+        UserAction::Resume,
+        UserAction::ActionRun {
+            id: "test".into(),
+            approve: true,
+            port_base: None,
+        },
+        UserAction::ActionRestart {
+            id: "test".into(),
+            approve: true,
+        },
+    ] {
+        let e = t.d.action(&job.name, action).await.unwrap_err();
+        assert_eq!(e.code, "teardown_running");
+    }
+
+    std::fs::write(&go, "").unwrap();
+    wait(&t, &job.name, "failed", |j| {
+        teardown_state(j) == Some(SetupState::Failed)
+    })
+    .await;
+    // What teardown dropped is created again.
+    let id = p.id.clone();
+    p.setup = vec!["echo again >> ran".into()];
+    t.d.update_profile(&id, p).await.unwrap();
+    t.d.action(&job.name, UserAction::Resume).await.unwrap();
+    let job = wait(&t, &job.name, "set up again", |j| {
+        state(j) == Some(SetupState::Done) && j.status == Status::Running
+    })
+    .await;
+    assert_eq!(job.teardown, None);
+    assert_eq!(
+        std::fs::read_to_string(worktree(&job).join("ran")).unwrap(),
+        "again\n"
+    );
+}
+
+#[tokio::test]
+async fn a_restart_fails_the_interrupted_teardown() {
+    let t = daemon().await;
+    let file = t.home.path().join("pid");
+    let command = format!("sleep 60 & echo $! > '{}'; wait", file.display());
+    let (_, job) = torn(&t, "t-8", &[&command]).await;
+    t.d.action(&job.name, CANCEL_AND_REMOVE).await.unwrap();
+    pid_in(&file).await;
+    let o = Options::new(Arc::new(FakeDriver::default()), Arc::new(SystemClock));
+    let d = Daemon::start(t.d.paths.clone(), o).await.unwrap();
+    let after = d.action(&job.name, UserAction::Get).await.unwrap();
+    assert_eq!(teardown_state(&after), Some(SetupState::Failed));
+    assert_eq!(after.worktree_removed_at, None);
+    assert_eq!(
+        after.teardown.unwrap().output.as_deref(),
+        Some("interrupted by a restart")
+    );
+    // Ends the first daemon's command.
+    t.d.action(&job.name, remove(true)).await.unwrap();
+}

@@ -1139,6 +1139,7 @@ impl Actor {
         self.backfill_stages().await;
         self.lose_permissions().await;
         self.fail_interrupted_setup().await;
+        self.fail_interrupted_teardown().await;
         while let Some(msg) = rx.recv().await {
             match msg {
                 Msg::Report(r, origin, reply) => {
@@ -3921,11 +3922,18 @@ impl Actor {
                         format!("{}'s worktree was removed", self.job.name),
                     ));
                 }
+                self.refuse_during_teardown()?;
                 if self.job.fire(Trigger::Resume, now).is_none() {
                     return Err(refuse(
                         "not_allowed",
                         format!("{} is {}", self.job.name, self.job.status),
                     ));
+                }
+                // What teardown dropped is created again (#362).
+                if self.job.teardown.take().is_some()
+                    && let Some(s) = self.job.setup.as_mut()
+                {
+                    *s = Setup::default();
                 }
                 self.prepare_resume(true).await;
                 self.after_limit_wait();
@@ -4207,6 +4215,7 @@ impl Actor {
                 approve,
                 port_base,
             } => {
+                self.refuse_during_teardown()?;
                 self.run_action(id, *approve, *port_base).await?;
                 return Ok(());
             }
@@ -4216,6 +4225,7 @@ impl Actor {
                 return Ok(());
             }
             UserAction::ActionRestart { id, approve } => {
+                self.refuse_during_teardown()?;
                 self.require_running_action(id)?;
                 if self.stopping.contains(id) {
                     return Err(refuse("action_stopping", format!("`{id}` is stopping")));
@@ -5206,6 +5216,39 @@ impl Actor {
             .await;
         self.next_teardown_step().await;
         Ok(())
+    }
+
+    /// Nothing starts in a worktree while its resources are being dropped.
+    fn refuse_during_teardown(&self) -> Result<(), ActionError> {
+        if self.tearing_down() {
+            return Err(refuse(
+                "teardown_running",
+                format!("{}: teardown is running", self.job.name),
+            ));
+        }
+        Ok(())
+    }
+
+    fn tearing_down(&self) -> bool {
+        self.job
+            .teardown
+            .as_ref()
+            .is_some_and(|s| s.state == SetupState::Running)
+    }
+
+    /// A teardown the last daemon left running keeps the worktree: the user
+    /// runs it again or removes without it (R4).
+    async fn fail_interrupted_teardown(&mut self) {
+        if !self.tearing_down() {
+            return;
+        }
+        let why = "interrupted by a restart";
+        self.fail_teardown(setup::Failure {
+            why: why.into(),
+            output: why.into(),
+        })
+        .await;
+        self.commit(self.job.status).await;
     }
 
     /// Spawn the next teardown command; it comes back as
