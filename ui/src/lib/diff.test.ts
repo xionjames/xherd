@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expand, filterFiles, fingerprint, gaps, hunkStart, lineDiff, matches, parseUnified, sourceLines, STEP } from './diff';
+import { expand, filterFiles, fingerprint, gaps, hunkDiff, hunkStart, lineDiff, matches, parseUnified, sourceLines, STEP } from './diff';
 
 describe('parseUnified', () => {
   it('reads files, hunks and line numbers', () => {
@@ -270,5 +270,23 @@ describe('expand', () => {
     const out = expand(two, new102, { 0: { up: 3, down: 0 }, 1: { up: 2, down: 2 } });
     expect(out.filter((l) => l.kind !== 'c' || two.lines.includes(l)).map((l) => l.text).filter((t) => t.startsWith('@@'))).toEqual(['@@ -8,7 +8,8 @@ head one', '@@ -50,6 +51,7 @@ head two']);
     expect(out.filter((l) => l.kind === 'a').map((l) => l.text)).toEqual(['X11', 'Y11', 'Z']);
+  });
+});
+
+describe('hunkDiff', () => {
+  const text = (a: string[]) => a.join('\n') + '\n';
+  const before = Array.from({ length: 30 }, (_, i) => `l${i + 1}`);
+
+  it('keeps a few lines around each change and lets the rest be revealed', () => {
+    const after = before.map((l) => (l === 'l15' ? 'changed' : l));
+    const d = hunkDiff(text(before), text(after));
+    expect(d.lines.map((l) => l.text)).toEqual(['@@ -12,7 +12,7 @@', 'l12', 'l13', 'l14', 'l15', 'changed', 'l16', 'l17', 'l18']);
+    expect(matches(d, sourceLines(text(after)))).toBe(true);
+    expect(expand(d, sourceLines(text(after)), {}).flatMap((l) => (l.gap ? [l.gap.hidden] : []))).toEqual([11, 12]);
+    expect(expand(d, sourceLines(text(after)), { 0: { up: STEP, down: 0 }, 1: { up: 0, down: STEP } }).filter((l) => l.kind !== 'h')).toHaveLength(31);
+  });
+
+  it('shows a new file as added lines only', () => {
+    expect(hunkDiff('', 'a\nb\n').lines.map((l) => l.kind + l.text)).toEqual(['h@@ -0,0 +1,2 @@', 'aa', 'ab']);
   });
 });
