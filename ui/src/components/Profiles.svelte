@@ -23,12 +23,14 @@
     autonomy?: string; permissionMode?: string; runtime?: string; models?: Record<string, string>; sensitivePaths?: string[]; mcpTools?: string[]; maxDiffLines?: number;
     jobTokenBudget?: number; testCommand?: string; lintCommand?: string; instructions?: string;
     actions?: ActionDef[];
+    copy?: string[]; setup?: string[];
   };
   type Form = {
     id: string; name: string; match: string; baseBranch: string; stagingBranch: string;
     autonomy: string; permissionMode: string; runtime: string; models: Record<string, string>; sensitivePaths: string; mcpTools: string; maxDiffLines: string; jobTokenBudget: string;
     testCommand: string; lintCommand: string; instructions: string;
     actions: ActionDef[];
+    copy: string; setup: string;
   };
 
   let profiles = $state<Profile[]>([]);
@@ -42,7 +44,7 @@
   // Runtimes that can choose a model get a model field each.
   const modelRuntimes = $derived(runtimes(app.state?.plugins).filter((r) => r.chooseModel));
 
-  const blank = (): Form => ({ id: '', name: '', match: '', baseBranch: '', stagingBranch: '', autonomy: '', permissionMode: '', runtime: '', models: {}, sensitivePaths: '', mcpTools: '', maxDiffLines: '', jobTokenBudget: '', testCommand: '', lintCommand: '', instructions: '', actions: [] });
+  const blank = (): Form => ({ id: '', name: '', match: '', baseBranch: '', stagingBranch: '', autonomy: '', permissionMode: '', runtime: '', models: {}, sensitivePaths: '', mcpTools: '', maxDiffLines: '', jobTokenBudget: '', testCommand: '', lintCommand: '', instructions: '', actions: [], copy: '', setup: '' });
   const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
   const opt = (s: string) => (s.trim() ? s.trim() : undefined);
   const num = (s: string) => (s.trim() === '' ? undefined : Number(s));
@@ -54,6 +56,7 @@
       sensitivePaths: p.sensitivePaths ? p.sensitivePaths.join('\n') : '', mcpTools: (p.mcpTools ?? []).join('\n'), maxDiffLines: p.maxDiffLines?.toString() ?? '',
       jobTokenBudget: p.jobTokenBudget?.toString() ?? '', testCommand: p.testCommand ?? '', lintCommand: p.lintCommand ?? '', instructions: p.instructions ?? '',
       actions: (p.actions ?? []).map((a) => ({ ...a })),
+      copy: (p.copy ?? []).join('\n'), setup: (p.setup ?? []).join('\n'),
     };
   }
   // An empty "sensitive paths" box means the global list; the checkbox below
@@ -87,6 +90,7 @@
       testCommand: opt(f.testCommand), lintCommand: opt(f.lintCommand), instructions: opt(f.instructions),
       // The profile is replaced as a whole: always send the list, or saving would clear it.
       actions: f.actions.map((a) => ({ ...a, id: a.id.trim() || slug(a.label) })),
+      copy: lines(f.copy), setup: lines(f.setup),
     };
   }
 
@@ -261,6 +265,15 @@
         <label class="f">MCP tools
           <textarea class="mono" rows="3" bind:value={form.mcpTools} placeholder="mcp__jira__get_issue"></textarea>
           <span class="hint">One per line. These tools run without asking, added to the agent's. Nothing is written in the ask mode; a change applies at the next session start.</span></label>
+      </div>
+      <div class="grp">
+        <header><h3>New worktrees</h3><span class="hint">Done once per job, before the agent starts.</span></header>
+        <label class="f">Files to copy
+          <textarea class="mono" rows="3" bind:value={form.copy} placeholder={'.env\nconfig/local.json'}></textarea>
+          <span class="hint">One file or folder per line, relative to the repository root, up to 50. Only untracked files are copied. The agent can read them: use dev and test credentials only.</span></label>
+        <label class="f">Setup commands
+          <textarea class="mono" rows="3" bind:value={form.setup} placeholder={'pnpm install'}></textarea>
+          <span class="hint">One per line, run in order in the worktree, up to 10, 30 minutes each.</span></label>
       </div>
       <div class="grp">
         <header><h3>Checks before every commit</h3><span class="hint">Optional. Leave both empty to run nothing.</span></header>

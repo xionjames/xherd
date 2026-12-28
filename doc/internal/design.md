@@ -735,7 +735,8 @@ Tick an item when it is done (tests green on its branch). The per-feature detail
   - [x] Job names and tickets, Ask and Finish, worktree removal
   - [x] Job actions and action discovery (§5.1, R-609…R-613), file drop and paste (§5.2, R-708), job port proxy (§8.5, R-614), keyboard shortcuts
   - [x] Phones (R-672): remote access behind a proxy, device pairing, installable app, Web Push, a phone as remote control
-  - [ ] Worktree setup: untracked-file copy (R-005a), `setup:` commands (R-654), teardown commands, a recipe for one database per job (#340, #362)
+  - [x] Worktree setup: untracked-file copy (R-005a) and `setup:` commands (R-654) from the repo profile (#340)
+  - [ ] Worktree setup: teardown commands, a recipe for one database per job (#362)
   - [ ] Gate defaults: `important` as the default autonomy, design moved to class `critical` (changes the spec §6.3 table; update it in the same change; #361)
   - [ ] Codex (#356) and OpenRouter (#357) run for real; unverified runtimes and providers labelled experimental (#363)
   - [ ] UI: simpler New job and job page, "job" and "agent" used consistently (#374)

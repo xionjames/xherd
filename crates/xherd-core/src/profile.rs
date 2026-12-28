@@ -16,6 +16,9 @@ pub const MAX_NAME: usize = 60;
 pub const MAX_MATCHES: usize = 20;
 pub const MAX_INSTRUCTIONS: usize = 4000;
 pub const MAX_TEST_COMMAND: usize = 500;
+pub const MAX_COPY: usize = 50;
+pub const MAX_SETUP: usize = 10;
+pub const MAX_SETUP_COMMAND: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -91,6 +94,14 @@ pub struct Profile {
     /// use without asking, added to its agent's (issue #292, R1, R2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_tools: Vec<String>,
+    /// Untracked files and folders copied from the source checkout into new
+    /// worktrees, relative to the repository root (issue #340, R1, R2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copy: Vec<String>,
+    /// Shell commands run in order in a new worktree, before the agent starts
+    /// (issue #340, R1, R6). Only ever written by the user.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setup: Vec<String>,
 }
 
 /// A remote URL as `host/owner/repo`: no scheme, user, `.git` or trailing
@@ -224,6 +235,60 @@ fn clean_command(field: &str, c: &mut Option<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// The `copy` entries without `./`, repeated or trailing `/` and repeats; one
+/// that could leave the repository or reach git's or xherd's files is refused
+/// (issue #340, R3).
+fn clean_copy(entries: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for entry in entries {
+        let e = entry.trim();
+        if e.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = e.split('/').filter(|c| !matches!(*c, "" | ".")).collect();
+        if parts.is_empty()
+            || e.starts_with(['/', '~'])
+            || e.chars().any(char::is_control)
+            || parts.iter().any(|c| {
+                *c == ".." || c.eq_ignore_ascii_case(".git") || c.eq_ignore_ascii_case(".xherd")
+            })
+        {
+            return Err(format!(
+                "copy {e:?}: a path inside the repository, not into .git or .xherd"
+            ));
+        }
+        let clean = parts.join("/");
+        if !out.contains(&clean) {
+            out.push(clean);
+        }
+    }
+    if out.len() > MAX_COPY {
+        return Err(format!("copy: up to {MAX_COPY} entries"));
+    }
+    Ok(out)
+}
+
+/// The `setup` commands trimmed, empty ones dropped; each one line.
+fn clean_setup(commands: &[String]) -> Result<Vec<String>, String> {
+    let out: Vec<String> = commands
+        .iter()
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+        .collect();
+    if out.len() > MAX_SETUP {
+        return Err(format!("setup: up to {MAX_SETUP} commands"));
+    }
+    if out
+        .iter()
+        .any(|c| c.chars().count() > MAX_SETUP_COMMAND || c.contains(['\n', '\r', '\0']))
+    {
+        return Err(format!(
+            "setup: one line each, up to {MAX_SETUP_COMMAND} characters"
+        ));
+    }
+    Ok(out)
+}
+
 /// Clean up and validate a profile the user sent (trims, drops empty and
 /// repeated entries). `others` are the names of the other profiles.
 pub fn check(p: &mut Profile, others: &[&str]) -> Result<(), String> {
@@ -312,6 +377,8 @@ pub fn check(p: &mut Profile, others: &[&str]) -> Result<(), String> {
         }
     }
     crate::mcp::check_tools(&p.mcp_tools)?;
+    p.copy = clean_copy(&p.copy)?;
+    p.setup = clean_setup(&p.setup)?;
     Ok(())
 }
 
@@ -521,6 +588,53 @@ mod tests {
     }
 
     #[test]
+    fn copy_and_setup_are_cleaned_bounded_and_round_trip() {
+        let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut p = prof("A", &["github.com/acme/*"]);
+        p.copy = strings(&[" ./.env ", "", "web//certs/", ".env", "a/./b", ".gitignore"]);
+        p.setup = strings(&[" pnpm install ", "", "make db", "make db"]);
+        assert_eq!(check(&mut p, &[]), Ok(()));
+        assert_eq!(p.copy, [".env", "web/certs", "a/b", ".gitignore"]);
+        assert_eq!(p.setup, ["pnpm install", "make db", "make db"]);
+        let back: Profile = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
+        // none: the keys are not written, and old profiles load
+        let none = serde_json::to_value(prof("B", &["/w"])).unwrap();
+        assert!(none.get("copy").is_none() && none.get("setup").is_none());
+
+        let bad = |copy: &[&str], setup: &[&str]| {
+            let mut p = prof("A", &["github.com/acme/*"]);
+            p.copy = strings(copy);
+            p.setup = strings(setup);
+            check(&mut p, &[]).is_err()
+        };
+        for entry in [
+            "/etc/passwd",
+            "~/.ssh",
+            ".",
+            "./",
+            "..",
+            "a/../../b",
+            ".git",
+            "a/.GIT/config",
+            ".xherd/job.json",
+            "a\nb",
+        ] {
+            assert!(bad(&[entry], &[]), "{entry:?}");
+        }
+        let many: Vec<String> = (0..=MAX_COPY).map(|i| format!("f{i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert!(bad(&many, &[]));
+        assert!(!bad(&many[..MAX_COPY], &[]));
+        assert!(bad(&[], &["true"; MAX_SETUP + 1]));
+        assert!(!bad(&[], &["true"; MAX_SETUP]));
+        assert!(bad(&[], &["a\nb"]));
+        assert!(bad(&[], &["a\rb"]));
+        assert!(bad(&[], &[&"é".repeat(MAX_SETUP_COMMAND + 1)]));
+        assert!(!bad(&[], &[&"é".repeat(MAX_SETUP_COMMAND)]));
+    }
+
+    #[test]
     fn json_is_camel_case_with_match() {
         let p: Profile = serde_json::from_str(
             r#"{"name":"A","match":["github.com/a/b"],"baseBranch":"develop","maxDiffLines":5}"#,
@@ -556,6 +670,7 @@ mod tests {
         assert_eq!(p.base_branch.as_deref(), Some("main"));
         assert_eq!(p.test_command.as_deref(), Some("cargo test"));
         assert_eq!(p.lint_command, None);
+        assert!(p.copy.is_empty() && p.setup.is_empty());
         let ids: Vec<_> = p.actions.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, ["test", "lint"]);
         assert_eq!(draft(&j, "/work/app/").name, "app");

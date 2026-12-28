@@ -6,6 +6,9 @@ use std::time::Duration;
 
 use xherd_core::exec::{Cmd, ExecError, run};
 
+mod copy;
+pub use copy::{Copied, copied_files};
+
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
     #[error(transparent)]

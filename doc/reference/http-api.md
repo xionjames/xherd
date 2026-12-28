@@ -128,13 +128,15 @@ The steer routes: `GET /state` (its `config` reduced to the keys the UI needs, w
 | `POST /jobs/{id}/open-files` | Shows the worktree in the computer's file manager (`open`, `explorer` or `xdg-open`, 10 s timeout); answers `{ok: true}`. Only for a request from the daemon's own computer (loopback, no proxy headers): `local_only` (403) for a bearer, proxied or remote request, `steer_only` (403) for a paired device, `native_only` (403) in the container, `open_failed` (500, with the end of the opener's stderr) when it fails or times out, `no_workspace` for a job without a worktree. `openIn.hidden` does not affect it. With `?path=` (as above) it shows that file selected (`open -R`, `explorer /select,`; `xdg-open` opens the folder that holds it) and never opens or runs the file; `no_such_doc` (404) for a refused path, and then nothing is run |
 | `POST /jobs/{id}/user-time {ms}` | Time you spent on the job page (Time page) |
 
+A job created while a repo profile matched has `setup: {state, index, total, step?, output?, warnings?}`: `state` is `pending`, `running`, `failed` or `done`; `step` is `copy` or the command; `output` is set on a failed step only (redacted, the last 16 KiB); `warnings` lists the skipped entries. While `state` is `running` the job's status is `running` and `send` is refused with `setting_up`. A failed setup leaves the job in `error`; `resume` retries it from the start. Events: `setup-started`, `setup-failed`, `setup-done`.
+
 ### Repositories and profiles
 
 | Method and path | Does |
 |---|---|
 | `GET /repos` | Repositories used before and cloned ones, newest first |
 | `POST /repos/resolve` | A path or URL → branches, default base, matching profile (or `suggestedMatch`) |
-| `GET /profiles`, `POST /profiles`, `PUT /profiles/{id}`, `DELETE /profiles/{id}` | Repo profiles (`mcpTools` as for agents) |
+| `GET /profiles`, `POST /profiles`, `PUT /profiles/{id}`, `DELETE /profiles/{id}` | Repo profiles (`mcpTools` as for agents; `copy` and `setup` are lists of strings, left out when empty, with the limits in [Configuration](configuration.md#repo-profiles)) |
 | `GET /profiles/export`, `POST /profiles/import` | All profiles as JSON; import is all or nothing and replaces profiles with the same name |
 
 ### Saved agents

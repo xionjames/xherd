@@ -46,6 +46,10 @@ pub struct Cmd {
     /// Stdout and stderr go to ours instead of being captured (a live log in
     /// a terminal); `Output` then has them empty.
     pub inherit_output: bool,
+    /// A process the command leaves behind may hold its output: after the
+    /// command has exited, the deadline gives up on the output and keeps the
+    /// exit code instead of killing the group. Not carried to the runner.
+    pub leave_background: bool,
     /// Runs as the agent user: through the runner when the daemon has one
     /// (`runner::use_runner`, in the container, R-1203), else in place.
     pub as_agent: bool,
@@ -66,6 +70,7 @@ impl Cmd {
             max_output: DEFAULT_MAX_OUTPUT,
             redact: Vec::new(),
             inherit_output: false,
+            leave_background: false,
             as_agent: false,
         }
     }
@@ -91,6 +96,11 @@ impl Cmd {
     }
     pub fn inherit_output(mut self) -> Cmd {
         self.inherit_output = true;
+        self
+    }
+    /// See `leave_background`.
+    pub fn leave_background(mut self) -> Cmd {
+        self.leave_background = true;
         self
     }
     /// See `as_agent`.
@@ -212,6 +222,8 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
         source,
     })?;
     let pid = child.id();
+    // `kill_on_drop` reaches the child only; this takes its group with it.
+    let mut group = GroupGuard(pid);
 
     if let Some(bytes) = cmd.stdin {
         let mut stdin = child.stdin.take().expect("stdin piped");
@@ -229,7 +241,10 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
         .take()
         .map(|e| tokio::spawn(read_capped(e, cmd.max_output)));
 
-    let (code, timed_out) = match tokio::time::timeout(cmd.timeout, child.wait()).await {
+    // One deadline for the exit and for the output: a background process can
+    // hold the pipes long after the command has exited.
+    let deadline = tokio::time::Instant::now() + cmd.timeout;
+    let (mut code, mut timed_out) = match tokio::time::timeout_at(deadline, child.wait()).await {
         Ok(status) => {
             let status = status.map_err(|source| ExecError::Io {
                 program: program.clone(),
@@ -243,16 +258,26 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
             (None, true)
         }
     };
-    // After a timeout, grandchildren holding the pipes were killed with the group.
-    type Reader = tokio::task::JoinHandle<std::io::Result<(Vec<u8>, bool)>>;
-    async fn join(h: Option<Reader>) -> (Vec<u8>, bool) {
-        match h {
-            Some(h) => h.await.ok().and_then(Result::ok).unwrap_or_default(),
-            None => Default::default(),
+    let (mut out, mut err) = (out, err);
+    let mut stdout = join(&mut out, deadline).await;
+    let mut stderr = join(&mut err, deadline).await;
+    let held = stdout.is_none() || stderr.is_none();
+    if held && (timed_out || !cmd.leave_background) {
+        kill_group(pid);
+        (code, timed_out) = (None, true);
+        // A process that left the group survives the kill: give up on its pipe.
+        let grace = tokio::time::Instant::now() + Duration::from_secs(1);
+        if stdout.is_none() {
+            stdout = join(&mut out, grace).await;
+        }
+        if stderr.is_none() {
+            stderr = join(&mut err, grace).await;
         }
     }
-    let (stdout, t1) = join(out).await;
-    let (stderr, t2) = join(err).await;
+    let (stdout, t1) = stdout.unwrap_or_default();
+    let (stderr, t2) = stderr.unwrap_or_default();
+    // Done: what still runs detached itself from our pipes and is left alone.
+    group.0 = None;
     let stderr = redact(&String::from_utf8_lossy(&stderr), &cmd.redact);
     if timed_out {
         tracing::warn!(program = %program, "command timed out; process group killed");
@@ -264,6 +289,26 @@ async fn run_inner(cmd: Cmd, program: String) -> Result<Output, ExecError> {
         timed_out,
         truncated: t1 || t2,
     })
+}
+
+type Reader = tokio::task::JoinHandle<std::io::Result<(Vec<u8>, bool)>>;
+
+/// What a pipe's reader collected; `None` when the pipe is still open at `until`.
+async fn join(reader: &mut Option<Reader>, until: tokio::time::Instant) -> Option<(Vec<u8>, bool)> {
+    let Some(handle) = reader else {
+        return Some(Default::default());
+    };
+    let done = tokio::time::timeout_at(until, handle).await.ok()?;
+    Some(done.ok().and_then(Result::ok).unwrap_or_default())
+}
+
+/// Kills the process group when dropped while still armed.
+struct GroupGuard(Option<u32>);
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        kill_group(self.0);
+    }
 }
 
 #[cfg(unix)]
@@ -312,6 +357,71 @@ mod tests {
         assert!(o.timed_out);
         assert!(!o.success());
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn timeout_covers_output_held_by_a_background_process() {
+        let start = std::time::Instant::now();
+        // The shell exits at once; its background `sleep` keeps the pipes.
+        let o = run(Cmd::new(["sh", "-c", "echo hi; sleep 30 &"]).timeout(Duration::from_secs(1)))
+            .await
+            .unwrap();
+        assert!(o.timed_out);
+        assert_eq!(o.code, None);
+        assert_eq!(o.stdout, b"hi\n");
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn a_background_process_can_be_left_running() {
+        let dir = tempfile::tempdir().unwrap();
+        // `late` appears only if the process outlives the run.
+        let cmd = Cmd::new(["sh", "-c", "(sleep 2; touch late) & exit 3"])
+            .cwd(dir.path())
+            .timeout(Duration::from_secs(1))
+            .leave_background();
+        let o = run(cmd).await.unwrap();
+        assert!(!o.timed_out);
+        assert_eq!(o.code, Some(3));
+        let late = dir.path().join("late");
+        for _ in 0..500 {
+            if late.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(late.exists());
+    }
+
+    #[tokio::test]
+    async fn timeout_does_not_wait_for_a_process_outside_the_group() {
+        let start = std::time::Instant::now();
+        // Leaves the group, so the kill misses it while it holds the pipes.
+        let script = "perl -e 'setpgrp(0,0); sleep 20' & sleep 30";
+        let o = run(Cmd::new(["sh", "-c", script]).timeout(Duration::from_secs(1)))
+            .await
+            .unwrap();
+        assert!(o.timed_out);
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn dropping_the_run_kills_process_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        // The grandchild leaves `late` behind only if it outlives the drop.
+        let cmd =
+            Cmd::new(["sh", "-c", "(sleep 1; touch late) & touch started; wait"]).cwd(dir.path());
+        let started = dir.path().join("started");
+        tokio::select! {
+            r = run(cmd) => panic!("finished early: {r:?}"),
+            () = async {
+                while !started.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            } => {}
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!dir.path().join("late").exists());
     }
 
     #[tokio::test]

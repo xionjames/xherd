@@ -264,6 +264,11 @@ enum Cmd {
         #[arg(long)]
         accept: bool,
     },
+    /// Copy a profile's untracked files for the daemon, as the agents' user
+    /// (R-654): JSON `{source, worktree, entries}` on stdin, `{files,
+    /// warnings}` on stdout.
+    #[command(hide = true)]
+    CopyFiles,
     /// git credential helper: answers `get` with the token of Settings → Git access.
     Credential { op: String },
     /// Git access.
@@ -662,6 +667,7 @@ fn main() -> ExitCode {
             _ => changes_list(c, &job, json),
         }),
         Cmd::Toolchain(ToolchainCmd::Exec { argv }) => toolchain::exec(argv),
+        Cmd::CopyFiles => copy_files(),
         Cmd::Credential { op } => git::credential(&op),
         Cmd::Guard(GuardCmd::PrePush { branch, .. }) => guard::pre_push(&branch),
         Cmd::Open { job, app } => with_client(|c| open_in::open(c, &job, app)),
@@ -763,6 +769,41 @@ fn run_runner(
         Ok(()) => 0,
         Err(e) => {
             eprintln!("xherd runner: {}: {e}", socket.display());
+            1
+        }
+    }
+}
+
+fn copy_files() -> i32 {
+    let copy = || -> Result<serde_json::Value, String> {
+        let req: serde_json::Value =
+            serde_json::from_reader(std::io::stdin().lock()).map_err(|e| e.to_string())?;
+        let path = |key: &str| {
+            req[key]
+                .as_str()
+                .map(std::path::PathBuf::from)
+                .ok_or_else(|| format!("{key} is missing"))
+        };
+        let (source, worktree) = (path("source")?, path("worktree")?);
+        let entries: Vec<String> =
+            serde_json::from_value(req["entries"].clone()).map_err(|e| format!("entries: {e}"))?;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let git = xherd_git::Git::default();
+        let copied = rt
+            .block_on(git.copy_untracked(&source, &worktree, &entries))
+            .map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({"files": copied.files, "warnings": copied.warnings}))
+    };
+    match copy() {
+        Ok(v) => {
+            println!("{v}");
+            0
+        }
+        Err(e) => {
+            eprintln!("xherd copy-files: {e}");
             1
         }
     }

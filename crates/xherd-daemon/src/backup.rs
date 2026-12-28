@@ -47,6 +47,8 @@ const XHERD_SKIP: &[&str] = &[
     "backup.bundle",
     "backup.patch",
     "uploads",
+    // Written again with the copy, which a restored worktree runs anew.
+    "excludes",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -397,7 +399,22 @@ async fn backup_agent(
         .run(&wt, &["ls-files", "--others", "--exclude-standard"])
         .await
         .unwrap_or_default();
+    // Files copied into the worktree (#340) are often credentials, and a
+    // negated ignore rule can list them here despite the job's excludes.
+    let copied = match xherd_git::copied_files(&wt) {
+        Ok(c) => c,
+        Err(e) => {
+            warnings.push(format!(
+                "{}: untracked files not saved: the list of copied files: {e}",
+                a.name
+            ));
+            return Ok(Some(entry));
+        }
+    };
     for rel in untracked.lines().filter(|l| !l.is_empty()) {
+        if copied.iter().any(|c| c == rel) {
+            continue;
+        }
         let from = wt.join(rel);
         let Ok(meta) = std::fs::symlink_metadata(&from) else {
             continue;
@@ -605,6 +622,12 @@ async fn restore_from(
         }
         a.pause_requested_at = None;
         a.background_tasks = 0;
+        // A worktree that is recreated runs copy and setup again (#340).
+        let recreated = a.worktree_removed_at.is_none()
+            && a.workdir.as_deref().is_some_and(|w| !Path::new(w).is_dir());
+        if recreated && a.setup.is_some() {
+            a.setup = Some(Default::default());
+        }
         store.put_job(&a).await.map_err(|e| e.to_string())?;
         if let Err(w) = restore_job(git, e, &a, &job_dir(work, &e.name), &mut out.warnings).await {
             out.warnings.push(format!("{}: {w}", e.name));

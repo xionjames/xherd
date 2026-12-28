@@ -348,9 +348,22 @@ By default a runtime sends its requests to its own vendor with your own login. A
 
 ## Repo profiles
 
-Settings → Repo profiles holds per-repository settings, matched by the `origin` URL (`github.com/acme/*`) or by folder: the base branch, autonomy, tool permissions, runtime, a model per runtime, tripwires (`sensitivePaths`, `maxDiffLines`), a per-job token budget, a **lint command** and a **test command** run at every commit proposal (a failure holds the commit for you), instructions added to every job's `instructions.md`, and saved [actions](#actions) and the [MCP tools](#mcp-tools) jobs may use without asking. Profiles can be exported and imported as JSON. Field by field: [Configuration](../reference/configuration.md#repo-profiles).
+Settings → Repo profiles holds per-repository settings, matched by the `origin` URL (`github.com/acme/*`) or by folder: the base branch, autonomy, tool permissions, runtime, a model per runtime, tripwires (`sensitivePaths`, `maxDiffLines`), a per-job token budget, a **lint command** and a **test command** run at every commit proposal (a failure holds the commit for you), instructions added to every job's `instructions.md`, and saved [actions](#actions) and the [MCP tools](#mcp-tools) jobs may use without asking. It also says how to prepare a new worktree (below). Profiles can be exported and imported as JSON. Field by field: [Configuration](../reference/configuration.md#repo-profiles).
 
 When a job has its pull request or is done and no profile matches its repository, the job page offers **Draft a profile**: Settings → Repo profiles opens a new profile filled in from the job (its remote or folder, its base branch, the actions you allowed, and the `test` and `lint` actions that passed as the test and lint commands). Nothing is saved until you press Save. **Not now** hides the offer for that job only, in this browser, so the next job in the repository offers it again.
+
+## Worktree setup
+
+A new worktree has only what git tracks: no `.env`, no local configuration, no installed dependencies. A repo profile's **New worktrees** fields fix that before the agent starts:
+
+- **Files to copy**: one path per line, relative to the repository root, for example `.env` or `config/local`. xherd copies them (never links them) from the source checkout to the same path in the worktree. Only untracked files are copied. A missing entry or a tracked file is skipped with a warning on the job page.
+- **Setup commands**: one per line, run in order after the copy, for example `pnpm install`. Each has 30 minutes. A command is not finished while a process it started still holds its output: after `server &` the step waits out the 30 minutes, fails as timed out, and the process is killed. To leave one running, redirect its output: `server >/dev/null 2>&1 &`.
+
+While this runs, the job is *running* and holds a slot, and the job page shows **Setting up the worktree** with the current step. The agent and its first prompt start only after every step succeeded; later sessions of the job do not run them again. When a step fails or times out, the job goes to *error* and the card shows **Setup failed** with the step and the end of its output (the values in `secrets.json` are redacted). Fix the profile and press **Retry** (or resume the job): copy and setup run again from the start, with the profile as it is then. **Pause** and **Cancel** stop the running command, and a later resume starts over; so does a job restored from a [backup](#backups). A daemon restart during setup fails it until you retry. You cannot send text to a job while it is setting up.
+
+**Where the files come from.** The source is the repository the worktree is made from. With a local path that is your checkout. With a repository given as a URL it is xherd's clone in `<workspace>/repos/<host>/<path>`, and files come from nowhere else: put them in that clone, or give the job a local checkout path.
+
+Copied files are hidden from git in that worktree only, so they are not listed as changes, committed or backed up, and a commit proposal that names one is refused. The hiding keeps the global git excludes you had at the time of the copy; a `!` rule in the repository's `.gitignore` overrides it. The coding agent can read every copied file: use development and test credentials, never production ones.
 
 ## MCP tools
 

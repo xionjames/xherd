@@ -391,7 +391,10 @@ impl Daemon {
         if let Some(prefix) = &self.file_opener {
             argv.splice(..1, prefix.iter().cloned());
         }
-        let mut cmd = xherd_core::exec::Cmd::new(argv).timeout(std::time::Duration::from_secs(10));
+        // The file manager may keep the opener's output: it must not be killed.
+        let mut cmd = xherd_core::exec::Cmd::new(argv)
+            .timeout(std::time::Duration::from_secs(10))
+            .leave_background();
         // Not in the allowlist, but the desktop's opener reads them.
         for k in [
             "XDG_DATA_HOME",

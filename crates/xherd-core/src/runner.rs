@@ -664,7 +664,12 @@ async fn serve_one(mut s: UnixStream) {
             return;
         }
         Ok(body) => match serde_json::from_slice::<Request>(&body) {
-            Ok(req) => handle(req).await,
+            // A client that gives up closes the socket (it sends nothing
+            // after its request): drop the command with it.
+            Ok(req) => tokio::select! {
+                reply = handle(req) => reply,
+                _ = s.read_u8() => return,
+            },
             Err(e) => Reply::Refused {
                 message: format!("bad request: {e}"),
             },
@@ -861,6 +866,24 @@ mod tests {
         assert_eq!(o.stderr.trim(), "token=***");
         assert_eq!(o.stdout.len(), 1000);
         assert!(o.truncated);
+    }
+
+    #[tokio::test]
+    async fn closing_the_connection_drops_the_command() {
+        let (dir, sock) = start().await;
+        let cmd =
+            Cmd::new(["sh", "-c", "(sleep 1; touch late) & touch started; wait"]).cwd(dir.path());
+        let started = dir.path().join("started");
+        tokio::select! {
+            r = exec(&sock, cmd) => panic!("finished early: {r:?}"),
+            () = async {
+                while !started.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            } => {}
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!dir.path().join("late").exists());
     }
 
     #[tokio::test]
