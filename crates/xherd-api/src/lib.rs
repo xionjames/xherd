@@ -2984,6 +2984,7 @@ struct ActionBody {
     /// Set origin: the remote's URL (R9).
     url: Option<String>,
     /// Pick flow: the flow's name and its pack (the built-in one by default).
+    /// Promote: the target flow (`feature` by default).
     flow: Option<String>,
     pack: Option<String>,
     /// Cancel: also remove the worktree (R12).
@@ -3235,7 +3236,8 @@ async fn agent_action(
         return Ok(Json(json!({"job": job})));
     }
     if action == "promote" {
-        let job = d.promote(&id, xherd_core::new::FLOW_FEATURE).await?;
+        let flow = b.flow.as_deref().unwrap_or(xherd_core::new::FLOW_FEATURE);
+        let job = d.promote(&id, flow).await?;
         return Ok(Json(json!({"job": job})));
     }
     if action == "pick-flow" {

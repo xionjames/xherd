@@ -179,8 +179,13 @@ enum Cmd {
     Resume { job: String },
     /// Stop a job that is paused by a usage limit from retrying by itself; it stays paused until you resume it.
     CancelWait { job: String },
-    /// Move a quick job that is waiting, with no pull request, to the feature flow at the spec stage.
-    Promote { job: String },
+    /// Move a waiting job with no pull request to a fuller flow: quick to plan or feature, plan to feature.
+    Promote {
+        job: String,
+        /// The flow to move to: plan or feature (default: feature).
+        #[arg(long)]
+        flow: Option<String>,
+    },
     /// Start a new job that continues a done or cancelled one (it starts on the old branch with the old memory.md).
     Continue {
         job: String,
@@ -620,7 +625,11 @@ fn main() -> ExitCode {
         }
         Cmd::Resume { job } => action(&job, "resume", None),
         Cmd::CancelWait { job } => action(&job, "cancel-wait", None),
-        Cmd::Promote { job } => action(&job, "promote", None),
+        Cmd::Promote { job, flow } => action(
+            &job,
+            "promote",
+            flow.map(|f| serde_json::json!({"flow": f})),
+        ),
         Cmd::Continue {
             job,
             prompt,
@@ -2150,6 +2159,17 @@ mod tests {
             cli.cmd,
             Cmd::PickFlow { ref job, ref flow, pack: None } if job == "shop" && flow == "bugfix"
         ));
+    }
+
+    #[test]
+    fn promote_takes_an_optional_flow() {
+        let flow = |v: &[&str]| match Cli::try_parse_from(v.iter().copied()).unwrap().cmd {
+            Cmd::Promote { flow, .. } => flow,
+            _ => panic!("not a promote"),
+        };
+        assert_eq!(flow(&["xherd", "promote", "shop"]), None);
+        let plan = flow(&["xherd", "promote", "shop", "--flow", "plan"]);
+        assert_eq!(plan.as_deref(), Some("plan"));
     }
 
     #[test]
