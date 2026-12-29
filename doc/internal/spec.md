@@ -86,7 +86,7 @@ The first releases were cut against an MVP scope, now shipped and overtaken. Wha
 | **SDD** | Spec-driven development: a method that moves work through written documents and approvals before and while coding. |
 | **xherd** | xherd's built-in SDD. Commands `/xherd:*`. |
 | **Flow pack** | A versioned bundle that defines an SDD for xherd: manifest, prompts per runtime, optional schemas, parser and views. |
-| **Flow** | A path through a pack's stages (`feature`, `bugfix`), or `none` (no SDD). |
+| **Flow** | A path through a pack's stages (`feature`, `plan`, `bugfix`), or `none` (no SDD). |
 | **Stage / step role** | A pack's step (its own id) and the canonical role it maps to: `explore`, `spec`, `design`, `tasks`, `implement`, `review`, `ship`, `pr`, `custom`. |
 | **Gate (✋)** | A point where the job stops and waits for approval: documents, a proposed commit, PR triage, PR replies, or a question. |
 | **Autonomy** | `ask` / `important` / `never`: which gates xherd may approve by itself. |
@@ -265,7 +265,7 @@ Each stage has an **autonomy class**. The level decides which classes xherd may 
 
 | Class | `ask` | `important` | `never` | xherd stages |
 |---|---|---|---|---|
-| `critical` | wait | wait | approve | spec, design, ship |
+| `critical` | wait | wait | approve | spec, plan, design, ship |
 | `routine` | wait | approve | approve | tasks, review |
 | `code` | wait | approve | approve | commit |
 | `human-only` | wait | wait | wait | PR triage, PR replies |
@@ -302,6 +302,7 @@ xherd is xherd's own SDD, written for xherd: documents for each step, approval g
 ### 7.1 Flows
 
 - **feature**: spec ✋ → design ✋ (skippable) → tasks ✋ → implement (commit ✋ per task) → review ✋ → ship ✋ → PR rounds → done.
+- **plan**: plan (`plan.md`: requirements, approach and tasks, one gate) ✋ → implement, review, ship and PR rounds as in feature.
 - **bugfix**: analysis (investigation, root cause, fix approach, the reproduction test; `spec.md` and `tasks.md` under one gate) ✋ → reproduce (the failing test alone, its failing run as evidence; commit ✋) → fix (commit ✋ per task, each verified by the reproduction command) → review ✋ → ship ✋ → PR rounds → done.
 - **PR rounds**: new comments are analysed into items (triage ✋, a decision per comment), fixes are implemented with commit gates, replies are drafted (replies ✋) and posted.
 
@@ -312,6 +313,7 @@ Design may be skipped only when the change is small and local, has no data/API/c
 | Command | Does | XAP calls |
 |---|---|---|
 | `/xherd:feature <KEY> <prompt>` | Read the ticket, explore, write `ticket.md` and `spec.md` | `gate open --role spec` |
+| `/xherd:plan <KEY> <prompt>` | Read the ticket, explore, write `ticket.md` and `plan.md` | `tasks sync`, `gate open plan` |
 | `/xherd:bugfix <KEY> <prompt>` | Investigate without changing repository files, write the bug `spec.md` and `tasks.md` (T01 = the reproduction test) | `tasks sync`, `gate open analysis` |
 | `/xherd:reproduce` | Write the reproduction test only, see it fail for the analysed reason, propose its commit | `task start/done`, `commit propose` |
 | `/xherd:design` | Write `design.md` | `gate open --role design` |
@@ -325,7 +327,7 @@ Design may be skipped only when the change is small and local, has no data/API/c
 
 ### 7.3 Documents
 
-Documents live in the job's spec folder (§7.5): `ticket.md`, `spec.md`, `design.md`, `tasks.md`, `commits.md`, `review.md`, `pr.md`, `memory.md` (short state for fresh sessions), `pr-review.md`, plus private `HANDOFF.md` and `pr-comments.json`.
+Documents live in the job's spec folder (§7.5): `ticket.md`, `spec.md`, `design.md`, `tasks.md`, `plan.md` (the `plan` flow's one document), `commits.md`, `review.md`, `pr.md`, `memory.md` (short state for fresh sessions), `pr-review.md`, plus private `HANDOFF.md` and `pr-comments.json`.
 
 - Frontmatter carries `ticket`, `flow`, `stage`, optional `needs-human` + `reason`, `design: skip` (spec), `template` and `url` (pr). There is **no `approved` key**: approval lives in the ledger (§6.2).
 - Gate documents end with the job's **assumptions**; the spec and the design also list **open questions** (none → "None."), the only place the job states them (R-105a).

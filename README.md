@@ -103,7 +103,7 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 
 ### Agents, flows and skills
 
-- A **flow** is the list of stages a job goes through (the built-in pack has `feature`, `bugfix`, `quick`, a short flow for small changes that you can promote to `feature`, and `auto`, where a triage step picks the flow). Each stage can be given to a saved **agent**; a job runs the agent of its current stage, in a fresh session.
+- A **flow** is the list of stages a job goes through (the built-in pack has `feature`; `plan`, with one plan to approve instead of a spec, a design and a task list; `bugfix`; `quick`, a short flow for small changes; and `auto`, where a triage step picks the flow). A `quick` job can be promoted to `plan` or `feature`, and a `plan` job to `feature`. Each stage can be given to a saved **agent**; a job runs the agent of its current stage, in a fresh session.
 - Save an agent once (runtime, model, autonomy, instructions, guardrails, skills, a memory) as a named, versioned persona, and start jobs from it in the UI, the CLI or the API.
 - A job keeps a snapshot of its agents, so editing one never changes a running job; an agent's memory grows through proposals you accept. If an agent's runtime is switched off, its fallback runtime takes over.
 - Skills are a library of reusable instructions that agents list; each job gets its own copy.
@@ -143,7 +143,6 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 For v1.0 ([the full list](ROADMAP.md#v10)):
 
 - Worktree setup: copy untracked files such as `.env` and run setup commands for each new worktree ([#340](https://github.com/xionjames/xherd/issues/340)).
-- A middle flow between `quick` and `feature`, with one plan to approve ([#365](https://github.com/xionjames/xherd/issues/365)).
 - Run a job's branch from its review gate in one click, and a Ports panel ([#366](https://github.com/xionjames/xherd/issues/366)).
 - The ticket's text given to the job ([#367](https://github.com/xionjames/xherd/issues/367)), and Linear as a tracker ([#368](https://github.com/xionjames/xherd/issues/368)).
 - Linked jobs for a change that touches several repositories ([#369](https://github.com/xionjames/xherd/issues/369)).

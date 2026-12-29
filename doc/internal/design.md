@@ -343,7 +343,7 @@ views: { … }                     # §11
 
 Conditions (`when`) are a fixed vocabulary: `frontmatter`, `fileExists`, `allTasksDone`, `setting`.
 
-A stage may carry a `label` (shown in the UI instead of the name made from its `id`; 1–40 characters), so the bugfix fix stage keeps the id `implement` that the shared prompts enter. The task list is gated wherever a stage's role is `tasks` or its `gate.docs` lists `tasks.md` (`StageDef::gates_tasks`, used by `doc_sha256` and the approved-tasks check). A flow may have several commit-gate stages: a proposal belongs to the current stage when it gates commits, else to the first that does (`Flow::commit_stage`, used by `commit propose`, the next command after approval and the gate's class).
+A stage may carry a `label` (shown in the UI instead of the name made from its `id`; 1–40 characters), so the bugfix fix stage keeps the id `implement` that the shared prompts enter. The task list is gated wherever a stage's role is `tasks` or its `gate.docs` lists `tasks.md` (`StageDef::gates_tasks`, used by `doc_sha256` and the approved-tasks check). A flow may have several commit-gate stages: a proposal belongs to the current stage when it gates commits, else to the first that does (`Flow::commit_stage`, used by `commit propose`, the next command after approval and the gate's class). The `plan` flow is `feature` with its first three stages replaced by `{ id: plan, role: tasks, class: critical, gate: { docs: [plan.md] } }`; `Flow::tasks_file` names the task document `tasks sync` and progress use.
 
 ### 6.3 Normalised state
 
@@ -741,7 +741,7 @@ Tick an item when it is done (tests green on its branch). The per-feature detail
   - [ ] Codex (#356) and OpenRouter (#357) run for real; unverified runtimes and providers labelled experimental (#363)
   - [x] UI: simpler New job and job page, "job" and "agent" used consistently (#374)
   - [ ] First users: five outside users to a first approved commit (#364); templates (#40), repository topics and homepage; decide again on an install script (#354)
-  - [ ] A middle flow: one plan gate (spec, design, tasks), then implement, review, ship (#365)
+  - [x] A middle flow: one plan gate (spec, design, tasks), then implement, review, ship (#365)
   - [ ] Run the job's branch from the review gate, and a Ports panel (on job actions and the port proxy, R-609…R-614; #366)
   - [ ] Ticket text given to jobs through `untrusted::wrap` (R-1201, #367); Linear tracker plugin (#368)
   - [ ] Linked jobs across repositories (shared ticket and spec): data model settled before the formats are frozen; no job controls another (spec D-17; #369)
