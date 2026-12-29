@@ -1,0 +1,327 @@
+//! Reading a job from the terminal (issue #379): `xherd show`.
+
+use serde_json::{Value, json};
+
+use crate::Client;
+
+/// `text` safe for a terminal (R14): newlines and tabs stay, the `\r` of
+/// `\r\n` goes, and every other control character or bidirectional override
+/// is written as a visible escape.
+fn clean(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.replace("\r\n", "\n").chars() {
+        let bidi = matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}')
+            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        if bidi || (c.is_control() && c != '\n' && c != '\t') {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Job-written text after a label: cleaned, later lines indented.
+fn inline(v: &Value) -> String {
+    clean(v.as_str().unwrap_or("")).replace('\n', "\n  ")
+}
+
+/// Job-written text on lines of its own, every one indented so it cannot pass
+/// for a line of xherd's.
+fn block(out: &mut String, indent: &str, text: &str) {
+    for line in clean(text).split('\n') {
+        out.push_str(indent);
+        out.push_str(line);
+        out.push('\n');
+    }
+}
+
+fn list(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().into_iter().flatten()
+}
+
+/// A query value, percent-encoded (`/` stays).
+fn query(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// `xherd show <job>` (R1–R4, R10): exit 0, or 2 when something could not
+/// be read.
+pub fn show(c: &Client, job: &str, json: bool) -> i32 {
+    let v = match c.call("GET", &format!("/jobs/{job}"), None) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("xherd show: {}", clean(&e));
+            return 2;
+        }
+    };
+    let j = &v["job"];
+    let mut code = 0;
+
+    let mut documents = Vec::new();
+    if j["gate"]["kind"] == "docs" {
+        for f in list(&j["gate"]["files"]) {
+            let path = f["path"].as_str().unwrap_or("");
+            match c.call(
+                "GET",
+                &format!("/jobs/{job}/file?path={}", query(path)),
+                None,
+            ) {
+                Ok(d) => documents
+                    .push(json!({"path": d["path"], "text": d["text"], "sha256": d["sha256"]})),
+                Err(e) => {
+                    eprintln!("xherd show: {}: {}", clean(path), clean(&e));
+                    code = 2;
+                }
+            }
+        }
+    }
+
+    // A permission card gets its whole input; an older daemon has no route
+    // for it, and then the card keeps its summary only.
+    let cards: Vec<Value> = list(&j["waiting"])
+        .map(|w| {
+            let mut card = w.clone();
+            if w["kind"] == "permission" {
+                let id = w["id"].as_str().unwrap_or("");
+                let path = format!("/jobs/{job}/permissions/{id}");
+                match c.request(&c.agent, "GET", &path, None) {
+                    Ok((200, p)) => card["input"] = p["input"].clone(),
+                    Ok((405, _)) => card["inputError"] = "the daemon is older than this CLI".into(),
+                    Ok((_, e)) => {
+                        card["inputError"] = e["error"].as_str().unwrap_or("request failed").into();
+                    }
+                    Err(e) => card["inputError"] = e.into(),
+                }
+            }
+            card
+        })
+        .collect();
+
+    let error = failure(j, &v["events"]);
+    if json {
+        let mut head = serde_json::Map::new();
+        for k in [
+            "name",
+            "status",
+            "flow",
+            "stage",
+            "statusSince",
+            "blockReason",
+            "mcpWarning",
+        ] {
+            head.insert(k.into(), j[k].clone());
+        }
+        head.insert("error".into(), error.into());
+        println!(
+            "{}",
+            json!({"job": head, "gate": j["gate"], "documents": documents, "cards": cards})
+        );
+    } else {
+        print!("{}", render(j, error.as_deref(), &documents, &cards));
+    }
+    code
+}
+
+/// Why a job in `error` failed: its failed setup step, else the newest
+/// `start-failed` event (events come newest first).
+fn failure(j: &Value, events: &Value) -> Option<String> {
+    if j["status"] != "error" {
+        return None;
+    }
+    let event =
+        list(events).find(|e| e["kind"] == "start-failed" || e["kind"] == "setup-failed")?;
+    let p = &event["payload"];
+    if event["kind"] == "start-failed" {
+        return p["error"].as_str().map(String::from);
+    }
+    let s = &j["setup"];
+    let mut text = format!(
+        "setup step {} of {} ({}) failed: {}",
+        s["index"].as_u64().unwrap_or(0),
+        s["total"].as_u64().unwrap_or(0),
+        p["step"].as_str().unwrap_or(""),
+        p["why"].as_str().unwrap_or("")
+    );
+    if let Some(o) = s["output"].as_str() {
+        text.push('\n');
+        text.push_str(o);
+    }
+    Some(text)
+}
+
+fn render(j: &Value, error: Option<&str>, documents: &[Value], cards: &[Value]) -> String {
+    let name = inline(&j["name"]);
+    let mut out = format!(
+        "job: {name}\nstatus: {}\nflow: {}\nstage: {}\n",
+        inline(&j["status"]),
+        j["flow"].as_str().map_or("-".into(), clean),
+        j["stage"].as_str().map_or("-".into(), clean),
+    );
+    if j["blockReason"].is_string() {
+        out += &format!("blocked: {}\n", inline(&j["blockReason"]));
+    }
+    if let Some(e) = error {
+        out.push_str("error:\n");
+        block(&mut out, "  ", e);
+    }
+    if j["mcpWarning"].is_string() {
+        out += &format!("mcp warning: {}\n", inline(&j["mcpWarning"]));
+    }
+    gate(&mut out, &name, j, documents, cards.is_empty());
+    for card in cards {
+        render_card(&mut out, &name, card);
+    }
+    out
+}
+
+/// The open gate, or the last message of a job that waits with none (R2, R3).
+fn gate(out: &mut String, name: &str, j: &Value, documents: &[Value], no_cards: bool) {
+    let g = &j["gate"];
+    let needs_human = |out: &mut String| {
+        if g["needsHuman"].is_string() {
+            *out += &format!("needs a human: {}\n", inline(&g["needsHuman"]));
+        }
+    };
+    let send = format!("answer: xherd send {name} \"…\"\n");
+    match g["kind"].as_str() {
+        Some("docs") => {
+            *out += &format!("\ngate: {} documents\n", inline(&g["stage"]));
+            needs_human(out);
+            for (key, label) in [("questions", "open questions"), ("asked", "asked")] {
+                if list(&g[key]).next().is_some() {
+                    *out += &format!("{label}:\n");
+                    for q in list(&g[key]) {
+                        *out += &format!("- {}\n", inline(q));
+                    }
+                }
+            }
+            for d in documents {
+                *out += &format!("\n----- {} -----\n", inline(&d["path"]));
+                block(out, "  ", d["text"].as_str().unwrap_or(""));
+            }
+        }
+        Some("commit") => {
+            *out += &format!(
+                "\ngate: commit {}: {}\n",
+                inline(&g["id"]),
+                inline(&g["subject"])
+            );
+            needs_human(out);
+            if let Some(m) = g["message"].as_str() {
+                out.push_str("message:\n");
+                block(out, "  ", m);
+            }
+            out.push_str("files:\n");
+            for f in list(&g["files"]) {
+                *out += &format!("  {}\n", inline(f));
+            }
+            *out += &format!("see the changes: xherd diff {name}\n");
+        }
+        Some("question") => {
+            out.push_str("\nquestion:\n");
+            block(out, "  ", g["text"].as_str().unwrap_or(""));
+            *out += &send;
+        }
+        Some("flow-pick") => {
+            let flow = inline(&g["flow"]);
+            *out += &format!("\ngate: flow choice: {flow}\n");
+            block(out, "  ", g["reason"].as_str().unwrap_or(""));
+            *out += &format!("choose: xherd pick-flow {name} {flow}\n");
+        }
+        Some(k @ ("pr-triage" | "pr-replies")) => {
+            let what = if k == "pr-triage" {
+                "pull request comment(s) to triage"
+            } else {
+                "reply(ies) to pull request comments"
+            };
+            *out += &format!(
+                "\n{} {what}: answer in the web UI\n",
+                g["count"].as_u64().unwrap_or(0)
+            );
+        }
+        Some(k) => *out += &format!("\ngate: {}\n", clean(k)),
+        None if no_cards && j["status"] == "waiting-input" => {
+            if let Some(m) = j["lastMessage"].as_str() {
+                out.push_str("\nlast message:\n");
+                block(out, "  ", m);
+                *out += &send;
+            }
+        }
+        None => {}
+    }
+}
+
+/// A waiting permission request or question card (R4, R10).
+fn render_card(out: &mut String, name: &str, card: &Value) {
+    let id = inline(&card["id"]);
+    if card["kind"] == "question" {
+        *out += &format!("\nquestion {id}\n");
+        for q in list(&card["questions"]) {
+            let header = inline(&q["header"]);
+            let sep = if header.is_empty() { "" } else { ": " };
+            let many = if q["multiSelect"] == true {
+                " (several may be chosen)"
+            } else {
+                ""
+            };
+            *out += &format!("  {header}{sep}{}{many}\n", inline(&q["question"]));
+            for o in list(&q["options"]) {
+                *out += &format!("    - {}", inline(&o["label"]));
+                if o["description"].as_str().is_some_and(|d| !d.is_empty()) {
+                    *out += &format!(": {}", inline(&o["description"]));
+                }
+                out.push('\n');
+            }
+        }
+        out.push_str("answer in the web UI or the terminal\n");
+        return;
+    }
+    *out += &format!("\npermission {id} ({})\n", inline(&card["tool"]));
+    match card.get("input") {
+        Some(input) => render_input(out, input),
+        None => {
+            block(out, "  ", card["summary"].as_str().unwrap_or(""));
+            *out += &format!(
+                "the full input is unavailable: {}\n",
+                inline(&card["inputError"])
+            );
+        }
+    }
+    if card["answerable"] != true {
+        out.push_str("answer in the job's terminal\n");
+        return;
+    }
+    let offered: Vec<&str> = list(&card["options"]).filter_map(Value::as_str).collect();
+    *out += &format!("answers: {}\n", clean(&offered.join(", ")));
+    *out += &format!("  xherd allow {name} {id}\n");
+    if offered.contains(&"allow-always") {
+        *out += &format!("  xherd allow {name} {id} --always\n");
+    }
+    *out += &format!("  xherd deny {name} {id}\n");
+}
+
+/// The whole tool input: a command as it is, then its other fields; any
+/// other input as indented JSON.
+fn render_input(out: &mut String, input: &Value) {
+    let command = input
+        .as_object()
+        .and_then(|o| Some((o, o.get("command")?.as_str()?)));
+    match command {
+        Some((fields, command)) => {
+            block(out, "  ", command);
+            for (k, v) in fields.iter().filter(|(k, _)| *k != "command") {
+                let v = v.as_str().map_or_else(|| v.to_string(), String::from);
+                block(out, "  ", &format!("{k}: {v}"));
+            }
+        }
+        None => block(out, "  ", &format!("{input:#}")),
+    }
+}

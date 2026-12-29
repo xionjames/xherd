@@ -1213,3 +1213,262 @@ fn copy_files_copies_untracked_files_and_reports() {
     assert!(o.stdout.is_empty());
     assert!(String::from_utf8_lossy(&o.stderr).contains("source is missing"));
 }
+
+/// `xherd show <args>` against canned replies: exit code, stdout, stderr and
+/// the requests made.
+fn show(args: &[&str], replies: &[(&str, &str)]) -> (Option<i32>, String, String, Vec<String>) {
+    let home = tempfile::tempdir().unwrap();
+    let (url, h) = canned_replies(replies);
+    let argv: Vec<&str> = std::iter::once("show")
+        .chain(args.iter().copied())
+        .collect();
+    let env = [("XHERD_URL", url.as_str())];
+    let o = xherd(home.path(), home.path(), &argv, &env, "");
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.code() != Some(64), "{err}");
+    let requests = h.join().unwrap();
+    (o.status.code(), out, err, requests)
+}
+
+/// The answer of `GET /jobs/{id}`: a feature job with `fields` over it.
+fn job_reply(fields: serde_json::Value, events: serde_json::Value) -> String {
+    let mut job = serde_json::json!({"name": "demo", "status": "waiting-input", "flow": "feature",
+        "stage": "spec", "statusSince": 5});
+    for (k, v) in fields.as_object().unwrap() {
+        job[k] = v.clone();
+    }
+    serde_json::json!({"job": job, "events": events}).to_string()
+}
+
+fn docs_job() -> String {
+    job_reply(
+        serde_json::json!({"gate": {"kind": "docs", "stage": "spec", "role": "spec",
+            "files": [{"path": "spec.md", "sha256": "aa"}, {"path": "my notes.md", "sha256": "bb"}],
+            "needsHuman": "it touches auth", "questions": ["Which store?"],
+            "asked": ["Keep the old flag?"]}}),
+        serde_json::json!([]),
+    )
+}
+
+#[test]
+fn show_docs_gate_prints_documents_without_control_characters() {
+    let job = docs_job();
+    let doc = serde_json::json!({"path": "spec.md", "sha256": "aa",
+            "text": "# Title\r\n\tindented \u{1b}[2J\u{7}\u{9b}\u{202e}end"})
+    .to_string();
+    let notes = serde_json::json!({"path": "my notes.md", "sha256": "bb", "text": "Notes"});
+    let (code, out, err, requests) = show(
+        &["demo"],
+        &[
+            ("200 OK", &job),
+            ("200 OK", &doc),
+            ("200 OK", &notes.to_string()),
+        ],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    for want in [
+        "demo",
+        "waiting-input",
+        "feature",
+        "spec",
+        "it touches auth",
+        "Which store?",
+        "Keep the old flag?",
+        "# Title\n",
+        "\tindented \\u{1b}[2J\\u{7}\\u{9b}\\u{202e}end",
+        "Notes",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    assert!(
+        !out.chars()
+            .any(|c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{202e}'),
+        "{out:?}"
+    );
+    assert!(requests[0].starts_with("GET /api/v1/jobs/demo "));
+    assert!(requests[1].starts_with("GET /api/v1/jobs/demo/file?path=spec.md "));
+    assert!(requests[2].starts_with("GET /api/v1/jobs/demo/file?path=my%20notes.md "));
+}
+
+fn permission_job(options: &[&str]) -> String {
+    job_reply(
+        serde_json::json!({"status": "blocked", "blockReason": "permission",
+            "waiting": [{"id": "p1", "kind": "permission", "since": 1, "tool": "Bash",
+                "summary": "cargo build", "options": options, "answerable": true}]}),
+        serde_json::json!([]),
+    )
+}
+
+#[test]
+fn show_permission_card_prints_the_whole_input() {
+    let job = permission_job(&["allow", "allow-always", "deny"]);
+    let long = "x".repeat(200);
+    let input = serde_json::json!({"id": "p1", "tool": "Bash", "input": {
+        "command": format!("cargo build\n\u{1b}]0;t\u{7}echo {long}"), "timeout": 5}})
+    .to_string();
+    let (code, out, err, requests) = show(&["demo"], &[("200 OK", &job), ("200 OK", &input)]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(requests[1].starts_with("GET /api/v1/jobs/demo/permissions/p1 "));
+    for want in [
+        "permission p1 (Bash)",
+        "  cargo build\n",
+        &format!("  \\u{{1b}}]0;t\\u{{7}}echo {long}\n"),
+        "  timeout: 5\n",
+        "xherd allow demo p1\n",
+        "xherd allow demo p1 --always\n",
+        "xherd deny demo p1\n",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    assert!(!out.contains('\u{1b}'), "{out:?}");
+
+    // Not offered: no `--always`. Another tool: its input as indented JSON.
+    let job = permission_job(&["allow", "deny"]);
+    let input = serde_json::json!({"id": "p1", "tool": "Write",
+        "input": {"file_path": "a.rs", "content": "a\u{202e}b"}})
+    .to_string();
+    let (_, out, _, _) = show(&["demo"], &[("200 OK", &job), ("200 OK", &input)]);
+    assert!(!out.contains("--always"), "{out}");
+    assert!(out.contains("\"file_path\": \"a.rs\""), "{out}");
+    assert!(out.contains("a\\u{202e}b"), "{out}");
+}
+
+#[test]
+fn show_says_when_the_input_is_unavailable() {
+    let job = permission_job(&["allow", "deny"]);
+    // An older daemon has no such route.
+    let (code, out, err, _) = show(
+        &["demo"],
+        &[("200 OK", &job), ("405 Method Not Allowed", "")],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("cargo build"), "{out}");
+    assert!(out.contains("full input is unavailable"), "{out}");
+}
+
+#[test]
+fn show_prints_the_command_for_each_gate() {
+    let cases = [
+        (
+            serde_json::json!({"gate": {"kind": "commit", "id": "C01", "subject": "Add it",
+                "message": "Add it\n\nlong story", "files": ["a.rs", "b.rs"],
+                "needsHuman": "big diff"}}),
+            vec![
+                "C01",
+                "Add it",
+                "long story",
+                "a.rs",
+                "b.rs",
+                "big diff",
+                "xherd diff demo",
+            ],
+        ),
+        (
+            serde_json::json!({"gate": {"kind": "question", "text": "Which one?"}}),
+            vec!["Which one?", "xherd send demo"],
+        ),
+        (
+            serde_json::json!({"lastMessage": "Shall I go on?"}),
+            vec!["Shall I go on?", "xherd send demo"],
+        ),
+        (
+            serde_json::json!({"gate": {"kind": "flow-pick", "pack": "xherd", "flow": "bugfix",
+                "reason": "it is broken"}}),
+            vec!["it is broken", "xherd pick-flow demo bugfix"],
+        ),
+        (
+            serde_json::json!({"gate": {"kind": "pr-triage", "count": 3}}),
+            vec!["3 ", "web UI"],
+        ),
+        (
+            serde_json::json!({"gate": {"kind": "pr-replies", "count": 2}}),
+            vec!["2 ", "web UI"],
+        ),
+    ];
+    for (fields, wants) in cases {
+        let job = job_reply(fields, serde_json::json!([]));
+        let (code, out, err, _) = show(&["demo"], &[("200 OK", &job)]);
+        assert_eq!(code, Some(0), "{err}");
+        for want in wants {
+            assert!(out.contains(want), "{want}: {out}");
+        }
+    }
+}
+
+#[test]
+fn show_question_card_and_failure() {
+    let job = job_reply(
+        serde_json::json!({"mcpWarning": "no MCP here", "waiting": [{"id": "q1",
+            "kind": "question", "since": 1, "summary": "Pick", "answerable": true,
+            "questions": [{"question": "Which db?", "header": "DB", "multiSelect": false,
+                "options": [{"label": "sqlite", "description": "one file"}]}]}]}),
+        serde_json::json!([]),
+    );
+    let (_, out, _, requests) = show(&["demo"], &[("200 OK", &job)]);
+    assert_eq!(requests.len(), 1);
+    for want in [
+        "question q1",
+        "Which db?",
+        "sqlite",
+        "one file",
+        "web UI or the terminal",
+        "no MCP here",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    let job = job_reply(
+        serde_json::json!({"status": "error", "setup": {"state": "failed", "step": "pnpm i",
+            "index": 1, "total": 2, "output": "ENOENT"}}),
+        // Newest first.
+        serde_json::json!([
+            {"kind": "setup-failed", "payload": {"step": "pnpm i", "why": "exit 1"}},
+            {"kind": "start-failed", "payload": {"error": "an older failure"}},
+        ]),
+    );
+    let (_, out, _, _) = show(&["demo"], &[("200 OK", &job)]);
+    for want in ["exit 1", "pnpm i", "step 1 of 2", "ENOENT"] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    assert!(!out.contains("an older failure"), "{out}");
+}
+
+#[test]
+fn show_json_and_refusal() {
+    let job = permission_job(&["allow", "deny"]);
+    let input = r#"{"id":"p1","tool":"Bash","input":{"command":"ls"}}"#;
+    let (code, out, err, _) = show(&["demo", "--json"], &[("200 OK", &job), ("200 OK", input)]);
+    assert_eq!(code, Some(0), "{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["job"]["name"], "demo");
+    assert_eq!(v["job"]["statusSince"], 5);
+    assert_eq!(v["job"]["blockReason"], "permission");
+    assert!(v["gate"].is_null());
+    assert_eq!(v["documents"], serde_json::json!([]));
+    assert_eq!(v["cards"][0]["id"], "p1");
+    assert_eq!(v["cards"][0]["input"]["command"], "ls");
+
+    let job = docs_job();
+    let doc = r#"{"path":"spec.md","sha256":"aa","text":"A","dataUrl":null}"#;
+    let (_, out, _, _) = show(
+        &["demo", "--json"],
+        &[("200 OK", &job), ("200 OK", doc), ("200 OK", doc)],
+    );
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["gate"]["kind"], "docs");
+    assert_eq!(
+        v["documents"][0],
+        serde_json::json!({"path": "spec.md", "sha256": "aa", "text": "A"})
+    );
+
+    let (code, out, err, _) = show(
+        &["nope"],
+        &[(
+            "404 Not Found",
+            r#"{"error":"no job nope","code":"not_found"}"#,
+        )],
+    );
+    assert_eq!(code, Some(2), "{out}");
+    assert!(err.contains("no job nope"), "{err}");
+}
