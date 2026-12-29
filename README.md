@@ -160,7 +160,7 @@ Later:
 
 ## Documentation
 
-Start with **[Getting started](doc/user/getting-started.md)** (install with Docker, Homebrew or a Linux package, first job), then **[Using xherd](doc/user/guide.md)**. Everything else is in the [documentation index](doc/README.md):
+Start with **[Getting started](doc/user/getting-started.md)** (install with Docker, a one-line script for Linux and macOS, Homebrew or a Linux package, first job), then **[Using xherd](doc/user/guide.md)**. Everything else is in the [documentation index](doc/README.md):
 
 | | |
 |---|---|

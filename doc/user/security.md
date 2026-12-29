@@ -17,7 +17,7 @@ xherd runs coding agents that can read, write and execute. This page says what i
 
 ## What it does not do
 
-- Release files have checksums but no signatures, so a checksum shows that a download is intact, not who built it. Signatures are planned for v1.0 ([#353](https://github.com/xionjames/xherd/issues/353)).
+- Release files have checksums but no signatures, so a checksum shows that a download is intact, not who built it. Signatures are planned for v1.0 ([#353](https://github.com/xionjames/xherd/issues/353)). The [install script](getting-started.md#install-script-macos-linux) checks the archive against the sha256 of the same release: that catches a damaged download, not a replaced release. Piping it into `sh` trusts GitHub and this repository's releases; you can download and read it first.
 - It is not a sandbox against a determined hostile job running natively: the jobs and the daemon share a user, so xherd's `0600` files are a guardrail, not a boundary. Use the Docker install for a boundary.
 - The pre-push guard stops mistakes. `git push --no-verify` skips it; branch protection on the host is the real boundary.
 - Jobs can reach the network from the container. There is no egress filtering, so a job that is misled can send out whatever it can read. An allowlist is planned for v1.0 ([#370](https://github.com/xionjames/xherd/issues/370)).
