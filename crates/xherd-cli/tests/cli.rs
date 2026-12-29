@@ -1315,9 +1315,10 @@ fn show_permission_card_prints_the_whole_input() {
         "  cargo build\n",
         &format!("  \\u{{1b}}]0;t\\u{{7}}echo {long}\n"),
         "  timeout: 5\n",
-        "xherd allow demo p1\n",
-        "xherd allow demo p1 --always\n",
-        "xherd deny demo p1\n",
+        // At the margin, where the indented input cannot put a line.
+        "\nxherd allow demo p1\n",
+        "\nxherd allow demo p1 --always\n",
+        "\nxherd deny demo p1\n",
     ] {
         assert!(out.contains(want), "{want}: {out}");
     }
@@ -1432,6 +1433,18 @@ fn show_question_card_and_failure() {
         assert!(out.contains(want), "{want}: {out}");
     }
     assert!(!out.contains("an older failure"), "{out}");
+
+    // A session lost later is the reason, not what failed before it.
+    let job = job_reply(
+        serde_json::json!({"status": "error"}),
+        serde_json::json!([
+            {"kind": "session-lost", "payload": null},
+            {"kind": "start-failed", "payload": {"error": "an older failure"}},
+        ]),
+    );
+    let (_, out, _, _) = show(&["demo"], &[("200 OK", &job)]);
+    assert!(out.contains("the session was lost"), "{out}");
+    assert!(!out.contains("an older failure"), "{out}");
 }
 
 #[test]
@@ -1445,6 +1458,7 @@ fn show_json_and_refusal() {
     assert_eq!(v["job"]["statusSince"], 5);
     assert_eq!(v["job"]["blockReason"], "permission");
     assert!(v["gate"].is_null());
+    assert!(v["job"]["lastMessage"].is_null());
     assert_eq!(v["documents"], serde_json::json!([]));
     assert_eq!(v["cards"][0]["id"], "p1");
     assert_eq!(v["cards"][0]["input"]["command"], "ls");
@@ -1461,6 +1475,14 @@ fn show_json_and_refusal() {
         v["documents"][0],
         serde_json::json!({"path": "spec.md", "sha256": "aa", "text": "A"})
     );
+
+    let job = job_reply(
+        serde_json::json!({"status": "waiting-input", "lastMessage": "Shall I go on?"}),
+        serde_json::json!([]),
+    );
+    let (_, out, _, _) = show(&["demo", "--json"], &[("200 OK", &job)]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["job"]["lastMessage"], "Shall I go on?");
 
     let (code, out, err, _) = show(
         &["nope"],
@@ -1857,6 +1879,18 @@ fn wait_exit_codes_for_ended_timeout_and_refused() {
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["result"], "timeout");
     assert_eq!(v["status"], "running");
+
+    // Too long to count: no deadline, not a panic.
+    let waiting = job_reply(
+        serde_json::json!({"status": "waiting-input"}),
+        serde_json::json!([]),
+    );
+    let max = u64::MAX.to_string();
+    let (code, out, _) = listing(
+        &["wait", "demo", "--timeout", &max],
+        &[("200 OK", &waiting)],
+    );
+    assert_eq!(code, Some(0), "{out}");
 
     let (code, out, _) = listing(
         &["wait", "nope"],

@@ -118,6 +118,7 @@ pub fn show(c: &Client, job: &str, json: bool) -> i32 {
             "stage",
             "statusSince",
             "blockReason",
+            "lastMessage",
             "mcpWarning",
         ] {
             head.insert(k.into(), j[k].clone());
@@ -237,7 +238,8 @@ const UNREACHABLE_AFTER: Duration = Duration::from_secs(30);
 /// ends (5), `timeout` passes (4), the daemon stays unreachable (3) or it
 /// refuses (2).
 pub fn wait(c: &Client, job: &str, timeout: Option<u64>, json: bool) -> i32 {
-    let deadline = timeout.map(|s| Instant::now() + Duration::from_secs(s));
+    // A limit past what the clock holds is no limit.
+    let deadline = timeout.and_then(|s| Instant::now().checked_add(Duration::from_secs(s)));
     // A daemon that hangs must not hold the command much past its limits.
     let agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -370,15 +372,22 @@ fn send_answer(c: &Client, job: &str, id: Option<&str>, answer: &str) -> Result<
     Ok(request)
 }
 
-/// Why a job in `error` failed: its failed setup step, else the newest
-/// `start-failed` event (events come newest first).
+/// Why a job in `error` failed: what its newest `start-failed`, `setup-failed`
+/// or `session-lost` event says (events come newest first).
 fn failure(j: &Value, events: &Value) -> Option<String> {
     if j["status"] != "error" {
         return None;
     }
-    let event =
-        list(events).find(|e| e["kind"] == "start-failed" || e["kind"] == "setup-failed")?;
+    let event = list(events).find(|e| {
+        matches!(
+            e["kind"].as_str(),
+            Some("start-failed" | "setup-failed" | "session-lost")
+        )
+    })?;
     let p = &event["payload"];
+    if event["kind"] == "session-lost" {
+        return Some("the session was lost".into());
+    }
     if event["kind"] == "start-failed" {
         return p["error"].as_str().map(String::from);
     }
@@ -541,11 +550,12 @@ fn render_card(out: &mut String, name: &str, card: &Value) {
     }
     let offered: Vec<&str> = list(&card["options"]).filter_map(Value::as_str).collect();
     *out += &format!("answers: {}\n", clean(&offered.join(", ")));
-    *out += &format!("  xherd allow {name} {id}\n");
+    // At the margin: the input above is indented, so it cannot fake these.
+    *out += &format!("xherd allow {name} {id}\n");
     if offered.contains(&"allow-always") {
-        *out += &format!("  xherd allow {name} {id} --always\n");
+        *out += &format!("xherd allow {name} {id} --always\n");
     }
-    *out += &format!("  xherd deny {name} {id}\n");
+    *out += &format!("xherd deny {name} {id}\n");
 }
 
 /// The whole tool input: a command as it is, then its other fields; any
