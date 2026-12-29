@@ -262,6 +262,14 @@ fn older(e: &Env) -> PathBuf {
     bin
 }
 
+/// The release writes its version on the line the script has.
+#[test]
+fn the_release_stamps_the_placeholder_line() {
+    let workflow = include_str!("../../../.github/workflows/release.yml");
+    assert!(workflow.contains(&format!("s/^{PLACEHOLDER}\\$/")));
+    assert!(SCRIPT.lines().any(|l| l == PLACEHOLDER));
+}
+
 #[test]
 fn installs_with_every_shell() {
     for shell in shells() {
