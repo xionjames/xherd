@@ -143,8 +143,9 @@
   });
   // What happens next, under the title.
   const line = $derived.by(() => {
-    // Nothing to approve while questions wait for an answer.
-    if (!g || button.kind === 'answer') return '';
+    // Nothing to approve while questions wait for an answer, even once one is
+    // typed; at a review, a findings load error still shows.
+    if (!g || (decision ? button.kind === 'answer' && !decision.disabled : !prRound && openQuestions)) return '';
     if (decision) return decision.line;
     if (g.kind === 'docs') {
       const how = fresh ? ' in a fresh session' : '';
