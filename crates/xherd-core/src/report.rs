@@ -238,8 +238,13 @@ pub fn apply_report(agent: &mut Job, r: &Report, origin: Origin, now: Millis) ->
             } else {
                 Trigger::StoppedIdle
             };
-            agent.fire(trigger, now);
-            agent.background_tasks = background_running(&r.payload);
+            let background = background_running(&r.payload);
+            // A background sub-agent's request can outlive the turn: the job
+            // stays blocked, so it is not parked or approved past it.
+            if !(agent.permission_waiting() && background > 0) {
+                agent.fire(trigger, now);
+            }
+            agent.background_tasks = background;
             agent.generation += 1;
             effects.push(Effect::AfterStop);
         }
@@ -580,6 +585,21 @@ mod tests {
         assert_eq!(a.status, Status::Running);
     }
 
+    #[test]
+    fn a_stop_with_a_background_task_keeps_a_waiting_permission_blocked() {
+        let busy = json!({"background_tasks": [{"status": "running"}]});
+        for event in [ReportEvent::Stop, ReportEvent::Idle] {
+            let mut a = running();
+            a.fire(Trigger::Blocked, 0);
+            a.waiting.push(permission());
+            apply_report(&mut a, &rep(event, 1, busy.clone()), Origin::Job, 1);
+            assert_eq!(a.status, Status::Blocked);
+            assert_eq!(a.background_tasks, 1);
+            apply_report(&mut a, &rep(event, 2, json!({})), Origin::Job, 2);
+            assert_eq!(a.status, Status::Idle);
+        }
+    }
+
     fn any_event() -> impl Strategy<Value = ReportEvent> {
         prop_oneof![
             Just(ReportEvent::SessionStart),
@@ -600,13 +620,16 @@ mod tests {
         #[test]
         fn reports_keep_invariants(
             start_live in any::<bool>(),
-            steps in prop::collection::vec((any_event(), 0u64..50, any::<bool>()), 0..60),
+            steps in prop::collection::vec(
+                (any_event(), 0u64..50, any::<bool>(), any::<bool>()),
+                0..60,
+            ),
         ) {
             let mut a = running();
             if !start_live { a.fire(Trigger::Pause, 0); }
             let initial = a.status;
             let mut waits = false;
-            for (i, (ev, seq, daemon)) in steps.into_iter().enumerate() {
+            for (i, (ev, seq, daemon, busy)) in steps.into_iter().enumerate() {
                 let before = (a.last_seq, a.last_daemon_seq);
                 let origin = if daemon { Origin::Daemon } else { Origin::Job };
                 // A permission request blocks the job, as the actor does.
@@ -615,7 +638,12 @@ mod tests {
                     a.waiting.push(permission());
                     waits = true;
                 }
-                apply_report(&mut a, &rep(ev, seq, Value::Null), origin, i as i64);
+                let payload = if busy {
+                    json!({"background_tasks": [{"status": "running"}]})
+                } else {
+                    Value::Null
+                };
+                apply_report(&mut a, &rep(ev, seq, payload), origin, i as i64);
                 prop_assert!(a.last_seq >= before.0 && a.last_daemon_seq >= before.1);
                 if start_live {
                     prop_assert!(a.status.is_live());
@@ -624,8 +652,8 @@ mod tests {
                 }
                 if a.status != Status::Blocked { prop_assert!(!a.screen_blocked); }
                 // Reports alone never unblock a job while a permission waits.
-                if waits && matches!(ev, ReportEvent::Stop | ReportEvent::Idle) {
-                    // A stop ends the turn: the actor resolves what waited.
+                if waits && !busy && matches!(ev, ReportEvent::Stop | ReportEvent::Idle) {
+                    // A last stop ends the work: the actor resolves what waited.
                     a.waiting.clear();
                     waits = false;
                 }

@@ -515,6 +515,22 @@ async fn a_stop_ends_the_cards_only_with_no_background_task() {
     }
 }
 
+#[tokio::test]
+async fn the_job_stays_blocked_when_the_turn_ends_and_a_sub_agent_waits() {
+    let t = running().await;
+    let hook = request_from(&t, "a1");
+    let ids = cards(&t, 1).await;
+    let busy = json!({"background_tasks": [{"status": "running"}], "message": "Which one?"});
+    t.d.report(report(&t.job, "r2", ReportEvent::Stop, 2, busy))
+        .await;
+    assert_eq!(job(&t).await.status, Status::Blocked);
+    assert_eq!(cards(&t, 1).await, ids);
+
+    answer(&t, &ids[0], PermOption::Allow).await.unwrap();
+    assert_eq!(hook.await.unwrap(), Some(PermOption::Allow));
+    assert_eq!(job(&t).await.status, Status::Running);
+}
+
 /// The `waiting` notices on the hub so far.
 fn waiting_notices(
     rx: &mut tokio::sync::broadcast::Receiver<xherd_daemon::support::Change>,
