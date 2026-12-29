@@ -69,6 +69,10 @@ async fn running_waiting(wait_sec: u64) -> T {
 }
 
 async fn running_config(config: xherd_core::config::Config) -> T {
+    running_job(config, |_| {}).await
+}
+
+async fn running_job(config: xherd_core::config::Config, tweak: impl FnOnce(&mut Job)) -> T {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path());
     paths.ensure().unwrap();
@@ -82,6 +86,7 @@ async fn running_config(config: xherd_core::config::Config) -> T {
     let mut j = Job::new("SC-1", 1);
     j.workdir = Some("/tmp".into());
     j.launch = Some(vec!["fake-runtime".into()]);
+    tweak(&mut j);
     let job = d.create_job(j).await.unwrap();
     wait_status(&d, "SC-1", Status::Running).await;
     d.report(report(
@@ -686,4 +691,74 @@ async fn a_muted_waiting_kind_sends_no_permission_notice() {
     cards(&t, 1).await;
     assert!(waiting_notices(&mut rx).is_empty());
     hook.abort();
+}
+
+/// #391 R6: a new step's session ends the cards of the old one. A permission
+/// request blocks the job, which then cannot be approved, so only a question
+/// card can still wait at that point.
+#[tokio::test]
+async fn a_new_step_ends_a_waiting_card() {
+    let wt = tempfile::tempdir().unwrap();
+    let spec = wt.path().join(".xherd/spec");
+    std::fs::create_dir_all(&spec).unwrap();
+    std::fs::write(
+        spec.join("memory.md"),
+        "## State\nspec\n## Decisions\nnone\n## Code map\nnone\n## Watch out\nnone\n",
+    )
+    .unwrap();
+    std::fs::write(spec.join("spec.md"), "# Spec\n").unwrap();
+    let t = running_job(Default::default(), |j| {
+        j.workdir = Some(wt.path().to_string_lossy().into_owned());
+        j.pack = Some("xherd".into());
+        j.flow = Some("feature".into());
+    })
+    .await;
+    let gate = json!({"id": "c1", "jobId": t.job.id, "cmd": "gate.open",
+        "args": {"stage": "spec"}, "at": 1});
+    t.d.xap(serde_json::from_value(gate).unwrap())
+        .await
+        .unwrap();
+    t.d.report(report(&t.job, "r2", ReportEvent::Stop, 2, Value::Null))
+        .await;
+    wait_status(&t.d, "SC-1", Status::WaitingInput).await;
+
+    let line = json!({"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {"questions": [
+            {"question": "Which store?", "header": "Store", "multiSelect": false,
+             "options": [{"label": "SQLite"}, {"label": "Redis"}]}
+        ]}}
+    ]}});
+    std::fs::write(&t.transcript, format!("{line}\n")).unwrap();
+    for _ in 0..400 {
+        t.d.sup.tick(TickKind::ScreenScan);
+        if !job(&t).await.waiting.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(cards(&t, 1).await, ["q1"]);
+
+    let j =
+        t.d.action(
+            "SC-1",
+            UserAction::Approve {
+                reason: None,
+                expect: Default::default(),
+                message: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        t.drv
+            .calls()
+            .contains(&"respawn SC-1 fake-runtime".to_string())
+    );
+    assert!(j.waiting.is_empty());
+    assert_eq!(
+        logged(&t.d, &t.job, "question.ended").await,
+        [
+            json!({"qid": "q1", "tool": "AskUserQuestion", "summary": "Which store?", "how": "session-end"})
+        ]
+    );
 }

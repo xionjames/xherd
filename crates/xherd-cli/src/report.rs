@@ -13,6 +13,9 @@ use xherd_plugin::runtime::PERMISSION_HOOK_TIMEOUT_SEC;
 
 pub const DEFAULT_URL: &str = "http://127.0.0.1:4740";
 const STDIN_LIMIT: u64 = 1024 * 1024;
+/// How long `permission-request` waits for the answer: below the hook's own
+/// timeout, so the CLI is never killed (#391).
+const PERMISSION_TIMEOUT: Duration = Duration::from_secs(PERMISSION_HOOK_TIMEOUT_SEC - 60);
 
 /// The files that name a job in `.xherd/`, new name first.
 const JOB_FILES: [&str; 2] = ["job.json", "agent.json"];
@@ -141,8 +144,7 @@ pub fn permission_request() {
     let agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_millis(300)))
-        // Below the hook's own timeout (#391), so the CLI is never killed.
-        .timeout_global(Some(Duration::from_secs(PERMISSION_HOOK_TIMEOUT_SEC - 60)))
+        .timeout_global(Some(PERMISSION_TIMEOUT))
         .build()
         .new_agent();
     let Ok(resp) = agent
@@ -302,5 +304,19 @@ pub fn report(a: ReportArgs) -> i32 {
             eprintln!("xherd report: {why}");
             0
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #391 R4: longer than any time limit the user can set, shorter than the
+    /// hook's timeout.
+    #[test]
+    fn the_permission_timeout_sits_between_the_limit_and_the_hook() {
+        // The largest `permissionWaitSec` the settings accept.
+        assert!(PERMISSION_TIMEOUT > Duration::from_secs(3600));
+        assert!(PERMISSION_TIMEOUT < Duration::from_secs(PERMISSION_HOOK_TIMEOUT_SEC));
     }
 }
