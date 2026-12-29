@@ -283,9 +283,12 @@ impl StageDef {
     }
 
     /// Whether the fresh-context check may be switched on for this stage: a
-    /// spec or design stage whose gate is a document gate.
+    /// spec, design or `critical` tasks stage (one plan gate) whose gate is a
+    /// document gate.
     pub fn fresh_check_eligible(&self) -> bool {
-        matches!(self.role, Role::Spec | Role::Design) && !self.docs().is_empty()
+        (matches!(self.role, Role::Spec | Role::Design)
+            || (self.role == Role::Tasks && self.class == Class::Critical))
+            && !self.docs().is_empty()
     }
 
     /// The gate documents that are the task list: every document of a
@@ -308,6 +311,16 @@ impl StageDef {
 impl Flow {
     pub fn stage(&self, id: &str) -> Option<&StageDef> {
         self.stages.iter().find(|s| s.id == id)
+    }
+
+    /// The document that holds this flow's tasks: the task document named
+    /// `tasks.md`, else the first task document, else `tasks.md`.
+    pub fn tasks_file(&self) -> &str {
+        let docs = || self.stages.iter().flat_map(StageDef::task_docs);
+        docs()
+            .find(|d| d.rsplit('/').next() == Some("tasks.md"))
+            .or_else(|| docs().next())
+            .map_or("tasks.md", String::as_str)
     }
 
     /// The stage a commit proposal belongs to: `current` when it has a commit
@@ -704,6 +717,21 @@ mod tests {
         assert_eq!(eligible("feature"), ["spec", "design"]);
         assert_eq!(eligible("bugfix"), ["analysis"]);
         assert!(eligible("quick").is_empty());
+    }
+
+    #[test]
+    fn a_flow_names_its_task_document() {
+        let p = crate::builtin();
+        assert_eq!(p.flow("feature").unwrap().tasks_file(), "tasks.md");
+        assert_eq!(p.flow("bugfix").unwrap().tasks_file(), "tasks.md");
+        assert_eq!(p.flow("quick").unwrap().tasks_file(), "tasks.md");
+
+        let mut flow = p.flow("feature").unwrap().clone();
+        let stage = flow.stages.iter_mut().find(|s| s.id == "tasks").unwrap();
+        stage.class = Class::Critical;
+        stage.gate.as_mut().unwrap().docs = vec!["plan.md".into()];
+        assert_eq!(flow.tasks_file(), "plan.md");
+        assert!(flow.stage("tasks").unwrap().fresh_check_eligible());
     }
 
     #[test]
