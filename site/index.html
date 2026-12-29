@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xherd: run coding agents in parallel, stay in control</title>
+<meta name="description" content="Run a herd of coding agents on parallel jobs, each in its own git worktree, with approval gates that keep you in control. Open source, self-hosted.">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<style>
+  /* Colours follow ui/src/app.css. --gate (ember) means "needs a human" only. */
+  :root { --bg: #f3f5f9; --card: #ffffff; --line: rgba(18,34,68,.13); --ink: #111a2c; --ink-2: #364260;
+    --accent: #1f4fd1; --on-accent: #ffffff; --gate: #c2410c; --bar: #0d1730; --bar-ink: #eef2fb; --bar-ink-2: #a8b3cb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0a0f1d; --card: #121a2c; --line: rgba(160,182,235,.16); --ink: #e6ebf5; --ink-2: #b6c0d6;
+      --accent: #7a9cff; --on-accent: #0a0f1d; --gate: #ff8a4c; --bar: #060a16; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+  a { color: var(--accent); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  header { background: var(--bar); color: var(--bar-ink); padding: 20px 0 64px; }
+  nav { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
+  nav a { color: var(--bar-ink-2); text-decoration: none; }
+  nav a:hover { color: var(--bar-ink); }
+  nav .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; color: var(--bar-ink); font-weight: 700; }
+  h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.1; letter-spacing: -.02em; margin: 56px 0 16px; max-width: 16ch; text-wrap: balance; }
+  header p { color: var(--bar-ink-2); max-width: 58ch; margin: 0 0 28px; font-size: 19px; }
+  .btn { display: inline-block; padding: 10px 20px; border-radius: 6px; font-weight: 600; text-decoration: none; background: #2a5cf0; color: #fff; margin: 0 12px 8px 0; }
+  .btn.alt { background: transparent; color: var(--bar-ink); border: 1px solid rgba(238,242,251,.35); }
+  section { padding: 56px 0 0; }
+  h2 { font-size: 28px; line-height: 1.2; margin: 0 0 12px; text-wrap: balance; }
+  .lead { color: var(--ink-2); max-width: 62ch; margin: 0 0 24px; }
+  video, img.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
+  video { margin-top: -32px; aspect-ratio: 16 / 9; background: #0a0f1c; }
+  .step { display: grid; grid-template-columns: 1fr 2fr; gap: 32px; align-items: center; padding: 24px 0; }
+  .step h3 { margin: 0 0 8px; font-size: 20px; }
+  .step p { margin: 0; color: var(--ink-2); }
+  .gate { color: var(--gate); font-weight: 600; }
+  ul.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; list-style: none; padding: 0; margin: 0; }
+  ul.facts li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; color: var(--ink-2); }
+  ul.facts strong { display: block; color: var(--ink); }
+  .install { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
+  .install > div { min-width: 0; }
+  pre { background: #0a0f1c; color: #d5dceb; border-radius: 12px; padding: 18px; overflow-x: auto; font: 13px/1.7 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; }
+  .note { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 18px; }
+  footer { margin-top: 64px; padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 15px; }
+  @media (max-width: 760px) { .step { grid-template-columns: 1fr; gap: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="28" height="28">xherd</a>
+      <a href="https://github.com/xionjames/xherd/blob/main/doc/README.md">Docs</a>
+      <a href="https://github.com/xionjames/xherd/blob/main/ROADMAP.md">Roadmap</a>
+      <a href="https://github.com/xionjames/xherd">GitHub</a>
+    </nav>
+    <h1>Run a herd of coding agents. Stay in control.</h1>
+    <p>Each job gets its own git worktree, branch and tmux session. Your agents take it through a flow and stop at gates for you to approve. All the jobs are on one screen.</p>
+    <a class="btn" href="#install">Install</a>
+    <a class="btn alt" href="https://github.com/xionjames/xherd/blob/main/doc/user/getting-started.md">Getting started</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <video controls preload="none" poster="assets/poster.jpg" aria-label="A tour of xherd with mocked data">
+    <source src="assets/xherd-tour.mp4" type="video/mp4">
+    <a href="assets/xherd-tour.mp4">Download the tour video</a>
+  </video>
+
+  <section aria-labelledby="how">
+    <h2 id="how">You decide at the gates</h2>
+    <p class="lead">Give xherd a sentence or a ticket. The agent works until it needs a decision, then it waits for you.</p>
+    <div class="step">
+      <div><h3>See what needs you</h3><p>The Inbox lists every job <span class="gate">waiting for you</span>, and what xherd approved on your behalf.</p></div>
+      <img class="shot" src="assets/inbox.jpg" alt="Inbox: jobs waiting for a decision, and the approvals xherd made" width="1372" height="892" loading="lazy">
+    </div>
+    <div class="step">
+      <div><h3>Read the plan</h3><p>Comment on any block of a spec or design and send it back as one change request.</p></div>
+      <img class="shot" src="assets/spec.jpg" alt="A job's spec waiting for approval" width="1372" height="892" loading="lazy">
+    </div>
+    <div class="step">
+      <div><h3>Approve what you read</h3><p>Approvals are tied to the content's hash, and xherd makes the approved commit itself.</p></div>
+      <img class="shot" src="assets/review-commit.jpg" alt="Reviewing a commit's diff before approving it" width="1372" height="892" loading="lazy">
+    </div>
+  </section>
+
+  <section aria-labelledby="what">
+    <h2 id="what">What you get</h2>
+    <ul class="facts">
+      <li><strong>One job, one worktree</strong>Jobs never step on each other or on your checkout.</li>
+      <li><strong>A team of agents</strong>Save an agent with its model and instructions, and give it the stages it is good at.</li>
+      <li><strong>Guardrails</strong>Holds for secrets, sensitive paths and large diffs, token budgets and a kill switch.</li>
+      <li><strong>Pull requests</strong>A draft PR on GitHub or GitLab, with review comments handled in rounds you decide.</li>
+      <li><strong>Your runtime</strong>Claude Code or opencode. Codex and Pi are not yet run end to end with a real model.</li>
+      <li><strong>Docker or native</strong>Keep jobs in a container that shares only your workspace, or use your machine's own tools.</li>
+    </ul>
+  </section>
+
+  <section id="install" aria-labelledby="install-h">
+    <h2 id="install-h">Install</h2>
+    <p class="lead">Open <code>http://127.0.0.1:4740/</code> after either one. The <a href="https://github.com/xionjames/xherd/blob/main/doc/user/getting-started.md">getting started guide</a> covers Linux packages and what each choice means.</p>
+    <div class="install">
+      <div>
+        <h3>Docker</h3>
+<pre><code>mkdir -p ~/xherd-docker ~/xherd
+cd ~/xherd-docker
+curl -fLO https://github.com/xionjames/xherd/releases/latest/download/compose.yaml
+printf 'XHERD_WORKSPACE=%s/xherd\nXHERD_UID=%s\nXHERD_GID=%s\n' "$HOME" "$(id -u)" "$(id -g)" &gt; .env
+docker compose up -d</code></pre>
+      </div>
+      <div>
+        <h3>macOS with Homebrew</h3>
+<pre><code>brew install xionjames/tap/xherd
+xherd daemon</code></pre>
+        <p>Native also needs a logged-in coding agent, and <code>gh</code> or <code>glab</code> for pull requests.</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="early">
+    <div class="note">
+      <h2 id="early">Early releases (0.x)</h2>
+      <p>Expect breaking changes and rough edges, and run <code>xherd backup create</code> before updating. xherd is for one user. <a href="https://github.com/xionjames/xherd/issues/new/choose">Tell me where it gets in your way</a>.</p>
+    </div>
+  </section>
+
+  <footer>Open source under <a href="https://github.com/xionjames/xherd/blob/main/LICENSE">GPL-3.0-or-later</a>. Screenshots and video use mocked data.</footer>
+</main>
+</body>
+</html>

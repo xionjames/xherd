@@ -4,7 +4,7 @@ Bug reports, ideas and pull requests are welcome. One person maintains xherd, so
 
 ## Report a bug or suggest something
 
-Search the [open issues](https://github.com/xionjames/xherd/issues) first, then open one.
+Search the [open issues](https://github.com/xionjames/xherd/issues) first, then [open one](https://github.com/xionjames/xherd/issues/new/choose): there is a form for a bug, for trouble with a first job and for an idea.
 
 - **For a bug**, say what you did, what you expected and what happened, with your xherd version (`xherd --version`), Docker or native, your operating system, and the runtime (Claude Code, opencode, Codex or Pi). Remove tokens and private code from logs.
 - **For an idea**, describe the problem before the solution. The [roadmap](ROADMAP.md) lists what is planned.
