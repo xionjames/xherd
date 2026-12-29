@@ -248,10 +248,18 @@ impl Daemon {
         profile: Option<&xherd_core::profile::Profile>,
         requested: &impl Fn(Option<String>) -> xherd_core::resolve::Requested,
     ) -> Result<(xherd_core::agent_def::JobAgent, Effective), ActionError> {
+        // An agent on the default runtime takes the profile's, else Settings'.
+        let own_runtime = match def.runtime.as_str() {
+            "" => profile
+                .and_then(|p| p.runtime.as_deref())
+                .filter(|r| !r.trim().is_empty())
+                .unwrap_or(&defaults.runtime),
+            r => r,
+        };
         let (runtime, fell_back) = match runtime_req.map(str::trim) {
             Some(r) if !r.is_empty() => (r.to_string(), false),
             _ => xherd_core::resolve::usable_runtime(
-                &def.runtime,
+                own_runtime,
                 def.fallback_runtime.as_deref(),
                 |r| self.runtime_terminal(r).is_ok(),
             )
@@ -441,7 +449,7 @@ impl Daemon {
         }
         // The session starts on the first stage's agent; a plain job, or a
         // flow none job, on the default one.
-        let current_id = if pack.is_some() {
+        let mut current_id = if pack.is_some() {
             per_stage.first().cloned().flatten()
         } else {
             default_id.clone()
@@ -479,6 +487,19 @@ impl Daemon {
             None,
             &requested(req.runtime.clone()),
         );
+        // The ACP driver takes no agents: the ones xherd assigns by itself step
+        // aside, the user's own are refused below (R-041a).
+        if new::driver_for(req.driver, profile.as_ref(), &self.config, &plain.runtime)
+            == xherd_core::job::Driver::Acp
+            && crate::builtin_agents::only_builtin(
+                defs.values().map(|d| d.source.as_deref()),
+                &stage_agents,
+            )
+        {
+            defs.clear();
+            stage_agents.clear();
+            current_id = None;
+        }
         // Every agent of the job, resolved once and kept (R37, R40): the
         // runtime (its own, else its fallback), autonomy, mode, model and
         // the launch line.

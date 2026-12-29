@@ -21,7 +21,7 @@
   import { runtimes, runtimeLabel, experimentalMark } from '../lib/runtimes';
   import ModelInput from '../components/ModelInput.svelte';
   import { canChooseModel, validModel } from '../lib/models';
-  import { FORM_DEFAULTS, fillFromAgent, pickable, resolveStages, stageOverrides, unmark, type FormField } from '../lib/agents';
+  import { FORM_DEFAULTS, fillFromAgent, pickable, resolveStages, setsNothing, stageOverrides, unmark, type FormField } from '../lib/agents';
   import { nextRepo } from '../lib/repoFromTicket';
   import { changes, nextName, toolsAll, unsentAutonomy, waits } from '../lib/newJob';
   import { isMac, keyLabel } from '../lib/shortcuts';
@@ -110,7 +110,11 @@
   const anyStageAgent = $derived(picks.some((x) => x.agent));
   // With agents on the stages, each owns its autonomy, runtime, model and
   // tools: the form sends none of them unless "Override for all stages" is on.
-  const staged = $derived(!agent && anyStageAgent);
+  // Agents that set none of these (the built-in ones) leave them to the form.
+  const staged = $derived(!agent && picks.some((x) => {
+    const a = app.state?.agents.find((y) => y.name === x.agent);
+    return !!x.agent && !(a && setsNothing(a));
+  }));
   let override = $state(false);
   $effect(() => { void f.flow; override = false; });
   const own = $derived(!staged || override);
@@ -455,6 +459,9 @@
         <FlowPreview {rows} />
       {/if}
       {#if flowDesc}<span class="hint">{flowDesc}</span>{/if}
+      {#if flowView && !anyStageAgent}
+        <span class="hint">No agents on this flow, so your defaults apply. Tools {modeText}: {MODE_HINT[modeText as PermissionMode]} <a href={href(`/flows/${flowPack}/${f.flow}`)}>Assign agents</a></span>
+      {/if}
       {#if flowView && (agents.length || anyStageAgent)}
         <div class="stages">
           <!-- A broken stage holds the list open: closing it would only drop the other picks. -->

@@ -177,7 +177,11 @@ impl Daemon {
         let mut users = Vec::new();
         for a in agents.iter().filter(|a| a.archived_at.is_none()) {
             if let Some(name) = a.provider.as_deref().filter(|p| !p.is_empty()) {
-                users.push(("agent", a.name.as_str(), name, a.runtime.as_str()));
+                let runtime = match a.runtime.as_str() {
+                    "" => c.default_runtime.as_str(),
+                    r => r,
+                };
+                users.push(("agent", a.name.as_str(), name, runtime));
             }
         }
         for p in &profiles {
