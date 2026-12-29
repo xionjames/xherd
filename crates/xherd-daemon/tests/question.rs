@@ -174,6 +174,18 @@ async fn answer_all(t: &T, qid: &str, answers: &[&[usize]]) -> Result<Job, Actio
     .await
 }
 
+/// The payloads of the job's Activity entries of one kind (R9).
+async fn logged(d: &Daemon, job: &Job, kind: &str) -> Vec<Value> {
+    d.store
+        .events(&job.id, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == kind)
+        .filter_map(|e| e.payload)
+        .collect()
+}
+
 fn states(t: &T, qid: &str) -> Vec<Resolution> {
     ChatLog::new(&t.d.paths, &t.job.id)
         .replay(0)
@@ -238,6 +250,11 @@ async fn the_answer_is_typed_only_when_the_screen_shows_the_question() {
         "already_answered"
     );
 
+    let answered = logged(&t.d, &t.job, "user.question").await;
+    assert_eq!(answered.len(), 1);
+    assert_eq!(answered[0]["summary"], "Which store should the cache use?");
+    assert_eq!(answered[0]["tool"], "AskUserQuestion");
+
     // The tool result ends the card, with the answer and where it came from.
     append(&t.transcript, &result("q1"));
     let s = states_len(&t, "q1", 2).await;
@@ -248,6 +265,8 @@ async fn the_answer_is_typed_only_when_the_screen_shows_the_question() {
             from: AnsweredFrom::Chat
         }
     );
+    // Answered in xherd: no `question.ended` entry.
+    assert!(logged(&t.d, &t.job, "question.ended").await.is_empty());
 }
 
 #[tokio::test]
@@ -259,6 +278,19 @@ async fn a_question_answered_in_the_terminal_leaves_the_card() {
     cards(&t, 0).await;
     let s = states_len(&t, "q1", 2).await;
     assert_eq!(s[1], Resolution::InTerminal);
+    job(&t).await;
+    assert_eq!(
+        logged(&t.d, &t.job, "question.asked").await,
+        [
+            json!({"qid": "q1", "tool": "AskUserQuestion", "summary": "Which store should the cache use?"})
+        ]
+    );
+    assert_eq!(
+        logged(&t.d, &t.job, "question.ended").await,
+        [
+            json!({"qid": "q1", "tool": "AskUserQuestion", "summary": "Which store should the cache use?", "how": "in-terminal"})
+        ]
+    );
 }
 
 fn targets_question() -> Value {
@@ -409,6 +441,12 @@ async fn a_question_card_does_not_outlive_the_job() {
     .await
     .unwrap();
     cards(&t, 0).await;
+    assert_eq!(
+        logged(&t.d, &t.job, "question.ended").await,
+        [
+            json!({"qid": "q1", "tool": "AskUserQuestion", "summary": "Which store should the cache use?", "how": "session-end"})
+        ]
+    );
 }
 
 #[tokio::test]

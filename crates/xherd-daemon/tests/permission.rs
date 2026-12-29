@@ -168,6 +168,19 @@ async fn a_request_blocks_the_job_and_the_answer_reaches_the_hook() {
     assert!(j.waiting.is_empty());
     assert!(j.block_reason.is_none());
 
+    assert_eq!(
+        logged(&t.d, &t.job, "permission.asked").await,
+        [json!({"pid": ids[0], "tool": "Bash", "summary": "Bash: rm -rf target"})]
+    );
+    assert_eq!(
+        logged(&t.d, &t.job, "user.permission").await,
+        [
+            json!({"pid": ids[0], "tool": "Bash", "summary": "Bash: rm -rf target",
+            "answer": "allow-always", "from": "chat"})
+        ]
+    );
+    assert!(logged(&t.d, &t.job, "permission.ended").await.is_empty());
+
     // The chat log holds the card waiting, then answered, under one id.
     let log = ChatLog::new(&t.d.paths, &t.job.id).replay(0);
     let states: Vec<&Resolution> = log
@@ -257,6 +270,18 @@ async fn a_job_that_is_not_live_gets_no_card() {
     assert!(job(&t).await.waiting.is_empty());
 }
 
+/// The payloads of the job's Activity entries of one kind (R9).
+async fn logged(d: &Daemon, job: &Job, kind: &str) -> Vec<Value> {
+    d.store
+        .events(&job.id, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == kind)
+        .filter_map(|e| e.payload)
+        .collect()
+}
+
 fn states(t: &T, pid: &str) -> Vec<Resolution> {
     ChatLog::new(&t.d.paths, &t.job.id)
         .replay(0)
@@ -275,6 +300,12 @@ async fn assert_session_ended(t: &T, hook: tokio::task::JoinHandle<Option<PermOp
     assert_eq!(
         states(t, pid),
         vec![Resolution::Waiting, Resolution::SessionEnded]
+    );
+    assert_eq!(
+        logged(&t.d, &t.job, "permission.ended").await,
+        [
+            json!({"pid": pid, "tool": "Bash", "summary": "Bash: rm -rf target", "how": "session-end"})
+        ]
     );
     let e = answer(t, pid, PermOption::Allow).await.unwrap_err();
     assert_eq!(e.code, "already_answered");
@@ -337,6 +368,12 @@ async fn a_timed_out_request_gets_none_and_the_job_stays_blocked_until_a_hook() 
         states(&t, &ids[0]),
         vec![Resolution::Waiting, Resolution::TimedOut]
     );
+    assert_eq!(
+        logged(&t.d, &t.job, "permission.ended").await,
+        [
+            json!({"pid": ids[0], "tool": "Bash", "summary": "Bash: rm -rf target", "how": "time-limit"})
+        ]
+    );
     let e = answer(&t, &ids[0], PermOption::Allow).await.unwrap_err();
     assert_eq!(e.code, "already_answered");
 
@@ -366,6 +403,12 @@ async fn a_dropped_request_leaves_waiting_and_is_resolved_in_the_terminal() {
     assert_eq!(
         states(&t, &ids[0]),
         vec![Resolution::Waiting, Resolution::InTerminal]
+    );
+    assert_eq!(
+        logged(&t.d, &t.job, "permission.ended").await,
+        [
+            json!({"pid": ids[0], "tool": "Bash", "summary": "Bash: rm -rf target", "how": "in-terminal"})
+        ]
     );
 }
 
@@ -403,6 +446,29 @@ async fn a_request_that_waits_at_a_restart_is_lost() {
     assert_eq!(
         states(&t, &ids[0]),
         vec![Resolution::Waiting, Resolution::Lost]
+    );
+    assert_eq!(
+        logged(&d, &t.job, "permission.ended").await,
+        [
+            json!({"pid": ids[0], "tool": "Bash", "summary": "Bash: rm -rf target", "how": "restart"})
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_request_past_the_limit_is_logged_as_not_shown() {
+    let t = running().await;
+    let mut hooks = Vec::new();
+    for n in 1..=16 {
+        hooks.push(request(&t, "Bash", false));
+        cards(&t, n).await;
+    }
+    assert_eq!(request(&t, "Bash", false).await.unwrap(), None);
+    cards(&t, 16).await;
+    assert_eq!(logged(&t.d, &t.job, "permission.asked").await.len(), 16);
+    assert_eq!(
+        logged(&t.d, &t.job, "permission.ended").await,
+        [json!({"tool": "Bash", "summary": "Bash: rm -rf target", "how": "not-shown"})]
     );
 }
 

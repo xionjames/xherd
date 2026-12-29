@@ -1115,6 +1115,15 @@ struct Actor {
 /// Most permission requests that wait at once for one job (R19).
 const PERMISSIONS_MAX: usize = 16;
 
+/// An Activity entry of a question card: kind, id, summary, how it ended.
+type CardLog = (&'static str, String, String, Option<&'static str>);
+
+/// A card's summary as Activity keeps it: one line, at most 120 characters.
+fn card_summary(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.chars().take(120).collect()
+}
+
 /// Most bytes of the transcript one read takes.
 const CHAT_READ_MAX: usize = 1024 * 1024;
 /// A transcript line longer than this is dropped (and counted unknown).
@@ -1276,6 +1285,26 @@ impl Actor {
         if let Err(err) = self.env.store.insert_event(e).await {
             tracing::error!(agent = %self.job.name, %err, "event not stored");
         }
+    }
+
+    /// R9: a card's entry in the job's Activity: `id` is `("pid" | "qid", id)`,
+    /// `how` says how it ended without an answer.
+    async fn log_card(
+        &self,
+        kind: &str,
+        id: Option<(&str, &str)>,
+        tool: &str,
+        summary: &str,
+        how: Option<&str>,
+    ) {
+        let mut p = json!({"tool": tool, "summary": card_summary(summary)});
+        if let Some((key, id)) = id {
+            p[key] = id.into();
+        }
+        if let Some(how) = how {
+            p["how"] = how.into();
+        }
+        self.log(None, kind, Some(p)).await;
     }
 
     /// R-688: an authentication failure (a host command's error or the
@@ -1474,7 +1503,7 @@ impl Actor {
     /// Persist and publish; tell the supervisor when the status moved.
     async fn commit(&mut self, before: Status) {
         if !self.job.status.is_live() {
-            self.end_cards();
+            self.end_cards().await;
         }
         self.job.note_stage();
         if !self.job.status.is_live() {
@@ -1566,7 +1595,7 @@ impl Actor {
         if let Err(e) = self.env.driver.stop(&self.ctx()).await {
             tracing::warn!(agent = %self.job.name, error = %e, "stopping session failed");
         }
-        self.end_cards();
+        self.end_cards().await;
         self.revoke_tokens().await;
         self.delivery = None;
     }
@@ -2060,8 +2089,13 @@ impl Actor {
             f.offset = new_offset;
         }
         let before = self.job.status;
-        let changed = self.track_questions(&mut bodies);
+        let (changed, logs) = self.track_questions(&mut bodies);
         self.chat_emit(&session, bodies);
+        for (kind, qid, summary, how) in logs {
+            let id = Some(("qid", qid.as_str()));
+            self.log_card(kind, id, xherd_core::chat::QUESTION_TOOL, &summary, how)
+                .await;
+        }
         if changed {
             self.commit(before).await;
         }
@@ -2080,14 +2114,16 @@ impl Actor {
 
     /// Questions in the bodies read (R21, R23): one that opens becomes a
     /// waiting card; one whose result arrived leaves `waiting`, and shows who
-    /// answered it when xherd typed the answer. True when `waiting` changed.
+    /// answered it when xherd typed the answer. Returns whether `waiting`
+    /// changed, and the Activity entries (kind, id, summary, how) to log (R9).
     fn track_questions(
         &mut self,
         bodies: &mut [(xherd_core::chat::ChatBody, Option<u64>)],
-    ) -> bool {
+    ) -> (bool, Vec<CardLog>) {
         use xherd_core::chat::{ChatBody, QUESTION_TOOL, Resolution};
         use xherd_core::job::{WaitKind, Waiting};
         let mut changed = false;
+        let mut logs = Vec::new();
         for (body, _) in bodies {
             let ChatBody::Question {
                 id,
@@ -2117,11 +2153,15 @@ impl Actor {
                     });
                     let first = questions.first().map_or("", |q| q.question.as_str());
                     self.notify_waiting("asks", first);
+                    logs.push(("question.asked", id.clone(), first.to_string(), None));
                     changed = true;
                 }
                 Resolution::InTerminal => {
+                    // Still a card: xherd did not answer it.
                     if let Some(i) = at {
-                        self.job.waiting.remove(i);
+                        let w = self.job.waiting.remove(i);
+                        let how = Some("in-terminal");
+                        logs.push(("question.ended", w.id, w.summary, how));
                         changed = true;
                     }
                     if let Some((answer, from)) = self.question_from.remove(id.as_str()) {
@@ -2131,7 +2171,7 @@ impl Actor {
                 _ => {}
             }
         }
-        changed
+        (changed, logs)
     }
 
     /// Logs and publishes bodies as the followed session's events: one append
@@ -4434,12 +4474,16 @@ impl Actor {
                 .and_then(|k| k.terminal.as_ref())
                 .is_some_and(|t| t.chat.is_some());
         let waiting = self.permission_replies.len();
-        if req.tool == xherd_core::chat::QUESTION_TOOL
-            || !self.job.status.is_live()
-            || !has_chat
-            || waiting >= PERMISSIONS_MAX
-        {
+        if req.tool == xherd_core::chat::QUESTION_TOOL || !self.job.status.is_live() || !has_chat {
             let _ = reply.send(None);
+            return;
+        }
+        if waiting >= PERMISSIONS_MAX {
+            let _ = reply.send(None);
+            let summary = xherd_core::chat::summary(&req.tool, &req.input);
+            let how = Some("not-shown");
+            self.log_card("permission.ended", None, &req.tool, &summary, how)
+                .await;
             return;
         }
         let before = self.job.status;
@@ -4470,6 +4514,9 @@ impl Actor {
             },
         );
         self.notify_waiting(&format!("wants to use {}", req.tool), &summary);
+        let card = Some(("pid", id.as_str()));
+        self.log_card("permission.asked", card, &req.tool, &summary, None)
+            .await;
         let (tx, generation) = (self.tx.clone(), self.job.generation);
         let (pid, wait) = (id.clone(), self.env.settings.get().permission_wait);
         tokio::spawn(async move {
@@ -4514,7 +4561,7 @@ impl Actor {
     async fn end_permission(&mut self, pid: &str, state: xherd_core::chat::Resolution) {
         use xherd_core::job::WaitKind;
         let before = self.job.status;
-        if !self.close_permission(pid, state) {
+        if !self.close_permission(pid, state).await {
             return;
         }
         let by_permission = self
@@ -4540,8 +4587,8 @@ impl Actor {
 
     /// Takes the card off `waiting`, gives its hook no decision and resolves
     /// its chat event, without saving the job. False when it was not waiting.
-    fn close_permission(&mut self, pid: &str, state: xherd_core::chat::Resolution) -> bool {
-        use xherd_core::chat::ChatBody;
+    async fn close_permission(&mut self, pid: &str, state: xherd_core::chat::Resolution) -> bool {
+        use xherd_core::chat::{ChatBody, Resolution};
         use xherd_core::job::WaitKind;
         let Some(i) = self
             .job
@@ -4555,6 +4602,17 @@ impl Actor {
         if let Some(p) = self.permission_replies.remove(pid) {
             let _ = p.reply.send(None);
         }
+        let how = match state {
+            Resolution::InTerminal => Some("in-terminal"),
+            Resolution::TimedOut => Some("time-limit"),
+            Resolution::Lost => Some("restart"),
+            Resolution::SessionEnded => Some("session-end"),
+            Resolution::Waiting | Resolution::Answered { .. } => None,
+        };
+        let tool = w.tool.as_deref().unwrap_or_default();
+        let card = Some(("pid", w.id.as_str()));
+        self.log_card("permission.ended", card, tool, &w.summary, how)
+            .await;
         if let Some(session) = self.chat.as_ref().map(|f| f.session.clone()) {
             self.chat_emit(
                 &session,
@@ -4575,7 +4633,7 @@ impl Actor {
 
     /// The session is over or replaced: its permission requests end with no
     /// decision and its cards, questions too, leave `waiting`. The caller saves.
-    fn end_cards(&mut self) {
+    async fn end_cards(&mut self) {
         use xherd_core::job::WaitKind;
         let ids: Vec<String> = self
             .job
@@ -4585,9 +4643,24 @@ impl Actor {
             .map(|w| w.id.clone())
             .collect();
         for id in ids {
-            self.close_permission(&id, xherd_core::chat::Resolution::SessionEnded);
+            self.close_permission(&id, xherd_core::chat::Resolution::SessionEnded)
+                .await;
         }
+        let questions: Vec<(String, String)> = self
+            .job
+            .waiting
+            .iter()
+            .filter(|w| w.kind == WaitKind::Question)
+            .map(|w| (w.id.clone(), w.summary.clone()))
+            .collect();
         self.job.waiting.retain(|w| w.kind != WaitKind::Question);
+        for (qid, summary) in questions {
+            let id = Some(("qid", qid.as_str()));
+            let tool = xherd_core::chat::QUESTION_TOOL;
+            let how = Some("session-end");
+            self.log_card("question.ended", id, tool, &summary, how)
+                .await;
+        }
     }
 
     /// At the actor's start: the requests still in `waiting` lost their hook
@@ -4727,7 +4800,9 @@ impl Actor {
                 format!("{n} permissions")
             });
         }
-        Ok(json!({"pid": w.id, "tool": w.tool, "answer": name, "from": from}))
+        Ok(
+            json!({"pid": w.id, "tool": w.tool, "summary": card_summary(&w.summary), "answer": name, "from": from}),
+        )
     }
 
     /// The user's answers to a question card (R22, R-518), one list of
@@ -4810,10 +4885,12 @@ impl Actor {
             self.press_when(question_submit_on_screen, &["1".into()], true, partly)
                 .await?;
         }
-        self.job.waiting.remove(i);
+        let w = self.job.waiting.remove(i);
         self.question_from
             .insert(qid.to_string(), (label.clone(), from));
-        Ok(json!({"qid": qid, "answer": label, "from": from}))
+        Ok(
+            json!({"qid": qid, "tool": w.tool, "summary": card_summary(&w.summary), "answer": label, "from": from}),
+        )
     }
 
     /// Types `keys` once the screen passes `shown`, else refuses with
@@ -7274,7 +7351,7 @@ impl Actor {
             .respawn(&self.ctx(), &self.session_argv(argv).await)
             .await
             .map_err(|e| refuse("driver", e.0))?;
-        self.end_cards();
+        self.end_cards().await;
         self.delivery = None;
         self.job.session = None;
         self.job.session_since = Some(self.now());
@@ -7818,7 +7895,7 @@ impl Actor {
                 // A job being set up has no session yet.
                 if self.job.status.is_live() && !alive && !self.setting_up() {
                     // Here, not only in `commit`: an auto-resume keeps the job live.
-                    self.end_cards();
+                    self.end_cards().await;
                     self.revoke_tokens().await;
                     self.delivery = None;
                     // Waiting at a gate you can approve: park, which is what
