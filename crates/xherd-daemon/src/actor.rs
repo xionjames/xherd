@@ -2907,8 +2907,11 @@ impl Actor {
         if reopen && self.job.gate.is_some() {
             return Err(refusal(
                 "tasks_approved",
-                "tasks.md was approved and has changed, so it needs the user's approval again; \
-                 wait until the open gate is decided, then sync",
+                format!(
+                    "{} was approved and has changed, so it needs the user's approval again; \
+                     wait until the open gate is decided, then sync",
+                    self.tasks_file()
+                ),
             ));
         }
         let obs = self.observe(pack, &call.cmd).await?;
@@ -3524,7 +3527,8 @@ impl Actor {
         }
     }
 
-    /// Write the progress lines xherd owns (D11) into `tasks.md` / `commits.md`
+    /// Write the progress lines xherd owns (D11) into the flow's task document
+    /// or `commits.md`
     /// after a task or commit call succeeded. A missing file or entry is
     /// skipped; this never fails the call.
     fn write_progress(&self, cmd: &XapCmd) {
@@ -3538,7 +3542,7 @@ impl Actor {
                 let evidence = (t.status == TaskStatus::Done)
                     .then_some(t.evidence.as_deref())
                     .flatten();
-                self.edit_spec_file("tasks.md", |text| {
+                self.edit_spec_file(&self.tasks_file(), |text| {
                     xherd_flow::progress::set_task(text, id, t.status, evidence)
                 });
             }
@@ -3547,6 +3551,18 @@ impl Actor {
             | XapCmd::CommitDrop { id, .. } => self.write_commit_progress(id),
             _ => {}
         }
+    }
+
+    /// The document that holds the tasks of the job's flow.
+    fn tasks_file(&self) -> String {
+        let flow = self.job.flow.as_deref().unwrap_or_default();
+        self.job
+            .pack
+            .as_deref()
+            .and_then(|p| self.env.packs.get(p))
+            .and_then(|p| p.flow(flow))
+            .map_or("tasks.md", |f| f.tasks_file())
+            .to_string()
     }
 
     /// `status:` and `sha:` of a commit entry in `commits.md`.
@@ -3668,7 +3684,8 @@ impl Actor {
             }
             XapCmd::TasksSync { file } => {
                 let wd = self.workdir()?;
-                let d = doc_path(file.as_deref().unwrap_or("tasks.md"), &wd)?;
+                let tasks_file = self.tasks_file();
+                let d = doc_path(file.as_deref().unwrap_or(&tasks_file), &wd)?;
                 let text = inside(&wd, &d).and_then(|p| std::fs::read_to_string(p).ok());
                 // A `verify:` that is not a shell command is refused now, before
                 // the tasks are approved (editing it later re-opens the gate).
