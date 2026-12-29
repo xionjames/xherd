@@ -78,6 +78,22 @@ describe('bandButton (R1-R4, R9)', () => {
   });
 });
 
+describe('bandButton with open questions (R1, R3)', () => {
+  const open = (n: number, count = 0, note = '', review?: ReviewDecision) =>
+    bandButton({ count, note, approveLabel: 'Approve plan', review, open: n });
+
+  it('offers to answer instead of approve or continue', () => {
+    expect(open(1)).toMatchObject({ kind: 'answer', label: 'Answer 1 open question' });
+    expect(open(2, 0, '', cont)).toMatchObject({ kind: 'answer', label: 'Answer 2 open questions' });
+  });
+
+  it('gives way to anything pending', () => {
+    expect(open(2, 1).kind).toBe('comments');
+    expect(open(2, 0, 'redo').kind).toBe('changes');
+    expect(open(2, 0, '', fix).kind).toBe('fix');
+  });
+});
+
 describe('changeRequest', () => {
   it('is empty for nothing pending', () => {
     expect(changeRequest(empty(), [], '  ')).toBe('');

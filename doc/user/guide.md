@@ -175,7 +175,8 @@ Every stage starts a **fresh session** of the runtime. What carries over is `.xh
 
 When a job stops at a gate, the **your-call band** on its page says what it waits for. It has one decision button, and it is the only place to decide: the tabs hold what you read and comment on, never a send or approve button. The button follows what you have written:
 
-- **Approve** (the gate's own label) when nothing is pending.
+- **Approve** (the gate's own label) when nothing is pending and no open question waits.
+- **Answer N open questions** when a documents gate has open questions and nothing is pending: it opens the document and puts the cursor in the first empty answer box. At the review gate it takes the place of **Continue** (findings on fix come first). The band does not approve past open questions (`xherd approve` still does); to agree with a suggestion, say so in its box and send.
 - **Send N comments** when you have comments on documents or diffs, answers to open questions, or (at a pull request round) decisions: it sends them, with anything typed in the band's box, as one change request.
 - **Request changes** when you only typed a note in the band's box.
 

@@ -12,7 +12,7 @@
   import { prGate, stageLabel } from '../lib/flow';
   import { reviewDecision, fixMessage } from '../lib/review';
   import { reviews, loadFindings, findingsKey, clearChoices } from '../lib/reviewState.svelte';
-  import { href } from '../lib/router.svelte';
+  import { href, go } from '../lib/router.svelte';
   import { agentFor } from '../lib/agents';
   import { offersCommitFirst } from '../lib/changes';
   import CommitFirst from './CommitFirst.svelte';
@@ -144,7 +144,9 @@
   });
   // What happens next, under the title.
   const line = $derived.by(() => {
-    if (!g) return '';
+    // Nothing to approve while questions wait for an answer, even once one is
+    // typed; at a review, a findings load error still shows.
+    if (!g || (decision ? button.kind === 'answer' && !decision.disabled : !prRound && openQuestions)) return '';
     if (decision) return decision.line;
     if (g.kind === 'docs') {
       const how = fresh ? ' in a fresh session' : '';
@@ -165,7 +167,7 @@
 
   // A PR round cannot be sent while a comment still has no decision or reply text.
   const prMissing = $derived(prRound ? (pending[agentId]?.prMissing ?? 0) : 0);
-  const button = $derived(bandButton({ count, note: text, approveLabel, review: decision }));
+  const button = $derived(bandButton({ count, note: text, approveLabel, review: decision, open: prRound ? 0 : openQuestions }));
 
   async function run(action: string, body: Record<string, unknown>, label: string): Promise<boolean> {
     busy = true;
@@ -196,8 +198,14 @@
       if (fix) clearChoices(id);
     }
   }
+  /** Goes to the first empty answer box; a new `q` each time, so every click jumps. */
+  function answer() {
+    const doc = g?.kind === 'docs' ? g.files[0]?.path : undefined;
+    go(`/jobs/${agent.name}`, { s: 'spec', doc, q: String(Date.now()) });
+  }
   function decide() {
-    if (button.kind === 'fix') requestChanges('Could not send the findings');
+    if (button.kind === 'answer') answer();
+    else if (button.kind === 'fix') requestChanges('Could not send the findings');
     else if (button.kind === 'comments' || button.kind === 'changes') requestChanges('Could not send the comments');
     else if (decision?.confirm.length) asked = `${agentId}|${key}`;
     else approve();
@@ -261,7 +269,7 @@
         {:else}<a href={href(`/jobs/${agent.name}`, { s: 'spec', ...(g?.kind === 'docs' && g.files[0] ? { doc: g.files[0].path } : {}), q: '1' })}>answer {openQuestions === 1 ? 'it' : 'them'} in the document</a>.{/if}
       </p>
     {/if}
-    {#if sending && button.kind !== 'approve' && button.kind !== 'continue'}<p>{button.line}</p>{/if}
+    {#if sending && button.kind !== 'approve' && button.kind !== 'continue' && button.kind !== 'answer'}<p>{button.line}</p>{/if}
     {#if g?.kind === 'commit' && reviewing}
       <label class="gmsg">
         <span class="lbl">Commit message · {g.files.length} {g.files.length === 1 ? 'file' : 'files'}</span>
@@ -284,11 +292,13 @@
         <a class="btn" class:gate={agent.blockReason !== 'git access'} href={href(`/jobs/${agent.name}`, { s: 'terminal' })}>
           <Icon name="term" />{chat ? 'Open the chat' : 'Open the terminal'}</a>
       {/if}
-      {#if approvable && !reviewing}
+      {#if approvable && !reviewing && !sending && button.kind === 'answer'}
+        <button class="btn gate" onclick={answer}><Icon name="doc" />{button.label}</button>
+      {:else if approvable && !reviewing}
         <a class="btn" class:gate={!sending} href={reviewHref}><Icon name={reviewTab === 'spec' ? 'doc' : reviewTab === 'pr' ? 'pr' : 'diff'} />{openLabel}</a>
       {/if}
       {#if sending}
-        <button class="btn gate" disabled={busy || prMissing > 0 || (prRound && agent.status === 'blocked') || (button.kind !== 'comments' && button.kind !== 'changes' && decision?.disabled) || (button.kind === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name="check" />{button.label}</button>
+        <button class="btn gate" disabled={busy || prMissing > 0 || (prRound && agent.status === 'blocked') || (button.kind !== 'comments' && button.kind !== 'changes' && button.kind !== 'answer' && decision?.disabled) || (button.kind === 'fix' && agent.status === 'blocked')} onclick={decide}><Icon name={button.kind === 'answer' ? 'doc' : 'check'} />{button.label}</button>
         {#if count}<button class="btn ghost" disabled={busy} onclick={() => (discarding = true)}>Discard comments</button>{/if}
       {:else if answering && !approvable}
         <button class="btn gate" disabled={busy || !text.trim()}

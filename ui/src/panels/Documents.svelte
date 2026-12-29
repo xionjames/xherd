@@ -81,10 +81,21 @@
   const loadImage = (path: string) => getImage(`/jobs/${id}/image?path=${encodeURIComponent(path)}`);
   // Open questions of a gate document get their answer boxes (R-105a).
   const questions = $derived(rendered && selected && gateFiles.includes(selected) ? questionBlocks(rendered.blocks) : []);
-  // `?q=1` (the band's link) scrolls to the first question.
+  // `?q=…` (the band's link) goes to the first empty answer box. Each value is
+  // used once: a job update must not take the focus back.
+  let jumped: string | null = null;
   $effect(() => {
-    if (!route.query.get('q') || !questions.length) return;
-    tick().then(() => document.querySelector('.qblk')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    const q = route.query.get('q');
+    if (!q) jumped = null;
+    if (!q || q === jumped || doc?.path !== selected || !(questions.length || asked.length)) return;
+    if (showDiff) { showDiff = false; return; }
+    jumped = q;
+    tick().then(() => {
+      const boxes = [...document.querySelectorAll<HTMLTextAreaElement>('.asked textarea, .qblk + .lnote textarea')];
+      const box = boxes.find((b) => !b.value.trim()) ?? boxes[0];
+      box?.focus({ preventScroll: true });
+      box?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   });
 </script>
 

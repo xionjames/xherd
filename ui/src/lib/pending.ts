@@ -18,7 +18,7 @@ export const pendingCount = (p: Pending, asked: string[]) =>
   Object.values(p.items).filter(filled).length + answered(p, asked).length;
 
 export interface BandButton {
-  kind: 'fix' | 'comments' | 'changes' | 'approve' | 'continue';
+  kind: 'fix' | 'comments' | 'changes' | 'answer' | 'approve' | 'continue';
   label: string;
   line: string;
 }
@@ -27,13 +27,15 @@ const plural = (n: number) => `${n} comment${n === 1 ? '' : 's'}`;
 
 /**
  * The band's one button: findings on fix, else pending comments, else a typed
- * note, else the gate's approval. While anything is pending it never approves.
+ * note, else the gate's open questions, else its approval. While anything is
+ * pending or unanswered it never approves (R-105a).
  */
-export function bandButton({ count, note, approveLabel, review }: {
+export function bandButton({ count, note, approveLabel, review, open = 0 }: {
   count: number;
   note: string;
   approveLabel: string;
   review?: ReviewDecision;
+  open?: number;
 }): BandButton {
   const hasNote = note.trim() !== '';
   const withNote = hasNote ? ' and your note' : '';
@@ -51,6 +53,7 @@ export function bandButton({ count, note, approveLabel, review }: {
   if (hasNote) {
     return { kind: 'changes', label: 'Request changes', line: 'Sends your note to the agent; you come back to this gate when it has changed things.' };
   }
+  if (open) return { kind: 'answer', label: `Answer ${open} open question${open === 1 ? '' : 's'}`, line: '' };
   if (review) return { kind: 'continue', label: review.label, line: review.line };
   return { kind: 'approve', label: approveLabel, line: '' };
 }
