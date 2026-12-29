@@ -17,8 +17,8 @@ reason: ""             # why a human must look, when needs-human is true
 ---
 ```
 
-Every gate document (`spec.md`, `design.md`, `tasks.md`, `review.md`,
-`pr.md`) ends with `## Assumptions`: what you assumed without being told.
+Every gate document (`spec.md`, `design.md`, `tasks.md`, `plan.md`,
+`review.md`, `pr.md`) ends with `## Assumptions`: what you assumed without being told.
 Write "None." when there are none.
 
 ## Diagrams
@@ -193,6 +193,57 @@ the reproduction command, which passes once the bug is fixed.
 start, finish or block a task, so do not edit them, and they never
 re-open the approved tasks gate. Changing anything else (titles, files,
 depends, new tasks) does.
+
+## plan.md
+
+The one document of the `plan` flow: the requirements, the approach and the
+tasks, approved at one gate.
+
+```markdown
+---
+ticket: SC-12
+flow: plan
+stage: plan
+---
+# <Title>
+
+## Problem
+Why this change is needed, for whom.
+
+## Requirements
+- R1: The system shall …
+
+## Acceptance
+How each requirement is checked.
+
+## Out of scope
+What this change does not do.
+
+## Approach
+How it will be done, and in which files.
+
+## Tasks
+
+### T01: Add the session store
+- status: todo
+- refs: R1
+- files: `src/store.rs`, `src/lib.rs`
+- depends: none
+- verify: `cargo test -p store`
+- source: spec
+
+## Open questions
+- … one list item per question (or "None.")
+
+## Assumptions
+- …
+```
+
+`## Open questions` works as in `spec.md`, and the tasks as in `tasks.md`
+(same fields, same progress lines), with `###` headings. Tasks stay inside
+`## Tasks`: a task added at the end of the file re-opens the plan gate. The
+sections after it have no bullet that starts with a task field (`files:`,
+`verify:`…), which xherd would read as the last task's.
 
 ## commits.md
 

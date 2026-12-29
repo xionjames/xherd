@@ -4,7 +4,8 @@ description: xherd shared rules and document formats
 # xherd rules
 
 xherd is a spec-driven flow: spec, design, tasks, one commit per task,
-review, ship (a bug fix: analysis, a failing reproduction test, the fix,
+review, ship (a planned change: one plan with its tasks instead of the
+first three; a bug fix: analysis, a failing reproduction test, the fix,
 review, ship). Every step ends at a gate where the user approves or asks for
 changes. These rules apply to every `{{prefix}}` command.
 
@@ -40,7 +41,12 @@ where a gate would be, telling the user what to review.
   notice go to `xherd issue add --title "Flaky retry in the client" --severity minor`.
 - One task, one commit, only after the user approved the proposal. Commit
   exactly the proposed files.
-- Actions: the first step of a job (spec, analysis or a quick change) makes
+- When `.xherd/instructions.md` has the line `Flow: xherd / plan`,
+  `.xherd/spec/plan.md` is both `spec.md` and `tasks.md`, and there is no
+  `design.md`. Wherever a command or these rules name one of those two files,
+  use `plan.md`: requirements under `## Requirements`, tasks (fix tasks too)
+  at the end of `## Tasks`, before `## Open questions`.
+- Actions: the first step of a job (spec, plan, analysis or a quick change) makes
   sure the user can run the project from xherd. Run `xherd action ls`; it may
   list commands from the repository profile, or ones xherd found in the
   repository's files (`source: detected`). The job needs an action for the

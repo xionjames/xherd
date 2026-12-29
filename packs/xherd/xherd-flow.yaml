@@ -1,5 +1,5 @@
 # xherd, the built-in flow pack (spec §7, design §6.2).
-# Flows: auto (triage), feature, quick and bugfix.
+# Flows: auto (triage), feature, plan, quick and bugfix.
 name: xherd
 version: 0.0.0 # replaced by xherd's own version when loaded
 protocol: 1
@@ -51,7 +51,7 @@ flows:
     stages:
       - { id: triage, role: explore, label: Triage, class: routine, command: "{prefix}triage" }
   feature:
-    description: "A new capability or a change that needs a spec, a design decision or several commits: spec, design, tasks, commit per task, review."
+    description: "A new capability or a change that needs a spec or a design decision: spec, design, tasks, commit per task, review."
     start: "{prefix}feature {key} {prompt}"
     stages:
       - id: spec
@@ -69,9 +69,23 @@ flows:
       - { id: ship, role: ship, class: critical, command: "{prefix}ship", gate: { docs: [pr.md] }, next: [{ run: "{prefix}ship" }] }
       - { id: pr-review, role: pr, class: human-only, command: "{prefix}pr-review", gate: { docs: [pr-review.md] }, next: [{ run: "{prefix}pr-apply" }] }
       - { id: pr, role: pr, class: human-only }
+  # Between quick and feature: one `plan.md` (requirements, approach, tasks)
+  # at one gate, then the feature flow from implement on. The plan stage has
+  # role `tasks`, which makes `plan.md` the task document.
+  plan:
+    description: "Work that needs a short plan but no design decision (several commits or a few files, one approach): one plan with requirements and tasks, commit per task, review."
+    start: "{prefix}plan {key} {prompt}"
+    stages:
+      - { id: plan, role: tasks, class: critical, gate: { docs: [plan.md] }, next: [{ run: "{prefix}next" }] }
+      - { id: implement, role: implement, class: code, command: "{prefix}next", gate: { kind: commit }, next: [{ run: "{prefix}commit {commit}" }], loopUntil: allTasksDone, then: review }
+      - { id: review, role: review, class: routine, command: "{prefix}review", gate: { docs: [review.md] }, next: [{ run: "{prefix}ship" }] }
+      - { id: ship, role: ship, class: critical, command: "{prefix}ship", gate: { docs: [pr.md] }, next: [{ run: "{prefix}ship" }] }
+      - { id: pr-review, role: pr, class: human-only, command: "{prefix}pr-review", gate: { docs: [pr-review.md] }, next: [{ run: "{prefix}pr-apply" }] }
+      - { id: pr, role: pr, class: human-only }
   # A small change (a typo, a version bump, a short refactor): no spec, design,
   # tasks or review documents. One commit gate, then the feature flow's ship
-  # and PR rounds. A job that turns out larger can be promoted to `feature`.
+  # and PR rounds. A job that turns out larger can be promoted to `plan` or
+  # `feature`.
   quick:
     description: "A small, local change (a typo, a version bump, a short refactor) with one obvious approach: one commit, no spec or review documents."
     start: "{prefix}quick {key} {prompt}"

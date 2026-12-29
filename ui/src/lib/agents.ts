@@ -273,11 +273,15 @@ export const canMarkDone = (job: Pick<Job, 'flow' | 'status'>): boolean =>
 export const canShipWithoutOrigin = (job: Pick<Job, 'noOrigin' | 'gate' | 'status'>): boolean =>
   !!job.noOrigin && !job.gate && ['idle', 'paused'].includes(job.status);
 
-/** A waiting quick job with no pull request and no worktree removed can move
- *  to the feature flow at the spec stage (R5, R6). Mirrors `Daemon::promote`. */
-export const canPromote = (job: Pick<Job, 'pack' | 'flow' | 'status' | 'prUrl' | 'noOrigin' | 'worktreeRemovedAt'>): boolean =>
-  job.pack === 'xherd' && job.flow === 'quick' && !job.prUrl && !job.noOrigin && job.worktreeRemovedAt == null
-  && ['idle', 'waiting-input', 'paused', 'error'].includes(job.status);
+/** The flows a job can be promoted to: a waiting quick job to plan or feature,
+ *  a plan job to feature; none with a pull request, no remote or no worktree
+ *  (R6, R7). Mirrors `Daemon::promote`. */
+export function promoteTargets(job: Pick<Job, 'pack' | 'flow' | 'status' | 'prUrl' | 'noOrigin' | 'worktreeRemovedAt'>): ('plan' | 'feature')[] {
+  if (job.pack !== 'xherd' || job.prUrl || job.noOrigin || job.worktreeRemovedAt != null
+    || !['idle', 'waiting-input', 'paused', 'error'].includes(job.status)) return [];
+  if (job.flow === 'quick') return ['plan', 'feature'];
+  return job.flow === 'plan' ? ['feature'] : [];
+}
 
 /** Only a cancelled job is offered "Continue as new job": a done job's pull
  *  request was merged, so there is nothing to continue. (`Daemon::continue_job`

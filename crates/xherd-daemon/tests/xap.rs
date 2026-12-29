@@ -273,7 +273,7 @@ async fn tasks_and_commit_with_real_git() {
     xap(&t, "c1", "tasks.sync", json!({})).await.unwrap();
     let r = xap(&t, "c1b", "tasks.sync", json!({})).await.unwrap();
     assert_eq!(r["changed"], false);
-    assert_eq!(r["reason"], "the tasks already match tasks.md");
+    assert_eq!(r["reason"], "the tasks already match the task file");
     xap(&t, "c2", "task.start", json!({"id": "T01"}))
         .await
         .unwrap();
@@ -809,6 +809,126 @@ async fn syncing_an_edited_approved_task_list_reopens_its_gate_at_once() {
     .await
     .unwrap_err();
     assert_eq!(e.code, "docs_gate_open");
+}
+
+/// #365 R2-R4: a `plan` job's one document holds its tasks, from the plan
+/// gate to ship: synced without a file name, progress written into it without
+/// re-opening the gate, any other edit re-opening it.
+#[tokio::test]
+async fn a_plan_job_runs_its_tasks_from_the_plan_document() {
+    let t = setup_flow("plan").await;
+    git(t.wt.path(), &["config", "user.email", "t@t"]);
+    git(t.wt.path(), &["config", "user.name", "t"]);
+    std::fs::write(t.wt.path().join(".git/info/exclude"), ".xherd/\n").unwrap();
+    let spec = t.wt.path().join(".xherd/spec");
+    let plan = "# Add a\n\n## Requirements\n- R1: a\n\n## Tasks\n\n## T01: add a\n- status: todo\n- files: `a.txt`\n- evidence:\n\n## Open questions\nNone.\n\n## Assumptions\n- None.\n";
+    std::fs::write(spec.join("plan.md"), plan).unwrap();
+    let read = || std::fs::read_to_string(spec.join("plan.md")).unwrap();
+
+    xap(&t, "p1", "stage.enter", json!({"stage": "plan"}))
+        .await
+        .unwrap();
+    xap(&t, "p2", "tasks.sync", json!({})).await.unwrap();
+    assert_eq!(get(&t).await.tasks[0].id, "T01");
+    xap(&t, "p3", "gate.open", json!({"stage": "plan"}))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    assert!(matches!(&get(&t).await.gate, Some(Gate::Docs { stage, .. }) if stage == "plan"));
+    act(&t, approve(None)).await.unwrap();
+    assert_eq!(get(&t).await.next_prompt.as_deref(), Some("/xherd:next"));
+    session_start(&t, 2).await;
+
+    xap(&t, "p4", "stage.enter", json!({"stage": "implement"}))
+        .await
+        .unwrap();
+    xap(&t, "p5", "task.start", json!({"id": "T01"}))
+        .await
+        .unwrap();
+    assert_eq!(read(), plan.replace("status: todo", "status: doing"));
+    xap(
+        &t,
+        "p6",
+        "task.done",
+        json!({"id": "T01", "evidence": "by hand"}),
+    )
+    .await
+    .unwrap();
+    let done = read();
+    assert!(done.contains("- status: done\n"), "{done}");
+    assert!(done.contains("- evidence: by hand\n"), "{done}");
+    let e = xap(&t, "p7", "gate.open", json!({"stage": "plan"}))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "already_approved");
+
+    // An edit is content: refused while another gate is open, naming the
+    // document, then the plan gate re-opens for a human.
+    xap(&t, "q1", "ask", json!({"text": "which db?"}))
+        .await
+        .unwrap();
+    std::fs::write(spec.join("plan.md"), done.replace("R1: a", "R1: b")).unwrap();
+    let e = xap(&t, "p8", "tasks.sync", json!({})).await.unwrap_err();
+    assert_eq!(e.code, "tasks_approved");
+    assert!(e.message.starts_with("plan.md "), "{}", e.message);
+    stop(&t, 3).await;
+    act(
+        &t,
+        UserAction::Send {
+            text: "sqlite".into(),
+        },
+    )
+    .await
+    .unwrap();
+    xap(&t, "p9", "tasks.sync", json!({})).await.unwrap();
+    assert!(matches!(
+        &get(&t).await.gate,
+        Some(Gate::Docs { stage, needs_human: Some(_), .. }) if stage == "plan"
+    ));
+    stop(&t, 4).await;
+    act(&t, approve(None)).await.unwrap();
+    session_start(&t, 5).await;
+
+    std::fs::write(t.wt.path().join("a.txt"), "a\n").unwrap();
+    xap(
+        &t,
+        "c1",
+        "commit.propose",
+        json!({"id": "C01", "subject": "Add a", "files": ["a.txt"], "tasks": ["T01"]}),
+    )
+    .await
+    .unwrap();
+    stop(&t, 6).await;
+    act(&t, approve(None)).await.unwrap();
+    assert_eq!(get(&t).await.commits[0].status, CommitStatus::Done);
+    session_start(&t, 7).await;
+
+    for (seq, stage, file, next) in [
+        (8, "review", "review.md", "/xherd:ship"),
+        (10, "ship", "pr.md", "/xherd:ship"),
+    ] {
+        xap(
+            &t,
+            &format!("s-{stage}"),
+            "stage.enter",
+            json!({"stage": stage}),
+        )
+        .await
+        .unwrap();
+        std::fs::write(spec.join(file), "# Add a\n").unwrap();
+        xap(
+            &t,
+            &format!("g-{stage}"),
+            "gate.open",
+            json!({"stage": stage}),
+        )
+        .await
+        .unwrap();
+        stop(&t, seq).await;
+        act(&t, approve(None)).await.unwrap();
+        assert_eq!(get(&t).await.next_prompt.as_deref(), Some(next));
+        session_start(&t, seq + 1).await;
+    }
 }
 
 #[tokio::test]
@@ -2410,7 +2530,10 @@ async fn a_quick_jobs_large_commit_hold_suggests_promoting() {
         why.contains("large diff: 1100 changed lines, limit 1000"),
         "{why}"
     );
-    assert!(why.contains("promote the job"), "{why}");
+    assert!(
+        why.contains("plan or feature flow: promote the job"),
+        "{why}"
+    );
 
     let t = setup().await;
     std::fs::write(t.wt.path().join("b.txt"), "b\n".repeat(1100)).unwrap();
@@ -2524,7 +2647,7 @@ async fn promote_moves_a_quick_job_to_the_feature_flow() {
     stop(&t, 3).await;
     assert_eq!(get(&t).await.status, Status::WaitingInput);
 
-    let a = t.d.promote("SC-1").await.unwrap();
+    let a = t.d.promote("SC-1", "feature").await.unwrap();
     assert_eq!(a.flow.as_deref(), Some("feature"));
     assert_eq!(a.stage.as_deref(), Some("spec"));
     assert!(a.gate.is_none());
@@ -2540,18 +2663,57 @@ async fn promote_moves_a_quick_job_to_the_feature_flow() {
     assert!(t.wt.path().join("b.txt").exists());
 }
 
-/// R6: only a quick job that waits, without a pull request, can be promoted.
+/// #365, R6, R7: a quick job can also go to the plan flow, and starts at its
+/// plan stage.
+#[tokio::test]
+async fn promote_moves_a_quick_job_to_the_plan_flow() {
+    let t = setup_flow("quick").await;
+    stop(&t, 1).await;
+    let a = t.d.promote("SC-1", "plan").await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("plan"));
+    assert_eq!(a.stage.as_deref(), Some("plan"));
+    let prompt = a.next_prompt.unwrap();
+    assert!(prompt.starts_with("/xherd:plan"), "{prompt}");
+    assert!(prompt.contains("promoted from the quick flow"), "{prompt}");
+    assert!(!prompt.contains("plan.md"), "{prompt}");
+}
+
+/// #365, R6, R7: a plan job goes to the feature flow, told to read its plan.
+#[tokio::test]
+async fn promote_moves_a_plan_job_to_the_feature_flow() {
+    let t = setup_flow("plan").await;
+    stop(&t, 1).await;
+    let a = t.d.promote("SC-1", "feature").await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("feature"));
+    assert_eq!(a.stage.as_deref(), Some("spec"));
+    let prompt = a.next_prompt.unwrap();
+    assert!(prompt.starts_with("/xherd:feature"), "{prompt}");
+    assert!(prompt.contains("promoted from the plan flow"), "{prompt}");
+    assert!(prompt.contains(".xherd/spec/plan.md"), "{prompt}");
+    assert!(prompt.contains(".xherd/spec/review.md"), "{prompt}");
+}
+
+/// R6: only a quick or plan job that waits, without a pull request, can be
+/// promoted, and only upwards.
 #[tokio::test]
 async fn promote_is_refused_outside_its_cases() {
     let t = setup().await;
     stop(&t, 1).await;
-    let e = t.d.promote("SC-1").await.unwrap_err();
+    let e = t.d.promote("SC-1", "feature").await.unwrap_err();
     assert_eq!(e.code, "not_allowed", "{e}");
-    assert!(e.message.contains("quick flow"), "{e}");
+    assert!(e.message.contains("cannot be promoted"), "{e}");
+
+    for (flow, to) in [("plan", "plan"), ("feature", "plan"), ("quick", "bugfix")] {
+        let t = setup_flow(flow).await;
+        stop(&t, 1).await;
+        let e = t.d.promote("SC-1", to).await.unwrap_err();
+        assert_eq!(e.code, "not_allowed", "{flow} to {to}: {e}");
+        assert_eq!(get(&t).await.flow.as_deref(), Some(flow));
+    }
 
     let t = setup_flow("quick").await;
     assert_eq!(get(&t).await.status, Status::Running);
-    let e = t.d.promote("SC-1").await.unwrap_err();
+    let e = t.d.promote("SC-1", "feature").await.unwrap_err();
     assert_eq!(e.code, "not_allowed", "{e}");
 
     let t = setup_tweaked(json!({"freshSessions": true}), None, None, "quick", |a| {
@@ -2559,7 +2721,7 @@ async fn promote_is_refused_outside_its_cases() {
     })
     .await;
     stop(&t, 1).await;
-    let e = t.d.promote("SC-1").await.unwrap_err();
+    let e = t.d.promote("SC-1", "feature").await.unwrap_err();
     assert_eq!(e.code, "has_pr", "{e}");
     assert_eq!(get(&t).await.flow.as_deref(), Some("quick"));
 }

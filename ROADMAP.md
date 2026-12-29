@@ -5,7 +5,7 @@ What is built, what is built but not yet run for real, what v1.0 needs, and what
 ## Built
 
 - **Jobs**: worktree, branch and tmux session per job; queue and concurrency cap; pause with handoff, kill switch, resume and recovery after restarts; Ask; continue a cancelled job; worktree removal and storage cleanup.
-- **Flows**: `feature`, `bugfix`, `quick` and triage (`auto`); gates approved by hash; fresh sessions fed by `memory.md`; shared memory (`AGENTS.md`); flow packs from plugins.
+- **Flows**: `feature`, `plan`, `bugfix`, `quick` and triage (`auto`); gates approved by hash; fresh sessions fed by `memory.md`; shared memory (`AGENTS.md`); flow packs from plugins.
 - **Review and autonomy**: documents and diffs with comments, autonomy `ask` / `important`, tripwires, budgets, session and loop limits, To review.
 - **Pull requests**: draft PR, polling, comment rounds, text sync, Resolve conflicts, Fix failing checks, unpushed commits and Push.
 - **Runtimes and models**: Claude Code, opencode, Codex, Pi; per-job model; model providers; fallback at a usage limit; chat view (Claude Code, Codex, opencode over ACP).
@@ -44,7 +44,7 @@ The aim is a first job that works for someone new, and formats that stay stable.
 - [ ] Five people other than the author reach a first approved commit, aiming for under 10 minutes from install ([#364](https://github.com/xionjames/xherd/issues/364))
 - [ ] Repository front door: topics, homepage, issue and pull request templates ([#40](https://github.com/xionjames/xherd/issues/40))
 - [x] A one-line install script for Linux and macOS, attached to each release ([#354](https://github.com/xionjames/xherd/issues/354))
-- [ ] A middle flow between `quick` and `feature`: one plan gate (spec, design and tasks together), then implement, review and ship ([#365](https://github.com/xionjames/xherd/issues/365))
+- [x] A middle flow between `quick` and `feature`: one plan gate (spec, design and tasks together), then implement, review and ship ([#365](https://github.com/xionjames/xherd/issues/365))
 - [ ] Run the job's branch from the review gate in one click, and a Ports panel ([#366](https://github.com/xionjames/xherd/issues/366))
 - [ ] Ticket text given to jobs, wrapped as untrusted text ([#367](https://github.com/xionjames/xherd/issues/367)); a Linear tracker plugin ([#368](https://github.com/xionjames/xherd/issues/368))
 - [ ] Linked jobs: jobs in several repositories that share a ticket and a spec; settle the data model before the formats are frozen ([#369](https://github.com/xionjames/xherd/issues/369))

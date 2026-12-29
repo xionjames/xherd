@@ -231,7 +231,7 @@ pub fn no_change_reason(cmd: &XapCmd) -> Option<String> {
         XapCmd::TriagePick { flow, .. } => format!("{flow} is already picked"),
         XapCmd::TasksSync { file } => format!(
             "the tasks already match {}",
-            file.as_deref().unwrap_or("tasks.md")
+            file.as_deref().unwrap_or("the task file")
         ),
         XapCmd::TaskStart { id } => format!("{id} is already in progress"),
         XapCmd::TaskDone { id, .. } => format!("{id} is already done with this evidence"),
@@ -404,14 +404,16 @@ pub fn apply(
         }
 
         XapCmd::TasksSync { file } => {
-            flow_of(a, pack)?;
+            let flow = flow_of(a, pack)?;
             let Observed::Text(text) = obs else {
                 return Err(wrong("tasks.sync"));
             };
-            let name = file.as_deref().unwrap_or("tasks.md");
+            let name = file.as_deref().unwrap_or(flow.tasks_file());
             let text =
                 text.ok_or_else(|| refuse("doc_missing", format!("{name} does not exist")))?;
-            let mut tasks = crate::tasks::parse(&text).map_err(|e| refuse("doc_schema", e))?;
+            // The parser names `tasks.md`; say which file was read.
+            let mut tasks = crate::tasks::parse(&text)
+                .map_err(|e| refuse("doc_schema", e.replacen("tasks.md", name, 1)))?;
             // The file is the source; progress already reported through XAP is
             // kept when the file still says `todo`.
             for t in &mut tasks {

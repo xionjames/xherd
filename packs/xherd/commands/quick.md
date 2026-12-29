@@ -19,11 +19,13 @@ no `spec.md`, `design.md`, `tasks.md` or `review.md`: write none of them.
    and stop; do not work around it. If `.xherd/spec/ticket.md` already exists (a job
    moved here by triage), read it and keep it; otherwise write it (create the
    folder if needed): what was asked, with its link. Promoting this job to the
-   feature flow later starts from this file.
+   plan or feature flow later starts from this file.
 3. Look at the code the change touches (no more than that) and make the
    change. Keep it small: when it turns out to need a design, a data model
-   or API change, or many files, do not push on. Ask
-   `xherd ask "This is bigger than a quick change: it needs a new table. Should the job be promoted to the feature flow?"`
+   or API change, or many files, do not push on. Suggest `plan` when it only
+   needs several commits or a few files with one approach, and `feature` when
+   it needs a design, data model, API or dependency decision. Ask
+   `xherd ask "This is bigger than a quick change: it needs a new table. Should the job be promoted to the plan or the feature flow? I suggest feature."`
    and stop; the user promotes it from the job page.
 4. Run the repository's relevant tests, linter and formatter, and fix until
    they pass. Check the job's actions, as the rules say under Work:

@@ -104,7 +104,8 @@ describe('defaultTab', () => {
   });
   it('follows the stage role when there is no gate; the gate wins', () => {
     expect(defaultTab(undefined, 'spec')).toBe('spec');
-    expect(defaultTab(undefined, 'tasks')).toBe('tasks');
+    expect(defaultTab(undefined, 'tasks', true)).toBe('tasks');
+    expect(defaultTab(undefined, 'tasks')).toBe('spec');
     expect(defaultTab(undefined, 'ship')).toBe('pr');
     expect(defaultTab(undefined, 'implement')).toBe('terminal');
     expect(defaultTab({ kind: 'commit' } as Job['gate'], 'spec')).toBe('changes');

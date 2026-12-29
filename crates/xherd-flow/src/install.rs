@@ -46,6 +46,10 @@ pub const BUILTIN_FILES: &[(&str, &str)] = &[
         include_str!("../../../packs/xherd/commands/next.md"),
     ),
     (
+        "commands/plan.md",
+        include_str!("../../../packs/xherd/commands/plan.md"),
+    ),
+    (
         "commands/pr-apply.md",
         include_str!("../../../packs/xherd/commands/pr-apply.md"),
     ),
@@ -775,5 +779,21 @@ mod tests {
         assert_eq!(tasks[0].files, ["src/store.rs", "src/lib.rs"]);
         assert_eq!(tasks[1].depends, ["T01"]);
         assert!(crate::frontmatter::parse(block).unwrap().is_some());
+    }
+
+    /// The `plan.md` example in FORMAT.md is what the parser reads.
+    #[test]
+    fn format_plan_example_parses() {
+        let format = BUILTIN_FILES[0].1;
+        let start = format.find("## plan.md").unwrap();
+        let block = format[start..]
+            .split("```markdown\n")
+            .nth(1)
+            .and_then(|b| b.split("\n```").next())
+            .unwrap();
+        let tasks = crate::tasks::parse(block).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].files, ["src/store.rs", "src/lib.rs"]);
+        assert_eq!(tasks[0].verify.as_deref(), Some("cargo test -p store"));
     }
 }

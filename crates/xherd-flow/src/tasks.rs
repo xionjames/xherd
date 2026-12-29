@@ -384,6 +384,23 @@ ticket: SC-1
         assert_ne!(without_progress(&added), base);
     }
 
+    /// In `plan.md` the tasks sit between other sections.
+    #[test]
+    fn progress_and_fix_tasks_in_a_plan_are_not_content() {
+        let plan = "## Requirements\n- R1: x\n\n## Tasks\n\n### T01: a\n- status: todo\n- files: a.rs\n\n## Open questions\nNone.\n\n## Assumptions\n- None.\n";
+        let progressed = plan.replace("status: todo", "status: done\n- evidence: ok");
+        let fixed = progressed.replace(
+            "## Open questions",
+            "### T02: fix\n- status: todo\n- source: review\n- files: a.rs\n\n## Open questions",
+        );
+        assert_eq!(without_progress(&fixed), without_progress(plan));
+        assert_eq!(parse(&fixed).unwrap().len(), 2);
+        assert_ne!(
+            without_progress(&plan.replace("R1: x", "R1: y")),
+            without_progress(plan)
+        );
+    }
+
     #[test]
     fn errors() {
         assert!(parse("# nothing\n").is_err());

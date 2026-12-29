@@ -82,7 +82,7 @@ After an upgrade xherd also rewrites the hook file and push guard of jobs that a
 
 Everything else is under **More options** (a toggle in the footer, its options open above it):
 
-- the **flow**, *Auto* by default (*Auto*, `feature`, `bugfix`, `quick`, or *No flow* for a plain session with your instructions and no gates; see [Picking a flow](#picking-a-flow)). Every choice is visible, on more than one row when needed. The choice is followed by a small preview: a row of stage pills with the initials of each stage's agent under them, and a ✋ with the reason on each stage that waits for you. The ✋ follows the autonomy you choose in the footer (or, with agents on the stages, each agent's own autonomy). *Change agents for this job* opens the per-stage list;
+- the **flow**, *Auto* by default (*Auto*, `feature`, `plan`, `bugfix`, `quick`, or *No flow* for a plain session with your instructions and no gates; see [Picking a flow](#picking-a-flow)). Every choice is visible, on more than one row when needed. The choice is followed by a small preview: a row of stage pills with the initials of each stage's agent under them, and a ✋ with the reason on each stage that waits for you. The ✋ follows the autonomy you choose in the footer (or, with agents on the stages, each agent's own autonomy). *Change agents for this job* opens the per-stage list;
 - the **agent**, with *No flow* only;
 - the **base branch** (not for a new project);
 - the **runtime**, its **driver** (where the runtime has a chat-only one), its **model** and the **tool permissions**. With agents on the stages these are set by each stage's agent and the form sends none of them; **Override for all stages** brings them and the autonomy back.
@@ -116,6 +116,17 @@ The line beside the button says what it will do and how many findings stay unfix
 
 When the agent changes code at this gate (a fix or a change you asked for), its commit proposal replaces the review gate with a commit gate. Once the commit is approved, the agent returns to the review gate.
 
+## The plan flow
+
+The built-in `plan` flow sits between `quick` and `feature`: work of several commits or a few files with one obvious approach, and no design, data model, API or dependency decision. There is one plan to approve instead of a spec, a design and a task list.
+
+| Stage | Gate | You review |
+|---|---|---|
+| plan | `plan.md` | The problem, requirements, acceptance, approach, the tasks (each with a `verify:` command when one exists) and the open questions. This gate always waits for you under `important` |
+| implement, review, ship, pr-review | as in the feature flow | The same: a commit proposal per task, the review and its findings, the pull request and its comments |
+
+`plan.md` takes the place of both `spec.md` and `tasks.md`: xherd reads the tasks from it, records their progress in it without re-opening the gate, and any other edit re-opens it.
+
 ## The bugfix flow
 
 The built-in `bugfix` flow is for a defect: find the cause, prove it with a failing test, then fix it.
@@ -138,7 +149,7 @@ The built-in `quick` flow is for a change that takes minutes: a typo, a version 
 
 The job writes `.xherd/spec/ticket.md` (what was asked) and `memory.md`, and no `spec.md`, `design.md`, `tasks.md` or `review.md`. Asking for changes at the commit gate revises the proposal; at the ship gate, a request for more code becomes one more commit (`C02`…) and the job returns to ship. Every tripwire applies as in other flows.
 
-When the change turns out bigger than expected, the job may ask whether to promote it (a held large diff says so too). **Promote to feature** (a button in the job page header, or `xherd promote <job>`) moves the job to the feature flow, at the spec stage, when it is `waiting-input`, `idle`, `paused` or `error` and has no pull request yet. The worktree, branch, committed work and `memory.md` stay; an open commit proposal is dropped (its changes stay in the worktree, uncommitted); the session ends and a new one starts with the feature command, which reads `ticket.md` and the work already done and plans only what remains. Only you can promote a job, never the agent or autonomy, and it is one way: there is no demotion.
+When the change turns out bigger than expected, the job may ask whether to promote it (a held large diff says so too). **Promote to plan** or **Promote to feature** (buttons in the job page header, or `xherd promote <job> --flow plan|feature`; without `--flow`, `feature`) moves the job to that flow, at its first stage, when it is `waiting-input`, `idle`, `paused` or `error` and has no pull request yet. A `plan` job can be promoted the same way, to `feature` only. The worktree, branch, committed work and `memory.md` stay; an open commit proposal is dropped (its changes stay in the worktree, uncommitted); the session ends and a new one starts with the target flow's command, which reads `ticket.md`, the work already done (and `plan.md`, coming from `plan`) and plans only what remains. Only you can promote a job, never the agent or autonomy, and it is one way: there is no demotion.
 
 ### Auto (triage)
 
@@ -148,11 +159,11 @@ When the change turns out bigger than expected, the job may ask whether to promo
 - When your autonomy is `ask`, the pick opens a **flow choice** in the needs-you band with the flow and its reason: **Use \<flow\>** confirms it, and each other flow has its own button that switches to it at once (hover to read what the flow is for). Approve is not used for it.
 - When no flow clearly fits, the agent asks you instead. Answer in the box of the needs-you band, or press the button of a flow; `xherd pick-flow <job> <flow>` and the terminal work too.
 
-The job page's **Details** then show *Flow chosen by triage: \<flow\> — \<reason\>* (or that you chose it). Triage never picks *No flow* and never changes a job that already has its flow; use `promote` for quick → feature.
+The job page's **Details** then show *Flow chosen by triage: \<flow\> — \<reason\>* (or that you chose it). Triage never picks *No flow* and never changes a job that already has its flow; use `promote` to move a `quick` job to `plan` or `feature`, or a `plan` job to `feature`.
 
 ### Picking a flow
 
-Use **quick** for a small, obvious change; **feature** for new behaviour or a change that needs a spec and a design (its `spec.md` and `design.md` are sized to the change, and a small one says in its assumptions that **quick** would have fitted); **bugfix** when something that should work does not and a test can show it; **No flow** for a plain session with no documents and no gates. The flow is chosen when the job is created (`xherd new --flow bugfix`) and stays for its life, except that a quick job can be promoted to feature.
+Use **quick** for a small, obvious change; **plan** for a few commits with one obvious approach; **feature** for new behaviour or a change that needs a spec and a design (its `spec.md` and `design.md` are sized to the change, and a small one says in its assumptions that **quick** would have fitted); **bugfix** when something that should work does not and a test can show it; **No flow** for a plain session with no documents and no gates. The flow is chosen when the job is created (`xherd new --flow bugfix`) and stays for its life, except for [promotion](#the-quick-flow).
 
 ## Sessions and memory
 
@@ -262,7 +273,7 @@ stateDiagram-v2
 
 ## Autonomy
 
-By default (`important`) xherd approves *routine* and *code* gates itself (tasks, review, commits) and leaves *critical* ones (spec, design, ship) and *human-only* ones (pr-review) to you. With `ask`, every gate waits for you. Set it per job at creation (`--autonomy`), later on the job page, under **Details** (`xherd autonomy`), per repository in a profile, or as the default in Settings → Gates & autonomy.
+By default (`important`) xherd approves *routine* and *code* gates itself (tasks, review, commits) and leaves *critical* ones (spec, plan, design, ship) and *human-only* ones (pr-review) to you. With `ask`, every gate waits for you. Set it per job at creation (`--autonomy`), later on the job page, under **Details** (`xherd autonomy`), per repository in a profile, or as the default in Settings → Gates & autonomy.
 
 Held gates are never auto-approved, nor is a gate xherd inferred because the job stopped without declaring one. After `maxAutoApprovalsInRow` automatic approvals in a row (default 10), the next gate waits for you. A gate xherd will approve when the job stops does not show as waiting for you meanwhile; if it is held or refused at the stop, it does. Automatic approvals are listed in the **Inbox** under *Approved by xherd* until you mark them read or the job is done or cancelled; they never raise the ✋.
 
@@ -307,7 +318,7 @@ One job can have an architect for the spec and design, a coder for the implement
 - A job keeps a snapshot of every agent its stages use, so later edits never change it. At each stage start the job takes that stage's agent: instructions, memory, skills, tool permissions, model and autonomy (a repo profile's ceilings still apply), always in a fresh session. The stepper names the agent of each stage and the header names the current one; **Details** show its runtime, model, autonomy and tools as facts, and **Override for this job…** (in the job's menu) opens Details and changes them for this job only and pins it to the current agent, so it stops switching at each stage.
 - All agents of one job must use the same runtime (`mixed_runtime` otherwise) until a job can change runtime between steps. An agent may name a **fallback runtime**, used once at creation when its runtime is unusable, and once while the job runs when its runtime reaches a usage limit and *Settings → General → Usage limit* has the switch on for that runtime; the job page says it fell back or moved. With no switch, a job that hits a limit is paused and resumes by itself when the limit resets (the time on the banner, else after `limitRetryMinutes`, 30 by default); the job page shows the wait with *Resume now* and *Cancel wait* (the job stays paused until you resume it). A job moves at most once.
 - Choosing a model, tool permissions or autonomy on the job page pins the current agent: later stages keep it.
-- **Fresh-context check**: the stage cards of a spec, design or analysis stage (the ones that end at a document gate) have an Off/On switch under **When it finishes**. On, the job hands its documents to a fresh sub-agent that has not seen the conversation, before it opens the gate, and fixes what that reader finds unclear, missing or contradictory. It runs once per gate and costs one extra short agent session, so it is off by default. It applies to jobs created afterwards (a job keeps the setting it started with), the job page marks the stage as checked, and `xherd flow show` lists it. The review always uses a fresh sub-agent when the runtime has one.
+- **Fresh-context check**: the stage cards of a spec, plan, design or analysis stage (the ones that end at a document gate) have an Off/On switch under **When it finishes**. On, the job hands its documents to a fresh sub-agent that has not seen the conversation, before it opens the gate, and fixes what that reader finds unclear, missing or contradictory. It runs once per gate and costs one extra short agent session, so it is off by default. It applies to jobs created afterwards (a job keeps the setting it started with), the job page marks the stage as checked, and `xherd flow show` lists it. The review always uses a fresh sub-agent when the runtime has one.
 - Limits and budgets follow the agent of the current stage. Jobs shows jobs (List, By stage); what each agent is doing is in *Team now* and on the **Team** page, and Board cards name the agent of their stage.
 
 ## Saved agents
@@ -489,7 +500,7 @@ In Docker, prefix these with `docker exec -u xherd-daemon xherd` (for example `d
 | `xherd approve <job>` / `xherd changes <job> "<comment>"` | Approve, or ask for revisions |
 | `xherd send <job> "<text>"` | Type into the job's session (also answers a question) |
 | `xherd pause\|resume\|cancel <job>` | Lifecycle; `xherd pause --all` stops every job at once; `cancel --remove-worktree` also deletes the worktree |
-| `xherd promote <job>` | Move a waiting quick job (no PR yet) to the feature flow |
+| `xherd promote <job> [--flow plan\|feature]` | Move a waiting quick job (no PR yet) to the plan or feature flow, or a plan job to feature |
 | `xherd continue <job> [PROMPT]` | Start a new job from a done or cancelled one, on its branch and with its `memory.md` |
 | `xherd actions <job>`, `xherd run <job> <action> [--approve]`, `xherd stop <job> <action>` | List, run and stop a job's actions |
 | `xherd upload <job> FILE…`, `xherd download <job> PATH [-o FILE]` | Send files to a job, or fetch one from its worktree |

@@ -12,7 +12,9 @@ Read the xherd rules in `{{path:rules}}` first and follow them.
    commit, with `refs`, the exact `files` it may change, `depends`, and a
    `verify` command when one exists (one runnable shell command such as
    `cargo test -p store`, never a sentence: xherd runs it as written). A test that fails before the change
-   comes first when that is practical.
+   comes first when that is practical. If `.xherd/spec/plan.md` exists (a job
+   promoted from the plan flow), copy its done tasks into `tasks.md` unchanged
+   and number new ones after its last id.
 4. Check that xherd can read it: `xherd tasks sync`. Fix the file
    until the call is accepted.
 5. Rewrite `.xherd/spec/memory.md`, with the code map for the build steps.

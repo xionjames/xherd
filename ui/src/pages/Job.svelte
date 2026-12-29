@@ -34,7 +34,7 @@
   import OpenMenu from '../components/OpenMenu.svelte';
   import { loadChanges, yourChanges } from '../lib/changes.svelte';
   import { bandText, changedOutside } from '../lib/changes';
-  import { agentLabel, agentOf, canContinue, canMarkDone, canPromote, canShipWithoutOrigin, changedSince, hasAgents, jobAgent, waitsForAgent } from '../lib/agents';
+  import { agentLabel, agentOf, canContinue, canMarkDone, canShipWithoutOrigin, changedSince, hasAgents, jobAgent, promoteTargets, waitsForAgent } from '../lib/agents';
   import ActionPanel from '../panels/Action.svelte';
   import SaveActions from '../components/SaveActions.svelte';
   import CommitFirst from '../components/CommitFirst.svelte';
@@ -83,7 +83,7 @@
     .filter((t) => !app.device || (t.id === 'terminal' ? hasChat : !['ticket', 'agent-memory'].includes(t.id)))
     .map((t) => (t.id === 'terminal' && (chatOn || app.device) ? { ...t, label: 'Chat' } : t)));
   const stageRole = $derived(flow?.stages.find((s) => s.id === agent.stage)?.role);
-  const fallback = $derived(defaultTab(agent.gate, stageRole));
+  const fallback = $derived(defaultTab(agent.gate, stageRole, !!agent.tasks?.length));
   const tabId = $derived(tabs.find((t) => t.id === route.query.get('s'))?.id ?? fallback);
   const tab = $derived(tabs.find((t) => t.id === tabId) ?? tabs[0]);
   const Panel = $derived(tab ? PANELS[tab.panel] : undefined);
@@ -299,9 +299,9 @@
       {:else if live}
         <button class="btn" onclick={() => act('pause', 'Could not pause')}><Icon name="pause" />Pause</button>
       {/if}
-      {#if canPromote(agent)}
-        <button class="btn" title="This change is bigger than a quick one: continue it in the feature flow, at the spec step. The branch and commits are kept." onclick={() => act('promote', 'Could not promote it')}>Promote to feature</button>
-      {/if}
+      {#each promoteTargets(agent) as to (to)}
+        <button class="btn" title={`This change needs more than the ${agent.flow} flow: continue it in the ${to} flow, at the ${to === 'plan' ? 'plan' : 'spec'} step. The branch and commits are kept.`} onclick={() => act('promote', 'Could not promote it', { flow: to })}>Promote to {to}</button>
+      {/each}
       {#if canContinue(agent) && !app.device}
         <button class="btn" title="Start a new job from this one: same repository and settings, on this job's branch, with its memory.md. This job is left as it is." onclick={continueAsNew}>Continue as new job</button>
       {/if}

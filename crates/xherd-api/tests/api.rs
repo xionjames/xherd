@@ -2551,7 +2551,7 @@ async fn flow_assignment_routes() {
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(v["flows"].as_array().unwrap().len(), 4);
+    assert_eq!(v["flows"].as_array().unwrap().len(), 5);
     let flow_of = |name: &str| {
         v["flows"]
             .as_array()
@@ -4868,6 +4868,74 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
             (s, v["code"].clone()),
             (StatusCode::FORBIDDEN, json!("steer_only")),
             "{m} {p}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn promote_moves_a_waiting_job_to_the_flow_in_the_body() {
+    use xherd_core::report::{Report, ReportEvent};
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let mut job = Job::new("SC-2", 2);
+    job.launch = Some(vec!["rt".into()]);
+    job.pack = Some("xherd".into());
+    job.flow = Some("quick".into());
+    let job = r.d.create_job(job).await.unwrap();
+    for _ in 0..100 {
+        if r.d.action("SC-2", UserAction::Get).await.unwrap().status == Status::Running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    r.d.report(Report {
+        id: "stop-1".into(),
+        job_id: job.id,
+        event: ReportEvent::Stop,
+        payload: Value::Null,
+        seq: 1,
+        at: 0,
+    })
+    .await;
+
+    let req = user_req(
+        &r,
+        "POST",
+        "/api/v1/jobs/SC-2/promote",
+        json!({"flow": "plan"}),
+    );
+    let (s, v) = status_of(&r.app, req).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["job"]["flow"], json!("plan"), "{v}");
+    assert_eq!(v["job"]["stage"], json!("plan"), "{v}");
+}
+
+#[tokio::test]
+async fn promote_takes_the_target_flow_from_the_body() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let mut job = Job::new("SC-2", 2);
+    job.launch = Some(vec!["rt".into()]);
+    job.pack = Some("xherd".into());
+    job.flow = Some("feature".into());
+    r.d.create_job(job).await.unwrap();
+    // A feature job cannot be promoted: the refusal names the target asked for.
+    for (body, target) in [
+        ("", "feature"),
+        ("{}", "feature"),
+        (r#"{"flow":"plan"}"#, "plan"),
+    ] {
+        let mut req = device_req("POST", "/api/v1/jobs/SC-2/promote", &device);
+        if !body.is_empty() {
+            req.headers_mut()
+                .insert("content-type", "application/json".parse().unwrap());
+            *req.body_mut() = Body::from(body);
+        }
+        let (s, v) = status_of(&r.app, req).await;
+        assert_eq!(v["code"], json!("not_allowed"), "{body} -> {s} {v}");
+        let said = v.to_string();
+        assert!(
+            said.contains(&format!("cannot be promoted to {target}:")),
+            "{said}"
         );
     }
 }
