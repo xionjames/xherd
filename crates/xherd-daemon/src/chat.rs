@@ -32,6 +32,10 @@ pub struct State {
     pub unknown: u64,
     /// Transcript offset read up to, per session id.
     pub positions: BTreeMap<String, u64>,
+    /// The agent's short name each session started with, `None` without one
+    /// (#394 R3).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agents: BTreeMap<String, Option<String>>,
 }
 
 /// One job's log folder.
@@ -186,6 +190,8 @@ fn key(body: &ChatBody) -> Option<String> {
 
 /// What a chat client's channel carries.
 #[derive(Debug, Clone, PartialEq)]
+// Nearly every message is an event: boxing it would save nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum ChatMsg {
     Event(ChatEvent),
     /// The count of transcript lines not understood changed.
@@ -228,6 +234,7 @@ mod tests {
             at: seq as i64,
             session: None,
             end: Some(seq * 10),
+            agent: None,
             body,
         }
     }

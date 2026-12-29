@@ -29,6 +29,10 @@ pub struct ChatEvent {
     pub session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<u64>,
+    /// The short name of the saved agent the session started with (#394 R1);
+    /// `None` without one, and in older logs (R2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     #[serde(flatten)]
     pub body: ChatBody,
 }
@@ -1642,6 +1646,7 @@ mod tests {
             at: 5,
             session: None,
             end: Some(9),
+            agent: None,
             body: ChatBody::Permission {
                 id: "p1".into(),
                 tool: "Bash".into(),
@@ -1670,6 +1675,7 @@ mod tests {
             at: 6,
             session: None,
             end: None,
+            agent: None,
             body: ChatBody::Notice {
                 notice: NoticeKind::NeedsTerminal,
                 text: "Open the terminal to answer".into(),

@@ -250,7 +250,7 @@ Creating or editing an agent that lists a skill the library does not have is ref
 |---|---|
 | `GET /ws/term/{id}?cols=&rows=` | A job's tmux session. Binary frames carry terminal bytes both ways; a text frame `{"type": "resize", "cols", "rows"}` resizes |
 | `GET /ws/setup/{id}` | The setup terminals: `git-login`, `plugin-login` (plugin logins and installs) |
-| `GET /ws/chat/{id}?after=<seq>` | A job's chat, server to client only (text frames). `{"type":"hello","unknown":n}`, then the logged events after `after` as `{"type":"event","event":{seq,…}}`, `{"type":"replayed"}`, the job's status as `{"type":"status","status":…}`, then live events, further `status` frames and `{"type":"unknown","count":n}` (transcript lines xherd could not read; never shown). A client that reconnects passes the last `seq` it saw. A job whose runtime has no chat (`chat: false` on its plugin in `GET /state`) is refused before the upgrade with 409 `chat_unsupported` |
+| `GET /ws/chat/{id}?after=<seq>` | A job's chat, server to client only (text frames). `{"type":"hello","unknown":n}`, then the logged events after `after` as `{"type":"event","event":{seq,…}}` (with `agent`, the short name of the saved agent the event's session started with, omitted without one), `{"type":"replayed"}`, the job's status as `{"type":"status","status":…}`, then live events, further `status` frames and `{"type":"unknown","count":n}` (transcript lines xherd could not read; never shown). A client that reconnects passes the last `seq` it saw. A job whose runtime has no chat (`chat: false` on its plugin in `GET /state`) is refused before the upgrade with 409 `chat_unsupported` |
 
 ### Permission requests and questions
 

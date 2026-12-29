@@ -3186,6 +3186,7 @@ fn assistant(seq: u64, text: &str) -> xherd_core::chat::ChatEvent {
         at: seq as i64,
         session: None,
         end: None,
+        agent: None,
         body: xherd_core::chat::ChatBody::Assistant { text: text.into() },
     }
 }
