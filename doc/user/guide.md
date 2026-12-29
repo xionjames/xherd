@@ -482,6 +482,8 @@ Settings → Backups (or `xherd backup create`) writes one archive with the data
 
 ## Storage
 
+When something can be deleted, the top bar shows a disk icon with its size (the worktrees of ended jobs, including those with unsaved work, and the folders no job points to); click it to open this page. On a phone only the icon shows. The figure is measured when the UI loads, then hourly, and whenever this page measures. A paired device does not see it.
+
 Settings → Storage shows what takes disk space. For all *done* and *cancelled* jobs together, two bars give the size of their worktrees and of their job data (chat and action logs). One line gives the size of the worktrees of jobs that have not ended, which cannot be removed here. A size marked "at least" could not be read completely (unreadable files, or the 30-second measuring limit). Below come the folders under `<workspace>/worktrees` that no job points to, xherd's own data (database, backups, chat and action logs) and the repository clones.
 
 There are three actions:

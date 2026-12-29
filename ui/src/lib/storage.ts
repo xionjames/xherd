@@ -1,5 +1,5 @@
 // Totals and selections for the Storage page (R1, R4, R5).
-import type { JobUse, Size } from './types';
+import type { JobUse, Size, StorageReport } from './types';
 
 const DAY = 86_400_000;
 
@@ -7,6 +7,17 @@ export const sum = (sizes: Size[]): Size => ({
   bytes: sizes.reduce((a, s) => a + s.bytes, 0),
   partial: sizes.some((s) => s.partial),
 });
+
+const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+export function human(n: number): string {
+  let i = 0;
+  while (n >= 1024 && i < UNITS.length - 1) { n /= 1024; i++; }
+  return `${i === 0 ? n : n.toFixed(n < 10 ? 1 : 0)} ${UNITS[i]}`;
+}
+
+/** What can be deleted now: worktrees of ended jobs and unknown folders. */
+export const reclaimable = (r: StorageReport): Size =>
+  sum([totals(r.jobs).worktrees.size, ...r.unknown.map((f) => f.size)]);
 
 /** Worktrees and job data of ended jobs, and worktrees of the others. */
 export function totals(jobs: JobUse[]) {

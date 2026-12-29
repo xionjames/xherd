@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { oldJobs, splitUnsaved, sum, totals } from './storage';
-import type { JobUse } from './types';
+import { human, oldJobs, reclaimable, splitUnsaved, sum, totals } from './storage';
+import type { JobUse, StorageReport } from './types';
 
 const DAY = 86_400_000;
 
@@ -30,6 +30,22 @@ describe('totals', () => {
     expect(t.worktrees).toEqual({ count: 1, size: { bytes: 100, partial: false } });
     expect(t.data).toEqual({ count: 2, size: { bytes: 20, partial: false } });
     expect(t.live).toEqual({ count: 1, size: { bytes: 7, partial: true } });
+  });
+});
+
+describe('reclaimable', () => {
+  it('adds ended worktrees and unknown folders, not live ones or job data', () => {
+    const report = {
+      jobs: [job('a'), job('live', { ended: false }), job('gone', { worktree: false })],
+      unknown: [{ repo: 'r', path: 'p', size: { bytes: 5, partial: true } }],
+    } as StorageReport;
+    expect(reclaimable(report)).toEqual({ bytes: 105, partial: true });
+  });
+});
+
+describe('human', () => {
+  it('uses binary units', () => {
+    expect([human(0), human(1536), human(20 * 1024 ** 3)]).toEqual(['0 B', '1.5 KiB', '20 GiB']);
   });
 });
 
