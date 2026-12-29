@@ -613,6 +613,8 @@ mod tests {
             ]
         );
         assert_eq!(f.stage("spec").unwrap().class, Class::Critical);
+        // Design waits for the user under `important` (#361).
+        assert_eq!(f.stage("design").unwrap().class, Class::Critical);
         assert_eq!(f.stage("pr").unwrap().class, Class::HumanOnly);
         // Triage and replies are human-only at every level (spec §6.3, T1).
         assert_eq!(f.stage("pr-review").unwrap().class, Class::HumanOnly);

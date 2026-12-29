@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nameFromTicket, nextName, waits } from './newJob';
+import { nameFromTicket, nextName, unsentAutonomy, waits } from './newJob';
 
 describe('nameFromTicket', () => {
   it('lower-cases a key and a number', () => {
@@ -53,6 +53,18 @@ describe('nextName', () => {
   it('leaves the name alone when an agent names the job', () => {
     expect(nextName({ ...base, agent: true })).toEqual({ name: '', filled: '' });
   });
+});
+
+describe('unsentAutonomy', () => {
+  it('is the configured value', () => {
+    expect(unsentAutonomy('important')).toBe('important');
+    expect(unsentAutonomy('ask')).toBe('ask');
+  });
+  it('is capped by the profile, which never raises it', () => {
+    expect(unsentAutonomy('important', 'ask')).toBe('ask');
+    expect(unsentAutonomy('ask', 'important')).toBe('ask');
+  });
+  it('is the default while the settings are not loaded', () => expect(unsentAutonomy(undefined)).toBe('important'));
 });
 
 describe('waits', () => {

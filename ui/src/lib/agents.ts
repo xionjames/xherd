@@ -10,7 +10,7 @@ export interface JobForm {
   mode: PermissionMode | '';
 }
 
-export const FORM_DEFAULTS: JobForm = { runtime: '', model: '', autonomy: 'ask', mode: '' };
+export const FORM_DEFAULTS: JobForm = { runtime: '', model: '', autonomy: '', mode: '' };
 
 export type FormField = keyof JobForm;
 

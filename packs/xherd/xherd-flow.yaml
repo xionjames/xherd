@@ -62,7 +62,7 @@ flows:
           - when: { frontmatter: { file: spec.md, key: design, equals: skip } }
             run: "{prefix}tasks"
           - run: "{prefix}design"
-      - { id: design, role: design, class: routine, command: "{prefix}design", gate: { docs: [design.md] }, next: [{ run: "{prefix}tasks" }] }
+      - { id: design, role: design, class: critical, command: "{prefix}design", gate: { docs: [design.md] }, next: [{ run: "{prefix}tasks" }] }
       - { id: tasks, role: tasks, class: routine, command: "{prefix}tasks", gate: { docs: [tasks.md] }, next: [{ run: "{prefix}next" }] }
       - { id: implement, role: implement, class: code, command: "{prefix}next", gate: { kind: commit }, next: [{ run: "{prefix}commit {commit}" }], loopUntil: allTasksDone, then: review }
       - { id: review, role: review, class: routine, command: "{prefix}review", gate: { docs: [review.md] }, next: [{ run: "{prefix}ship" }] }

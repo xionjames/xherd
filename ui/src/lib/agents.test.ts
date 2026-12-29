@@ -23,7 +23,7 @@ describe('fillFromAgent', () => {
   it('leaves what the agent does not set, and marks only what it sets', () => {
     const { form, marks } = fillFromAgent(def(), { ...FORM_DEFAULTS, model: 'mine' });
     expect(form.model).toBe('mine');
-    expect(form.autonomy).toBe('ask');
+    expect(form.autonomy).toBe('');
     expect(marks.sort()).toEqual(['runtime']);
   });
 
@@ -31,7 +31,7 @@ describe('fillFromAgent', () => {
     const first = fillFromAgent(def({ runtime: 'codex', autonomy: 'important' }), FORM_DEFAULTS);
     const typed = { ...first.form, mode: 'ask' as const };
     const second = fillFromAgent(def({ name: 'b' }), typed, first.marks);
-    expect(second.form).toMatchObject({ runtime: 'claude-code', autonomy: 'ask', mode: 'ask' });
+    expect(second.form).toMatchObject({ runtime: 'claude-code', autonomy: '', mode: 'ask' });
   });
 
   it('"No agent" gives the defaults back', () => {

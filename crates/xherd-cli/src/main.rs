@@ -110,7 +110,7 @@ enum Cmd {
             conflicts_with_all = ["repo", "base"]
         )]
         new_project: Option<String>,
-        /// What xherd may approve by itself: ask (default) or important.
+        /// What xherd may approve by itself: ask (nothing) or important (tasks, review and commit gates; spec, design and ship wait); default: the setting.
         #[arg(long)]
         autonomy: Option<xherd_core::autonomy::Autonomy>,
         /// Tool permissions: ask, edits, auto or all (container only); default: the profile's, else Settings.
