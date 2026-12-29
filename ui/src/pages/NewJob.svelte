@@ -536,6 +536,7 @@
             options={[{ value: 'ask', label: 'ask', title: 'Every gate waits for you.' },
               { value: 'important', label: 'important', title: 'Design, tasks, review and commit gates are approved by xherd when nothing needs you; spec and ship always wait.' }]} />
         {/if}
+        {#if !more}<span class="hint">Flow {f.flow === 'none' ? 'No flow' : f.pack === 'xherd' ? (f.flow === 'auto' ? 'Auto (triage)' : f.flow) : `${f.pack} / ${f.flow}`}</span>{/if}
         <button type="button" class="btn ghost sm" aria-expanded={more} title={own ? summary : undefined} onclick={() => (more = blocked || !more)}>More options</button>
       </div>
       <button type="button" class="btn ghost" onclick={() => history.back()}>Cancel</button>
