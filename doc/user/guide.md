@@ -502,8 +502,12 @@ In Docker, prefix these with `docker exec -u xherd-daemon xherd` (for example `d
 |---|---|
 | `xherd ls` | Jobs, with the open gate or the PR URL |
 | `xherd new <name> --repo <path or URL> [--ticket <URL or key>] "<prompt>"` | Create a job |
-| `xherd diff <job>` | What you are being asked to approve |
+| `xherd inbox` | Only what waits for you, oldest first: jobs, and TODOs that are due or whose check failed |
+| `xherd wait <job> [--timeout <seconds>]` | Return as soon as a job needs you, or ends |
+| `xherd show <job>` | What the job waits on: the gate's documents in full, or the question, or each permission request with its whole input |
+| `xherd diff <job>` | The code you are being asked to approve |
 | `xherd approve <job>` / `xherd changes <job> "<comment>"` | Approve, or ask for revisions |
+| `xherd allow <job> <id> [--always]` / `xherd deny <job> [<id>]` | Answer a permission request; `show` prints its id |
 | `xherd send <job> "<text>"` | Type into the job's session (also answers a question) |
 | `xherd pause\|resume\|cancel <job>` | Lifecycle; `xherd pause --all` stops every job at once; `cancel --remove-worktree` also deletes the worktree |
 | `xherd promote <job> [--flow plan\|feature]` | Move a waiting quick job (no PR yet) to the plan or feature flow, or a plan job to feature |
@@ -516,7 +520,7 @@ In Docker, prefix these with `docker exec -u xherd-daemon xherd` (for example `d
 | `xherd backup create` | Archive of the jobs and their work |
 | `xherd security check` | Exposure overview: binding, user split, plugins, limits |
 
-The full list is in the [CLI reference](../reference/cli.md).
+With these you can work through a job without the web UI, except for question cards, pull request comment decisions and review findings. `ls`, `inbox`, `show` and `wait` take `--json`. `approve`, `changes`, `allow` and `deny` refuse to run inside a job; see [what that stops](security.md#an-agent-that-runs-the-cli). The full list, with the exit codes, is in the [CLI reference](../reference/cli.md).
 
 ## Driving xherd from a coding agent
 
@@ -526,12 +530,12 @@ A coding agent with a shell, outside xherd, can start and follow jobs for you th
 mkdir -p ~/.claude/skills && cp -R skills/xherd-operator ~/.claude/skills/
 ```
 
-Then ask for what you want ("start a quick job in `~/code/api` to bump the version", "what are my jobs waiting for?"). The skill tells the agent to show you each gate and to approve only when you say so.
+Then ask for what you want ("start a quick job in `~/code/api` to bump the version", "what are my jobs waiting for?"). The skill tells the agent to show you each gate and permission request, and to approve or allow only when you say so.
 
-That is an instruction, not a control: the CLI cannot tell the agent from you (see [Security](security.md#an-agent-that-runs-the-cli)). In Claude Code, you can also have it ask before it approves, in `~/.claude/settings.json`:
+That is an instruction, not a control: the CLI cannot tell the agent from you (see [Security](security.md#an-agent-that-runs-the-cli)). In Claude Code, you can also have it ask before it approves a gate or allows a request, in `~/.claude/settings.json`:
 
 ```json
-{ "permissions": { "ask": ["Bash(xherd approve:*)"] } }
+{ "permissions": { "ask": ["Bash(xherd approve:*)", "Bash(xherd allow:*)"] } }
 ```
 
-The rule matches the command as typed, so with Docker it has to match the `docker exec … xherd approve` form instead. There is no command that waits for a job and `xherd ls` prints a table, not JSON; a program that needs more can use the [HTTP API](../reference/http-api.md).
+The rules match the command as typed, so with Docker they have to match the `docker exec … xherd approve` form instead. A program that follows jobs can use `xherd wait` and `--json`, or the [HTTP API](../reference/http-api.md) for more.
