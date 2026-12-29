@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentFor,
-  FORM_DEFAULTS, agentLabel, agentLane, agentLaneOrder, canContinue, canMarkDone, canPromote, canShipWithoutOrigin, changedSince, fillFromAgent, fillFromJob, fromForm, pickable,
-  profileMarks, slugify, stageRuns, suggestionOpen, toForm, unmark, versionDiff, waitsForAgent, NO_AGENT_LANE,
+  FORM_DEFAULTS, agentLabel, agentLane, agentLaneOrder, canContinue, canMarkDone, canShipWithoutOrigin, changedSince, fillFromAgent, fillFromJob, fromForm, pickable,
+  profileMarks, promoteTargets, slugify, stageRuns, suggestionOpen, toForm, unmark, versionDiff, waitsForAgent, NO_AGENT_LANE,
 } from './agents';
 import type { AgentDef, AgentView, Job } from './types';
 
@@ -218,15 +218,18 @@ describe('suggestions (R30…R32)', () => {
     }
   });
 
-  it('Promote is for a waiting quick job with no pull request', () => {
+  it('Promote offers the targets of a waiting quick or plan job with no pull request', () => {
     const q = { pack: 'xherd', flow: 'quick', status: 'waiting-input' } as const;
-    expect(canPromote(q)).toBe(true);
-    expect(canPromote({ ...q, status: 'paused' })).toBe(true);
-    expect(canPromote({ ...q, status: 'running' })).toBe(false);
-    expect(canPromote({ ...q, flow: 'feature' })).toBe(false);
-    expect(canPromote({ ...q, prUrl: 'https://github.com/a/b/pull/1' })).toBe(false);
-    expect(canPromote({ ...q, noOrigin: true })).toBe(false);
-    expect(canPromote({ ...q, worktreeRemovedAt: 1 })).toBe(false);
+    expect(promoteTargets(q)).toEqual(['plan', 'feature']);
+    expect(promoteTargets({ ...q, status: 'paused' })).toEqual(['plan', 'feature']);
+    expect(promoteTargets({ ...q, flow: 'plan' })).toEqual(['feature']);
+    expect(promoteTargets({ ...q, status: 'running' })).toEqual([]);
+    expect(promoteTargets({ ...q, flow: 'feature' })).toEqual([]);
+    expect(promoteTargets({ ...q, flow: 'bugfix' })).toEqual([]);
+    expect(promoteTargets({ ...q, pack: 'acme' })).toEqual([]);
+    expect(promoteTargets({ ...q, prUrl: 'https://github.com/a/b/pull/1' })).toEqual([]);
+    expect(promoteTargets({ ...q, noOrigin: true })).toEqual([]);
+    expect(promoteTargets({ ...q, worktreeRemovedAt: 1 })).toEqual([]);
   });
 
   it('the no-remote choice is for a stopped job with no gate', () => {
