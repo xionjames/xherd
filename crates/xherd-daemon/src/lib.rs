@@ -19,6 +19,7 @@ pub mod actions;
 pub mod actor;
 pub mod agents;
 pub mod backup;
+mod builtin_agents;
 pub mod chat;
 pub mod checks;
 mod create;
@@ -105,8 +106,9 @@ pub struct Options {
     /// Tests only: let a `file://` URL be a plugin source (no network).
     pub allow_local_plugin_sources: bool,
     /// Resolves `${VAR}` and `HOME` for the pack's destinations. `Some`: every
-    /// start installs the pack for the runtimes switched on, then refreshes
-    /// the hook files of live jobs; `None` (tests): neither runs.
+    /// start gives the built-in flows their agents, installs the pack for the
+    /// runtimes switched on, then refreshes the hook files of live jobs;
+    /// `None` (tests): none of these runs.
     pub install_env: Option<InstallEnv>,
     /// The `curl` the plugin catalogue runs; tests point it at a script.
     pub catalog_curl: String,
@@ -612,6 +614,9 @@ impl Daemon {
             tracing::info!(replayed, "replayed queued reports");
         }
         if let Some(env) = &opts.install_env {
+            if let Err(e) = d.seed_builtin_agents().await {
+                tracing::warn!(error = %e.message, "built-in agents not set up");
+            }
             // Commands and hook files follow the running binary at every
             // start (user-edited files are kept), before any actor runs.
             let (mut written, mut declined) = (0, 0);
@@ -1263,6 +1268,18 @@ impl Daemon {
                 );
             }
         }
+        // As at creation: an ACP job runs without the built-in agents (R-041a).
+        if job.driver == xherd_core::job::Driver::Acp {
+            let defs = self.store.list_agent_defs().await.map_err(store)?;
+            let sources = stage_agents.values().map(|s| {
+                defs.iter()
+                    .find(|d| d.id == s.agent)
+                    .and_then(|d| d.source.as_deref())
+            });
+            if builtin_agents::only_builtin(sources, &stage_agents) {
+                return Ok((BTreeMap::new(), fresh_checks, BTreeMap::new()));
+            }
+        }
         // Agents the job does not hold yet, resolved on the job's runtime
         // (one runtime per job).
         let cfg = self.live_config();
@@ -1276,21 +1293,48 @@ impl Daemon {
             Some(repo) => self.profile_for_repo(std::path::Path::new(repo)).await,
             None => None,
         };
-        let requested = |runtime: Option<String>| xherd_core::resolve::Requested {
-            runtime,
-            model: None,
-            autonomy: None,
-            mode: None,
-            base: job.base.clone(),
-            flow: Some(flow_name.to_string()),
-            provider: None,
+        // What the running agent (none, or one that sets nothing) left to the
+        // job was chosen for the whole job when it was created: an agent that
+        // sets nothing either keeps it.
+        let running = match job.current_agent.as_deref() {
+            Some(id) => Some(self.agent_def(id).await.ok()),
+            None => None,
         };
+        // `None` = the running agent was deleted: nothing is known, nothing kept.
+        let left = |unset: fn(&xherd_core::agent_def::AgentDef) -> bool| match &running {
+            None => true,
+            Some(def) => def.as_ref().is_some_and(unset),
+        };
+        let runtime = job.runtime.as_deref().unwrap_or(&cfg.default_runtime);
+        let keep_mode = left(|d| d.permission_mode.is_none());
+        let keep_autonomy = left(|d| d.autonomy.is_none());
+        let keep_model = left(|d| d.models.is_empty());
+        let keep_provider = left(|d| d.provider.is_none());
+        let job_provider = job
+            .agent()
+            .map_or(&job.provider, |a| &a.provider)
+            .as_ref()
+            .filter(|_| keep_provider);
         let mut agents = BTreeMap::new();
         for id in per_stage.iter().flatten() {
             if job.agents.contains_key(id) || agents.contains_key(id) {
                 continue;
             }
             let def = self.usable_agent(id).await?;
+            let requested = |runtime_req: Option<String>| xherd_core::resolve::Requested {
+                runtime: runtime_req,
+                model: job
+                    .model
+                    .clone()
+                    .filter(|_| keep_model && !def.models.contains_key(runtime)),
+                autonomy: (keep_autonomy && def.autonomy.is_none()).then_some(job.autonomy),
+                mode: job
+                    .permission_mode
+                    .filter(|_| keep_mode && def.permission_mode.is_none()),
+                base: job.base.clone(),
+                flow: Some(flow_name.to_string()),
+                provider: job_provider.cloned().filter(|_| def.provider.is_none()),
+            };
             let (snap, eff) = self
                 .bake_agent(
                     id,

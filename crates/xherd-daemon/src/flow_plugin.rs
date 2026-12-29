@@ -90,7 +90,10 @@ pub fn read_flow_plugin(dir: &Path, m: &Manifest) -> Result<FlowPlugin, String> 
                     a.agent
                 ));
             };
-            runtimes.insert(agent.runtime.clone());
+            // The default runtime (empty) is known per job, not here.
+            if !agent.runtime.is_empty() {
+                runtimes.insert(agent.runtime.clone());
+            }
             assignments.push((
                 flow.clone(),
                 Assignment {
@@ -348,7 +351,9 @@ impl Daemon {
     pub(crate) fn plugin_agent_issues(&self, def: &AgentDef) -> Vec<String> {
         let off = self.live_config().disabled_plugins;
         let mut out = Vec::new();
-        if let Err(m) = self.check_runtime(&def.runtime, &off) {
+        if !def.runtime.is_empty()
+            && let Err(m) = self.check_runtime(&def.runtime, &off)
+        {
             let fallback_runs = def
                 .fallback_runtime
                 .as_deref()

@@ -40,6 +40,11 @@ export function fillFromAgent(
 
 export const unmark = (marks: readonly FormField[], field: FormField): FormField[] => marks.filter((m) => m !== field);
 
+/** The agent sets nothing the New job form also has: the job's own values
+ *  (else the profile's and Settings') apply, as with no agent (R-041a). */
+export const setsNothing = (a: AgentDef): boolean =>
+  !a.runtime && !a.autonomy && !a.permissionMode && !a.provider && Object.keys(a.models ?? {}).length === 0;
+
 /** Pickers offer an agent unless it is archived or cannot start jobs now (R15, R18). */
 export const pickable = (a: AgentView): boolean => a.status !== 'archived' && !a.broken;
 
@@ -206,13 +211,13 @@ export interface AgentForm {
   maxLiveJobs: string;
 }
 
-export function toForm(a?: AgentDef): AgentForm {
+export function toForm(a?: AgentDef, defaultRuntime = ''): AgentForm {
   return {
     name: a?.name ?? '',
     description: a?.description ?? '',
     runtime: a?.runtime ?? '',
     provider: a?.provider ?? '',
-    model: a ?(a.models?.[a.runtime] ?? '') : '',
+    model: a?.models?.[a.runtime || defaultRuntime] ?? '',
     fallbackRuntime: a?.fallbackRuntime ?? '',
     autonomy: a?.autonomy ?? '',
     permissionMode: a?.permissionMode ?? '',
@@ -229,13 +234,15 @@ export function toForm(a?: AgentDef): AgentForm {
 export const toolLines = (s: string): string[] => s.split('\n').map((x) => x.trim()).filter(Boolean);
 
 /** The request body for the form; `old` keeps the models of other runtimes,
- *  the skills and the other fields the form has no box for. */
-export function fromForm(f: AgentForm, old?: AgentDef): Record<string, unknown> {
+ *  the skills and the other fields the form has no box for. The model of an
+ *  agent on the default runtime (empty) is kept under `defaultRuntime`. */
+export function fromForm(f: AgentForm, old?: AgentDef, defaultRuntime = ''): Record<string, unknown> {
   const text = (s: string) => (s.trim() === '' ? undefined : s.trim());
   const num = (s: string) => (s.trim() === '' ? undefined : Number(s));
   const models = { ...(old?.models ?? {}) };
-  if (f.model.trim()) models[f.runtime] = f.model.trim();
-  else delete models[f.runtime];
+  const runtime = f.runtime || defaultRuntime;
+  if (f.model.trim() && runtime) models[runtime] = f.model.trim();
+  else delete models[runtime];
   return {
     name: f.name.trim(),
     description: f.description.trim(),

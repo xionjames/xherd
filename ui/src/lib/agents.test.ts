@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   agentFor,
   FORM_DEFAULTS, agentLabel, agentLane, agentLaneOrder, canContinue, canMarkDone, canShipWithoutOrigin, changedSince, fillFromAgent, fillFromJob, fromForm, pickable,
-  profileMarks, promoteTargets, slugify, stageRuns, suggestionOpen, toForm, unmark, versionDiff, waitsForAgent, NO_AGENT_LANE,
+  profileMarks, promoteTargets, setsNothing, slugify, stageRuns, suggestionOpen, toForm, unmark, versionDiff, waitsForAgent, NO_AGENT_LANE,
 } from './agents';
 import type { AgentDef, AgentView, Job } from './types';
 
@@ -154,6 +154,21 @@ describe('the edit form', () => {
     const a = def({ models: { 'claude-code': 'opus', opencode: 'big' }, skills: ['lint'], autonomy: 'ask', sensitivePaths: ['a', 'b'], maxDiffLines: 300, fallbackRuntime: 'opencode' });
     const body = fromForm(toForm(a), a);
     expect(body).toMatchObject({ name: 'reviewer', runtime: 'claude-code', models: { 'claude-code': 'opus', opencode: 'big' }, skills: ['lint'], autonomy: 'ask', sensitivePaths: ['a', 'b'], maxDiffLines: 300, fallbackRuntime: 'opencode', maxLiveJobs: 1 });
+  });
+
+  it('keeps the model of an agent on the default runtime under that runtime', () => {
+    const a = def({ runtime: '', models: { codex: 'gpt', opencode: 'big' } });
+    expect(toForm(a, 'codex').model).toBe('gpt');
+    expect(fromForm({ ...toForm(a, 'codex'), model: 'gpt-2' }, a, 'codex')).toMatchObject({ runtime: '', models: { codex: 'gpt-2', opencode: 'big' } });
+    expect(fromForm({ ...toForm(), model: 'x' }).models).toEqual({});
+  });
+
+  it('setsNothing: only an agent that leaves every job setting open', () => {
+    expect(setsNothing(def({ runtime: '', instructions: 'x' }))).toBe(true);
+    expect(setsNothing(def())).toBe(false);
+    for (const over of [{ autonomy: 'ask' }, { permissionMode: 'auto' }, { provider: 'p' }, { models: { codex: 'gpt' } }] as Partial<AgentDef>[]) {
+      expect(setsNothing(def({ runtime: '', ...over }))).toBe(false);
+    }
   });
 
   it('MCP tools go one per line, blanks dropped', () => {

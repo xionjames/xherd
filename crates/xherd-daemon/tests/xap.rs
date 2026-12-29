@@ -2947,6 +2947,39 @@ async fn pick_flow_answers_a_triage_question() {
     assert_eq!(e.code, "not_triage", "{e}");
 }
 
+/// R-041a: agents that set nothing keep what the job was created with; one that
+/// sets a mode of its own brings it.
+#[tokio::test]
+async fn a_picked_flows_agents_keep_the_mode_the_job_was_given() {
+    use xherd_core::permission::PermissionMode;
+    let t = setup_tweaked(json!({"freshSessions": true}), None, None, "auto", |j| {
+        j.permission_mode = Some(PermissionMode::Auto);
+        j.model = Some("opus".into());
+    })
+    .await;
+    let new = |name: &str, mode: Option<&str>| {
+        serde_json::from_value(json!({"name": name, "permissionMode": mode})).unwrap()
+    };
+    let plain = t.d.create_agent(new("plain", None)).await.unwrap().def.id;
+    let own = t.d.create_agent(new("own", Some("ask"))).await.unwrap();
+    let own = own.def.id;
+    let row = |stage: &str, id: &str| xherd_core::resolve::Assignment {
+        stage: stage.into(),
+        agent_id: id.into(),
+        human: false,
+    };
+    let rows = vec![row("plan", &plain), row("review", &own)];
+    t.d.set_assignments("xherd", "plan", rows).await.unwrap();
+    xap(&t, "q1", "ask", json!({"text": "how big is it?"}))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    let a = t.d.pick_flow("SC-1", "plan", None).await.unwrap();
+    assert_eq!(a.agents[&plain].permission_mode, Some(PermissionMode::Auto));
+    assert_eq!(a.agents[&plain].model.as_deref(), Some("opus"));
+    assert_eq!(a.agents[&own].permission_mode, Some(PermissionMode::Ask));
+}
+
 /// R6, R7, R10: a `FlowPick` gate is confirmed with the same flow (keeping the
 /// agent's reason) or settled with another one; approving it is refused.
 #[tokio::test]

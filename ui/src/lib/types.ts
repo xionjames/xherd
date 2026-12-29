@@ -155,6 +155,7 @@ export interface AgentDef {
   version: number;
   /** The flow plugin that provides the agent; its name carries a `<source>-` prefix. */
   source?: string;
+  /** Empty = the default runtime (the repo profile's, else Settings'). */
   runtime: string;
   models?: Record<string, string>;
   /** Used once, at job creation, when `runtime` is switched off (R36). */
@@ -725,6 +726,8 @@ export interface FlowStageView {
   human: boolean;
   agentId?: string;
   agent?: string;
+  /** The agent xherd ships for the stage (built-in flows only). */
+  builtInAgent?: string;
   broken?: string;
   /** A fresh-context reader checks this stage's documents before its gate. */
   freshCheck: boolean;
