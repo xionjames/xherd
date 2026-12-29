@@ -6,56 +6,17 @@
 <title>xherd: run coding agents in parallel, stay in control</title>
 <meta name="description" content="Run a herd of coding agents on parallel jobs, each in its own git worktree, with approval gates that keep you in control. Open source, self-hosted.">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
-<style>
-  /* Colours follow ui/src/app.css. --gate (ember) means "needs a human" only. */
-  :root { --bg: #f3f5f9; --card: #ffffff; --line: rgba(18,34,68,.13); --ink: #111a2c; --ink-2: #364260;
-    --accent: #1f4fd1; --on-accent: #ffffff; --gate: #c2410c; --bar: #0d1730; --bar-ink: #eef2fb; --bar-ink-2: #a8b3cb; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #0a0f1d; --card: #121a2c; --line: rgba(160,182,235,.16); --ink: #e6ebf5; --ink-2: #b6c0d6;
-      --accent: #7a9cff; --on-accent: #0a0f1d; --gate: #ff8a4c; --bar: #060a16; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
-  a { color: var(--accent); }
-  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  header { background: var(--bar); color: var(--bar-ink); padding: 20px 0 64px; }
-  nav { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
-  nav a { color: var(--bar-ink-2); text-decoration: none; }
-  nav a:hover { color: var(--bar-ink); }
-  nav .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; color: var(--bar-ink); font-weight: 700; }
-  h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.1; letter-spacing: -.02em; margin: 56px 0 16px; max-width: 16ch; text-wrap: balance; }
-  header p { color: var(--bar-ink-2); max-width: 58ch; margin: 0 0 28px; font-size: 19px; }
-  .btn { display: inline-block; padding: 10px 20px; border-radius: 6px; font-weight: 600; text-decoration: none; background: #2a5cf0; color: #fff; margin: 0 12px 8px 0; }
-  .btn.alt { background: transparent; color: var(--bar-ink); border: 1px solid rgba(238,242,251,.35); }
-  section { padding: 56px 0 0; }
-  h2 { font-size: 28px; line-height: 1.2; margin: 0 0 12px; text-wrap: balance; }
-  .lead { color: var(--ink-2); max-width: 62ch; margin: 0 0 24px; }
-  video, img.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
-  video { margin-top: -32px; aspect-ratio: 16 / 9; background: #0a0f1c; }
-  .step { display: grid; grid-template-columns: 1fr 2fr; gap: 32px; align-items: center; padding: 24px 0; }
-  .step h3 { margin: 0 0 8px; font-size: 20px; }
-  .step p { margin: 0; color: var(--ink-2); }
-  .gate { color: var(--gate); font-weight: 600; }
-  ul.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; list-style: none; padding: 0; margin: 0; }
-  ul.facts li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; color: var(--ink-2); }
-  ul.facts strong { display: block; color: var(--ink); }
-  .install { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
-  .install > div { min-width: 0; }
-  pre { background: #0a0f1c; color: #d5dceb; border-radius: 12px; padding: 18px; overflow-x: auto; font: 13px/1.7 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; }
-  .note { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 18px; }
-  footer { margin-top: 64px; padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 15px; }
-  @media (max-width: 760px) { .step { grid-template-columns: 1fr; gap: 12px; } }
-</style>
+<link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 <header>
   <div class="wrap">
     <nav>
       <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="28" height="28">xherd</a>
-      <a href="https://github.com/xionjames/xherd/blob/main/doc/README.md">Docs</a>
-      <a href="https://github.com/xionjames/xherd/blob/main/ROADMAP.md">Roadmap</a>
-      <a href="https://github.com/xionjames/xherd">GitHub</a>
+      <a href="plugins.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>Plugins</a>
+      <a href="https://github.com/xionjames/xherd/blob/main/doc/README.md"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2zM4 20a2 2 0 0 0 2 1h14v-3"/></svg>Docs</a>
+      <a href="https://github.com/xionjames/xherd/blob/main/ROADMAP.md"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg>Roadmap</a>
+      <a href="https://github.com/xionjames/xherd"><svg class="i" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
     </nav>
     <h1>Run a herd of coding agents. Stay in control.</h1>
     <p>Each job gets its own git worktree, branch and tmux session. Your agents take it through a flow and stop at gates for you to approve. All the jobs are on one screen.</p>
@@ -88,15 +49,42 @@
   </section>
 
   <section aria-labelledby="what">
-    <h2 id="what">What you get</h2>
-    <ul class="facts">
-      <li><strong>One job, one worktree</strong>Jobs never step on each other or on your checkout.</li>
-      <li><strong>A team of agents</strong>Save an agent with its model and instructions, and give it the stages it is good at.</li>
-      <li><strong>Guardrails</strong>Holds for secrets, sensitive paths and large diffs, token budgets and a kill switch.</li>
-      <li><strong>Pull requests</strong>A draft PR on GitHub or GitLab, with review comments handled in rounds you decide.</li>
-      <li><strong>Your runtime</strong>Claude Code or opencode. Codex and Pi are not yet run end to end with a real model.</li>
-      <li><strong>Docker or native</strong>Keep jobs in a container that shares only your workspace, or use your machine's own tools.</li>
+    <h2 id="what">Features</h2>
+    <div class="tabs" role="tablist" aria-label="Features" hidden><button type="button" role="tab" id="tab-jobs" aria-controls="p-jobs">Jobs</button><button type="button" role="tab" id="tab-review" aria-controls="p-review">Review</button><button type="button" role="tab" id="tab-prs" aria-controls="p-prs">Pull requests</button><button type="button" role="tab" id="tab-team" aria-controls="p-team">Agents and skills</button><button type="button" role="tab" id="tab-view" aria-controls="p-view">Your view</button><button type="button" role="tab" id="tab-setup" aria-controls="p-setup">Setup</button></div>
+    <div class="panel" id="p-jobs"><h3>Jobs</h3><ul><li>One git worktree, branch and tmux session per job, with a cap on how many run at once</li><li>A live terminal in the browser, or a chat view with permission and question cards</li><li>A runtime, model and tool-permission mode per job</li><li>Drop files and screenshots on a job to hand them to the agent</li><li>At a usage limit a job waits and resumes, or moves to a fallback runtime</li><li>Pause with a handoff note, resume later, and Pause all as a kill switch</li></ul></div>
+    <div class="panel" id="p-review"><h3>Review</h3><ul><li>Gates for the spec, design, tasks, commits and pull request</li><li>Markdown with Mermaid diagrams; comment on any block or diff line</li><li>Approvals are tied to the content's hash</li><li>Adjustable autonomy: routine steps can be approved for you, and are listed</li><li>Holds for secrets, sensitive paths, large diffs and failing tests</li></ul></div>
+    <div class="panel" id="p-prs"><h3>Pull requests</h3><ul><li>A draft pull request once you approve it</li><li>Checks, conflicts and reviewers are polled</li><li>Review comments become a round: you decide fix, reply or skip</li><li>Resolve conflicts merges the base branch, never rebases</li></ul></div>
+    <div class="panel" id="p-team"><h3>Agents and skills</h3><ul><li>Save an agent with its runtime, model, instructions and guardrails</li><li>Give each stage of a flow to a different agent</li><li>A library of reusable skills</li><li>Shared memory in AGENTS.md, changed only when you accept it</li></ul></div>
+    <div class="panel" id="p-view"><h3>Your view</h3><ul><li>An Inbox with everything waiting for you</li><li>Jobs and Board pages, and view plugins of your own</li><li>Notifications in the browser, on the desktop and on your phone</li><li>Token usage, time per ticket and TODOs</li><li>A CLI for most actions</li></ul></div>
+    <div class="panel" id="p-setup"><h3>Setup</h3><ul><li>Docker or native, one binary with the web UI built in</li><li>Git access from the UI, with a doctor that says what is wrong</li><li>Repo profiles with defaults per repository</li><li>Backups, and remote access from your phone behind a private network</li></ul></div>
+  </section>
+
+  <section aria-labelledby="flows">
+    <h2 id="flows">Built-in flows</h2>
+    <p class="lead">A flow is the list of stages a job goes through. The prompts are yours to edit, and a plugin can bring its own flow.</p>
+    <ul class="flows">
+      <li><strong>feature</strong>A new capability or a design decision.<span class="path">spec → design → tasks → implement → review → ship → PR review</span></li>
+      <li><strong>bugfix</strong>Something is broken.<span class="path">analysis → failing test → fix → review → ship → PR review</span></li>
+      <li><strong>quick</strong>A small, local change. It can be promoted to feature.<span class="path">change → one commit → ship → PR review</span></li>
+      <li><strong>auto</strong>A triage step reads the work and picks one of the others, or asks you.<span class="path">triage → chosen flow</span></li>
     </ul>
+  </section>
+
+  <section aria-labelledby="runtimes">
+    <h2 id="runtimes">Supported runtimes</h2>
+    <p class="lead">The coding agent is a plugin, chosen per job.</p>
+    <ul class="facts">
+      <li><strong>Claude Code</strong>In a live terminal, with a chat view.</li>
+      <li><strong>opencode</strong>In a terminal, or as a chat over ACP.</li>
+      <li><strong>Codex <span class="tag">experimental</span></strong>Not yet run end to end with a real model.</li>
+      <li><strong>Pi <span class="tag">experimental</span></strong>Not yet run end to end with a real model.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="plugins">
+    <h2 id="plugins">Plugins</h2>
+    <p class="lead">Built in: GitHub, GitLab and Bitbucket; Jira, GitHub and GitLab issues; Java, Node, Go, Rust and Python toolchains; OpenRouter, Amazon Bedrock, Ollama and custom model endpoints. You can add your own, in any language.</p>
+    <p><a href="plugins.html">See all plugins</a></p>
   </section>
 
   <section id="install" aria-labelledby="install-h">
@@ -129,5 +117,6 @@ xherd daemon</code></pre>
 
   <footer>Open source under <a href="https://github.com/xionjames/xherd/blob/main/LICENSE">GPL-3.0-or-later</a>. Screenshots and video use mocked data.</footer>
 </main>
+<script src="assets/tabs.js"></script>
 </body>
 </html>

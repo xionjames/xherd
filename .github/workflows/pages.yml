@@ -5,7 +5,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ["site/**", "doc/assets/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "doc/assets/**", "plugins/*/xherd-plugin.json", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
