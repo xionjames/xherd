@@ -282,6 +282,7 @@ async fn read_loop(
                             .to_string(),
                         input: tc.get("rawInput").cloned().unwrap_or_else(|| tc.clone()),
                         suggestions: options.iter().any(|o| o["kind"] == "allow_always"),
+                        agent_id: None,
                     };
                     let answer = host.permission(&s.job_id, req).await;
                     s.respond(&id, Ok(pick_option(&options, answer))).await;

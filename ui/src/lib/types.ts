@@ -753,7 +753,8 @@ export type Resolution =
   | { state: 'answered'; answer: string; from: AnsweredFrom }
   | { state: 'in-terminal' }
   | { state: 'timed-out' }
-  | { state: 'lost' };
+  | { state: 'lost' }
+  | { state: 'session-ended' };
 
 export interface QuestionOption { label: string; description: string }
 export interface ChatQuestion { question: string; header: string; multiSelect: boolean; options: QuestionOption[] }

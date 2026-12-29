@@ -237,8 +237,8 @@ pub fn apply(c: &mut Config, p: ConfigPatch) -> Result<(), ActionError> {
         c.ui = u;
     }
     if let Some(n) = p.permission_wait_sec {
-        if !(30..=3600).contains(&n) {
-            return Err(bad("permissionWaitSec must be 30 to 3600"));
+        if n != 0 && !(30..=3600).contains(&n) {
+            return Err(bad("permissionWaitSec must be 0 (no limit) or 30 to 3600"));
         }
         c.permission_wait_sec = n;
     }
@@ -695,6 +695,10 @@ mod tests {
         .unwrap();
         assert_eq!(c.ui.job_view, xherd_core::config::JobView::Terminal);
         assert_eq!(c.permission_wait_sec, 60);
+        for ok in [0, 30, 3600, 60] {
+            apply(&mut c, patch(json!({"permissionWaitSec": ok}))).unwrap();
+            assert_eq!(c.permission_wait_sec, ok);
+        }
         for bad in [
             json!({"permissionWaitSec": 29}),
             json!({"permissionWaitSec": 3601}),

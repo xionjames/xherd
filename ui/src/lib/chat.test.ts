@@ -66,6 +66,7 @@ describe('resolutionText (R23)', () => {
     expect(resolutionText({ state: 'in-terminal' })).toMatch(/terminal/);
     expect(resolutionText({ state: 'timed-out' })).toMatch(/No answer/);
     expect(resolutionText({ state: 'lost' })).toMatch(/restarted/);
+    expect(resolutionText({ state: 'session-ended' })).toMatch(/session ended/);
   });
 });
 

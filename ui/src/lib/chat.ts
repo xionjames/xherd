@@ -76,6 +76,7 @@ export function resolutionText(r: Resolution): string | null {
     case 'in-terminal': return 'Answered in the terminal';
     case 'timed-out': return 'No answer in time: answer in the terminal';
     case 'lost': return 'Lost when xherd restarted: answer in the terminal';
+    case 'session-ended': return 'The session ended before an answer';
   }
 }
 

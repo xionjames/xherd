@@ -157,10 +157,10 @@ pub enum ChatFormat {
 /// permission command instead of `xherd hook <event>` (R18).
 pub const PERMISSION_EVENT: &str = "permission-request";
 
-/// Claude Code's `timeout` for the permission hook, in seconds: above the
-/// longest wait the daemon allows (3600 s), so Claude Code never kills the
-/// hook first (R18).
-pub const PERMISSION_HOOK_TIMEOUT_SEC: u64 = 3660;
+/// Claude Code's `timeout` for the permission hook, in seconds: 30 days, so
+/// Claude Code never kills the hook before the daemon ends the request, also
+/// with no `permissionWaitSec` limit (R18, #391).
+pub const PERMISSION_HOOK_TIMEOUT_SEC: u64 = 30 * 24 * 60 * 60;
 
 /// `data.terminal.skills`: a folder of the worktree, and the layout of what
 /// goes in it.
@@ -1519,7 +1519,7 @@ mod tests {
         let v: Value = serde_json::from_str(&out).unwrap();
         let e = &v["hooks"]["PermissionRequest"][0]["hooks"][0];
         assert_eq!(e["command"], "'/usr/bin/xherd' permission-request # xherd");
-        assert_eq!(e["timeout"], 3660);
+        assert_eq!(e["timeout"], 2_592_000);
         assert!(v["hooks"]["Stop"][0]["hooks"][0].get("timeout").is_none());
     }
 
