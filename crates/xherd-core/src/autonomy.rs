@@ -17,7 +17,7 @@ pub enum Autonomy {
     /// Every gate waits for the user.
     #[default]
     Ask,
-    /// Routine and code gates are approved; critical ones (spec, design, ship) wait.
+    /// Routine and code gates are approved; critical ones (spec, plan, design, ship) wait.
     Important,
     /// Unattended: critical gates too (v1.x, R-1209). Not selectable yet.
     Never,
@@ -44,8 +44,8 @@ impl Autonomy {
             Autonomy::Ask => "ask. Every gate waits for the user's approval; stop at each gate.",
             Autonomy::Important => {
                 "important. xherd may approve tasks, review and commit gates by itself when \
-                 nothing needs a human; spec (or a bug's analysis), design and ship gates \
-                 always wait. Still stop at \
+                 nothing needs a human; spec (or a bug's analysis), plan, design and ship \
+                 gates always wait. Still stop at \
                  every gate and mark anything doubtful with `--needs-human \"<why>\"`."
             }
             Autonomy::Never => {

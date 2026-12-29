@@ -540,7 +540,7 @@
           <span class="hint">Autonomy {#if from('autonomy')}<span class="frm">from agent</span>{/if}</span>
           <Seg label="Autonomy" value={shownAutonomy} onchange={(v) => { autonomyTouched = true; f.autonomy = v; edited('autonomy'); }}
             options={[{ value: 'ask', label: 'ask', title: 'Every gate waits for you.' },
-              { value: 'important', label: 'important', title: 'Tasks, review and commit gates are approved by xherd when nothing needs you; spec, design and ship always wait.' }]} />
+              { value: 'important', label: 'important', title: 'Tasks, review and commit gates are approved by xherd when nothing needs you; spec, plan, design and ship always wait.' }]} />
         {/if}
         {#if !more}<span class="hint">Flow {f.flow === 'none' ? 'No flow' : f.pack === 'xherd' ? (f.flow === 'auto' ? 'Auto (triage)' : f.flow) : `${f.pack} / ${f.flow}`}</span>{/if}
         <button type="button" class="btn ghost sm" aria-expanded={more} title={own ? summary : undefined} onclick={() => (more = blocked || !more)}>More options</button>
