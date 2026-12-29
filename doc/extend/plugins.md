@@ -47,6 +47,7 @@ Every plugin can be switched on or off in Settings → Plugins (or the Welcome s
 |---|---|
 | `name` | Lowercase letters, digits and `-`, at most 64 characters |
 | `min_xherd_version` | Refuse to load on older xherd |
+| `experimental` | `true` when the plugin has not been run against the real thing (default `false`): the UI says *experimental* on the plugin's card and options, in runtime selects and on model provider connections. The built-in `codex`, `pi`, `openrouter`, `bedrock`, `ollama` and `custom-provider` set it. A built-in loses it, plugin by plugin, once its checklist is done: [#356](https://github.com/xionjames/xherd/issues/356) for `codex` and `pi`, [#357](https://github.com/xionjames/xherd/issues/357) for the providers |
 | `settings` | Shown in the plugin's options. `secret: true` values are write-only in the UI (it shows whether one is set, never the value), live in `secrets.json`, apply at once, and are passed to commands separately from plain settings. Plain settings apply at the next daemon start |
 | `commands` | Command name → argv |
 | `hooks` | Event name → argv; the output is ignored |

@@ -17,7 +17,7 @@ What is built, what is built but not yet run for real, what v1.0 needs, and what
 
 ## Built, not yet verified
 
-Codex and OpenRouter are listed under [v1.0](#v10). Run for real and confirmed: Resolve conflicts, Fix failing checks, Web Push on a phone, saved agents, job actions, the terminal handler on a Mac. Still to run:
+Codex and OpenRouter are listed under [v1.0](#v10). Run for real and confirmed: Resolve conflicts, Fix failing checks, Web Push on a phone, saved agents, job actions, the terminal handler on a Mac. Still to run (Codex, Pi and the model providers are labelled experimental until their checklist in [#356](https://github.com/xionjames/xherd/issues/356) or [#357](https://github.com/xionjames/xherd/issues/357) is done):
 
 - [ ] Pi, end to end with a model
 - [ ] Model providers against real Bedrock, Ollama or a gateway; Claude Code with any provider; the container's `localhost` rewrite

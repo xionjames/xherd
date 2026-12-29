@@ -362,6 +362,8 @@ By default a runtime sends its requests to its own vendor with your own login. A
 - **opencode** gets `Ollama` and `Custom endpoint` as a provider of its own, `xherd`, in the config passed for that run. On opencode 1 this replaces an `OPENCODE_CONFIG_CONTENT` you set yourself.
 - **In the container**, a base URL on `localhost`, `127.0.0.1` or `[::1]` means your own machine; see [Docker](docker.md#model-providers-on-your-machine).
 
+**Experimental.** All four providers, and the Codex and Pi runtimes, are marked *experimental* in the UI because they have not been run for real: on their cards in Settings → Plugins and Welcome, in the runtime selects and on model provider connections. Each loses the mark once its checklist in [#356](https://github.com/xionjames/xherd/issues/356) (Codex, Pi) or [#357](https://github.com/xionjames/xherd/issues/357) (providers) is done.
+
 **Not checked against the real service.** No pair has been run against real OpenRouter, Bedrock or Ollama, or a real gateway. Against a local fake endpoint: `Custom endpoint` with Codex and opencode 2, and `Ollama` with `codex exec` and opencode 2. Not run at all: Claude Code with any provider, opencode 1, and the container's `localhost` rewrite. `Amazon Bedrock` is only tested for what xherd passes to each runtime.
 
 ## Repo profiles
