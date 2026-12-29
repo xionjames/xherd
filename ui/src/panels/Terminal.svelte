@@ -88,7 +88,7 @@
       hint={`tmux session ${agent.name}; leaving this page detaches, the agent keeps running.`} />{/if}
   {:else if askable}
     <form class="card ask" onsubmit={ask}>
-      <label for="ask-text">No session: the agent is {agent.status}. Ask it something; it continues its last conversation and stays until you finish.</label>
+      <label for="ask-text">No session: the job is {agent.status}. Ask it something; it continues its last conversation and stays until you finish.</label>
       <div class="row">
         <textarea id="ask-text" rows="1" bind:this={box} bind:value={text} oninput={grow} onkeydown={key}
           placeholder="Why did the check fail?" disabled={busy}></textarea>
@@ -98,11 +98,11 @@
     </form>
   {:else if chat}
     {#if agent.status === 'queued'}
-      <Callout tone="info">No session: the agent is queued. It starts when a slot is free.</Callout>
+      <Callout tone="info">No session: the job is queued. It starts when a slot is free.</Callout>
     {/if}
   {:else}
     <section class="term" aria-label="Terminal">
-      <div class="scr c-dim">No session: the agent is {agent.status}.{agent.status === 'queued' ? ' It starts when a slot is free.' : ''}</div>
+      <div class="scr c-dim">No session: the job is {agent.status}.{agent.status === 'queued' ? ' It starts when a slot is free.' : ''}</div>
     </section>
   {/if}
 </div>

@@ -152,7 +152,6 @@
       return nextStage ? `Approve to start the ${stageLabel(nextStage).toLowerCase()} step${how}.` : '';
     }
     if (g.kind === 'flow-pick') return `Use it or pick another flow. The job continues in that flow${fresh ? ', in a fresh session' : ''}.`;
-    if (g.kind === 'commit') return `${g.files.length} ${g.files.length === 1 ? 'file' : 'files'}. Approve to commit ${g.files.length === 1 ? 'it' : 'them'}.`;
     return '';
   });
   const held = $derived(g && 'needsHuman' in g ? g.needsHuman : undefined);
@@ -264,8 +263,8 @@
     {#if sending && button.kind !== 'approve' && button.kind !== 'continue'}<p>{button.line}</p>{/if}
     {#if g?.kind === 'commit' && reviewing}
       <label class="gmsg">
-        <span class="lbl">Commit message</span>
-        <textarea class="mono" rows="4" bind:value={msg} aria-label="Commit message"></textarea>
+        <span class="lbl">Commit message · {g.files.length} {g.files.length === 1 ? 'file' : 'files'}</span>
+        <textarea class="mono" rows="3" bind:value={msg} aria-label="Commit message"></textarea>
         {#if msg.trim() !== proposed.trim()}<span class="hint">Edited: your text replaces the agent's.</span>{/if}
       </label>
     {/if}

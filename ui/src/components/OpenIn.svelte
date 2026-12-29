@@ -127,7 +127,7 @@
 </script>
 
 <div class="secs">
-  <Panel title="Terminal on this computer" hint="Open in → Terminal opens your own terminal app in the agent's worktree. It needs a one-time setup on this computer and keeps nothing running.">
+  <Panel title="Terminal on this computer" hint="Open in → Terminal opens your own terminal app in the job's worktree. It needs a one-time setup on this computer and keeps nothing running.">
     {#if !view}
       <p class="muted">Loading…</p>
     {:else}
@@ -180,7 +180,7 @@
       <button class="btn sm" onclick={dismiss}>Dismiss</button></Callout>
   {/if}
 
-  <Panel title="Your links" hint="Apps on your computer that open by a link, like idea://open?file={'{dir}'}. {'{dir}'} is the worktree, {'{agent}'} the agent's name. A link with {'{file}'} is for one changed file (its full path) and shows in that file's Open menu only.">
+  <Panel title="Your links" hint="Apps on your computer that open by a link, like idea://open?file={'{dir}'}. {'{dir}'} is the worktree, {'{agent}'} the job's name. A link with {'{file}'} is for one changed file (its full path) and shows in that file's Open menu only.">
     {#each rows as r, i (i)}
       {@const err = urlError(r.url)}
       <div class="lnk">
@@ -199,7 +199,7 @@
     {/snippet}
   </Panel>
 
-  <Panel title="In the menu" hint="What the agent page's Open worktree in… and a changed file's Open show." flush>
+  <Panel title="In the menu" hint="What the job page's Open worktree in… and a changed file's Open show." flush>
     <ul class="list">
       {#each entries as e (e.id)}
         <li>

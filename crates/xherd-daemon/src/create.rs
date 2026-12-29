@@ -580,7 +580,7 @@ impl Daemon {
             .await
             .map_err(|e| refuse("store", e.to_string()))?;
         if agents.iter().any(|a| a.name == c.name) {
-            return Err(refuse("name_taken", format!("agent {} exists", c.name)));
+            return Err(refuse("name_taken", format!("job {} exists", c.name)));
         }
         // A ticket URL gets its key from the tracker that reads it (#114).
         let ticket = match &c.ticket {
@@ -859,7 +859,7 @@ impl Daemon {
         let workdir = PathBuf::from(
             a.workdir
                 .as_deref()
-                .ok_or_else(|| refuse("io", format!("agent {} has no worktree", a.name)))?,
+                .ok_or_else(|| refuse("io", format!("job {} has no worktree", a.name)))?,
         );
         let rt_name = a
             .runtime
@@ -897,7 +897,7 @@ impl Daemon {
         let workdir = PathBuf::from(
             a.workdir
                 .as_deref()
-                .ok_or_else(|| refuse("io", format!("agent {} has no worktree", a.name)))?,
+                .ok_or_else(|| refuse("io", format!("job {} has no worktree", a.name)))?,
         );
         let rt_name = a
             .runtime
@@ -1304,7 +1304,7 @@ impl TrustWriter {
     pub async fn ensure(&self, dir: &Path) -> Result<(), String> {
         if !dir.starts_with(&self.root) || dir == self.root {
             return Err(format!(
-                "{} is not an agent worktree under {}",
+                "{} is not a job worktree under {}",
                 dir.display(),
                 self.root.display()
             ));

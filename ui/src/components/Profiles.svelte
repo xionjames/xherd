@@ -179,7 +179,7 @@
 </script>
 
 <div class="secs">
-  <Panel title="Repo profiles" hint="Settings per repository, found by its remote URL, then its path, when an agent is created. An empty field uses the global setting." flush>
+  <Panel title="Repo profiles" hint="Settings per repository, found by its remote URL, then its path, when a job is created. An empty field uses the global setting." flush>
     {#if loaded && !profiles.length}<div class="cb"><p class="empty">No profiles yet. Every repository uses the global settings.</p></div>{/if}
     {#if profiles.length}
       <ul class="list">
@@ -227,7 +227,7 @@
         <header><h3>Branches</h3></header>
         <div class="g2">
           <label class="f">Base branch <input class="mono" bind:value={form.baseBranch} placeholder="the repository's default" />
-            <span class="hint">Where new agents start when the request names none.</span></label>
+            <span class="hint">Where new jobs start when the request names none.</span></label>
           <label class="f">Staging branch <input class="mono" bind:value={form.stagingBranch} />
             <span class="hint">Stored for the flows that will use it; nothing reads it yet.</span></label>
         </div>
@@ -246,7 +246,7 @@
               {#if form.runtime && !runtimes(app.state?.plugins).some((r) => r.name === form?.runtime)}<option value={form.runtime}>{form.runtime} (switched off)</option>{/if}
             </select></label>
           {#each modelRuntimes as r (r.name)}
-            <label class="f">Model of new {runtimeLabel(r)} agents
+            <label class="f">Model of new {runtimeLabel(r)} jobs
               <ModelInput runtime={r.name} bind:value={form.models[r.name]} placeholder="global setting" />
               {#if !validModel(form.models[r.name] ?? '')}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>{/if}</label>
           {/each}
@@ -254,7 +254,7 @@
         <div class="g2">
           <label class="f">Largest commit
             <span class="unit"><input type="number" min="1" bind:value={form.maxDiffLines} placeholder="global" /><span>changed lines</span></span></label>
-          <label class="f">Token budget per agent
+          <label class="f">Token budget per job
             <span class="unit"><input type="number" min="0" bind:value={form.jobTokenBudget} placeholder="global" /><span>tokens</span></span>
             <span class="hint">0 turns it off for this repository.</span></label>
         </div>
@@ -329,7 +329,7 @@
 {#if removing}
   {@const r = removing}
   <Dialog title="Delete profile {r.name}?" onclose={() => (removing = null)}>
-    <p>Its agents keep running with the global settings.</p>
+    <p>Its jobs keep running with the global settings.</p>
     {#snippet actions()}
       <button class="btn ghost" onclick={() => (removing = null)}>Keep it</button>
       <button class="btn danger" onclick={() => remove(r)}>Delete profile</button>

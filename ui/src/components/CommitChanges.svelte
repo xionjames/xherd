@@ -74,7 +74,7 @@
     {:else if shown}
       <Callout tone="bad">{shown.message}</Callout>
     {/if}
-    {#if running}<p class="hint">The agent is {agent.status}: commit when it stops.</p>{/if}
+    {#if running}<p class="hint">The job is {agent.status}: commit when it stops.</p>{/if}
   </div>
   <div class="cf">
     <button class="btn" class:primary disabled={busy || running || !chosen.length || !subject.trim()}

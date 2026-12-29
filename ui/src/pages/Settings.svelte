@@ -57,7 +57,7 @@
     : k === 'limitFallback' ? Object.entries((c[k] ?? {}) as Record<string, boolean>).filter(([, on]) => on).map(([r]) => r).sort().join(',')
     : typeof c[k] === 'boolean' ? (c[k] as boolean) : Array.isArray(c[k]) ? (c[k] as string[]).join('\n') : MIB.includes(k) && c[k] != null ? String(Number(c[k]) / 1048576) : String(c[k] ?? '');
   let form = $state<Form>({});
-  const KINDS: [string, string][] = [['gate', 'A gate needs your approval'], ['waiting', 'A chat permission request or question waits'], ['blocked', 'A job is blocked'], ['idle', 'A job went idle'], ['delivery', 'A message was not acknowledged'], ['error', 'An agent failed'], ['recovery', 'An agent was recovered'], ['budget', 'Token budget'], ['limit', 'A limit was reached'], ['pr', 'Pull request news'], ['pr-comments', 'New PR comments'], ['todo', 'A TODO came due'], ['suggestion', 'Save a job\'s setup as an agent'], ['outside-commit', 'A commit was made outside xherd']];
+  const KINDS: [string, string][] = [['gate', 'A gate needs your approval'], ['waiting', 'A chat permission request or question waits'], ['blocked', 'A job is blocked'], ['idle', 'A job went idle'], ['delivery', 'A message was not acknowledged'], ['error', 'A job failed'], ['recovery', 'A job was recovered'], ['budget', 'Token budget'], ['limit', 'A limit was reached'], ['pr', 'Pull request news'], ['pr-comments', 'New PR comments'], ['todo', 'A TODO came due'], ['suggestion', 'Save a job\'s setup as an agent'], ['outside-commit', 'A commit was made outside xherd']];
   const muted = $derived(new Set(String(form.mutedNotifications ?? '').split(',').filter(Boolean)));
   function toggleKind(k: string, on: boolean) {
     const next = new Set(muted);
@@ -147,7 +147,7 @@
   {#if setup.config?.restartNeeded}
     <Callout tone="info">
       <div class="row">
-        <span class="grow">{#if restarting}Restarting…{:else}Saved settings or plugin changes differ from the running daemon. <b>Restart xherd</b> to apply them; running agents keep going.{/if}</span>
+        <span class="grow">{#if restarting}Restarting…{:else}Saved settings or plugin changes differ from the running daemon. <b>Restart xherd</b> to apply them; running jobs keep going.{/if}</span>
         <button class="btn sm" disabled={restarting} onclick={restart}>{restarting ? 'Restarting…' : 'Restart xherd'}</button>
       </div>
     </Callout>
@@ -194,11 +194,11 @@
       <Panel title="Files and history" hint="Where work lives and how long events are kept.">
         <label class="f">Workspace folder
           <input class="mono" bind:value={form.workspace} placeholder="$XHERD_WORKSPACE, else ~/xherd" />
-          <span class="hint">Holds <span class="mono">worktrees/&lt;repo&gt;/&lt;agent&gt;</span>. Absolute path; empty for the default.</span></label>
+          <span class="hint">Holds <span class="mono">worktrees/&lt;repo&gt;/&lt;job&gt;</span>. Absolute path; empty for the default.</span></label>
         <label class="f">Keep events
           <span class="unit"><input type="number" min="1" bind:value={form.eventRetentionDays} /><span>days</span></span></label>
       </Panel>
-      <Panel title="Uploads" hint="Files dropped or pasted into an agent's terminal.">
+      <Panel title="Uploads" hint="Files dropped or pasted into a job's terminal.">
         <label class="f">Max file size
           <span class="unit"><input type="number" min="1" max="30" step="any" bind:value={form.uploadMaxBytes} /><span>MiB</span></span>
           <span class="hint">At most 30 MiB, and not above the per-job limit.</span></label>
@@ -223,7 +223,7 @@
     </div>
   {:else if tab === 'gates'}
     <div class="secs">
-      <Panel title="Waiting at a gate" hint="What happens while an agent sits at a gate.">
+      <Panel title="Waiting at a gate" hint="What happens while a job sits at a gate.">
         <label class="f">Idle alert after
           <span class="unit"><input type="number" min="0" bind:value={form.idleAlertMinutes} /><span>min</span></span>
           <span class="hint">0 turns it off.</span></label>
@@ -239,20 +239,20 @@
         {/each}
       </Panel>
       <Panel title="Autonomy" hint="What xherd may approve without you.">
-        <label class="f">Autonomy of new agents
+        <label class="f">Autonomy of new jobs
           <select bind:value={form.autonomy}><option value="ask">ask</option><option value="important">important</option></select>
-          <span class="hint">important: xherd approves tasks, review and commit gates when no tripwire holds them. Spec, design and ship always wait. Each agent can change it.</span></label>
+          <span class="hint">important: xherd approves tasks, review and commit gates when no tripwire holds them. Spec, design and ship always wait. Each job can change it.</span></label>
         <label class="f">Stop auto-approving after
           <span class="unit"><input type="number" min="0" bind:value={form.maxAutoApprovalsInRow} /><span>in a row</span></span>
           <span class="hint">The next gate waits for you. 0 = no limit.</span></label>
       </Panel>
-      <Panel title="Agent runtime" hint="The runtime and tool permissions new agents start with.">
-        <label class="f">Runtime of new agents
+      <Panel title="Agent runtime" hint="The runtime and tool permissions new jobs start with.">
+        <label class="f">Runtime of new jobs
           <select bind:value={form.defaultRuntime}>{#each runtimes(app.state?.plugins) as r (r.name)}<option value={r.name}>{runtimeLabel(r)}</option>{/each}</select>
-          <span class="hint">Also runs TODO condition checks. A repo profile or the New agent form can choose another; an agent keeps the runtime it was created with. Switch runtimes on or off in Plugins.</span></label>
-        <label class="f">Tool permissions of new agents
+          <span class="hint">Also runs TODO condition checks. A repo profile or the New job form can choose another; a job keeps the runtime it was created with. Switch runtimes on or off in Plugins.</span></label>
+        <label class="f">Tool permissions of new jobs
           <select bind:value={form.permissionMode}>{#each modes(!!app.state?.sandbox) as m (m)}<option value={m}>{m}</option>{/each}</select>
-          <span class="hint">{MODE_HINT[(form.permissionMode as PermissionMode) ?? 'edits']} A repo profile or the New agent form can choose another; each agent can change it.</span></label>
+          <span class="hint">{MODE_HINT[(form.permissionMode as PermissionMode) ?? 'edits']} A repo profile or the New job form can choose another; each job can change it.</span></label>
       </Panel>
       <Panel title="Usage limit" hint="What happens when a runtime reports that its usage limit is reached.">
         {#each runtimes(app.state?.plugins) as r (r.name)}
@@ -267,7 +267,7 @@
   {:else if tab === 'notifications'}
     <div class="secs">
       <Panel title="In this browser" hint="The bell in the top bar lists what happened while xherd was open.">
-        <p class="muted">Turn browser notifications on from the bell; the browser asks for permission then. Each agent has one per kind (gate, blocked, idle…); a new one replaces the previous.</p>
+        <p class="muted">Turn browser notifications on from the bell; the browser asks for permission then. Each job has one per kind (gate, blocked, idle…); a new one replaces the previous.</p>
       </Panel>
       <Panel title="Which ones" hint="Untick a kind to stop receiving it anywhere (bell, browser, ntfy, desktop).">
         <div class="vlist">
@@ -287,7 +287,7 @@
       <Panel title="ntfy" hint="Also send them to your phone through an ntfy topic.">
         <label class="f">Server
           <input class="mono" bind:value={form.ntfyServer} placeholder="https://ntfy.example.com" />
-          <span class="hint">Off until server and topic are both set. Messages carry agent names and reasons (never PR comments or documents) and go to this server, in plain text: use your own, or treat the topic as a password.</span></label>
+          <span class="hint">Off until server and topic are both set. Messages carry job names and reasons (never PR comments or documents) and go to this server, in plain text: use your own, or treat the topic as a password.</span></label>
         <label class="f">Topic
           <input class="mono" bind:value={form.ntfyTopic} placeholder="xherd-your-secret-name" />
           <span class="hint">Letters, digits, - and _.</span></label>

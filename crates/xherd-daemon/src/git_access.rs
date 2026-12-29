@@ -448,7 +448,7 @@ impl Daemon {
             .or_else(|| origin.as_deref().and_then(remote_host))
             .ok_or_else(|| ActionError {
                 code: "no_host",
-                message: "this agent has no remote to check".into(),
+                message: "this job has no remote to check".into(),
             })?;
         let findings = self.git_doctor(&host, origin.as_deref()).await;
         Ok(serde_json::json!({"host": host, "findings": findings}))

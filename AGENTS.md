@@ -17,7 +17,7 @@ Cite requirement ids (`R-009`) in doc comments where code implements one.
 ## Vocabulary
 
 - **Job**: one unit of work (worktree + tmux session + branch). Code: `Job`, table `jobs`, `/api/v1/jobs/…`, `XHERD_JOB_ID`, `.xherd/job.json`.
-- **Agent**: a saved persona (`AgentDef`: runtime, model, mode, autonomy, instructions, skills, memory). A flow stage can be assigned an agent; `Job.agents` holds snapshots, `Job.current_agent` the one running.
+- **Agent**: a saved persona (`AgentDef`: runtime, model, mode, autonomy, instructions, skills, memory). A flow stage can be assigned an agent; `Job.agents` holds snapshots, `Job.current_agent` the one running. In text the user reads (UI, daemon messages shown there), a unit of work is always a "job"; "agent" is a saved setup or the AI at work inside a job.
 - **Flow / pack / stage**: a flow pack (`packs/xherd`) defines flows (`feature`, `bugfix`, `quick`), each a list of stages with gates. `quick` (implement, ship, pr-review, pr: one commit gate, no spec/review) can be promoted to `feature` by the user (`Daemon::promote`, `xherd promote`, never an agent). `auto` (one triage stage) is the one flow an agent may leave: `xherd triage pick` (`Daemon::triage_plan`, actor `on_pick`) or the user's `xherd pick-flow` (`Daemon::pick_flow`) switches to a flow that has a `description`; autonomy `ask` opens a `flow-pick` gate, otherwise the switch happens at the agent's stop (`Job.triage`, events `triage-picked`, `flow-switched`).
 - **Action**: a named command a job registers (`xherd action add`) and the user runs in its own tmux session `xherd-<job>-act-<id>`; `service` or `task`. Code: `xherd_core::action` (`ActionDef`, `JobAction`), `Job.actions`/`port_base`, `Profile.actions`, daemon `actions.rs`, `/api/v1/jobs/…/actions`. Not a flow command or a saved agent.
 - **Runtime**: a plugin that provides the coding CLI (`claude-code`, `opencode`, `codex`, `pi`). The OS user that runs sessions is the "agents' user" (`as_agent`, `XHERD_AGENT_*` are about that user, not saved agents).
@@ -41,7 +41,7 @@ Cite requirement ids (`R-009`) in doc comments where code implements one.
 | `deploy/docker`, `deploy/compose`, `deploy/nfpm` | Image, compose files, packages. |
 | `.github/workflows` | `ci.yml` (fmt, clippy, tests with tmux, UI checks, image build with the Docker tests), `release.yml` (tag → binaries, packages, image; runs `ci.yml` first). |
 | `scripts/docker-test` | Smoke and upgrade tests of the Docker image (Python stdlib, `dockertest.py` shared); the fake runtime is an external plugin named `claude-code`. |
-| `scripts/demo` | `node scripts/demo/server.mjs [port]` serves `ui/dist` with mock data, no daemon needed (build the UI first); used for screenshots in `doc/assets`. The mock starts with a required setup check failing, so the UI is locked until `POST /api/v1/install/resolve`. |
+| `scripts/demo` | `node scripts/demo/server.mjs [port]` serves `ui/dist` with mock data, no daemon needed (build the UI first); used for screenshots in `doc/assets`. The mock starts with a required setup check failing, so the UI is locked until `POST /api/v1/install/resolve`. Its `/jobs/<id>/changes` has no `files`, so the job page throws after a job update, and the `mode`/`autonomy` POSTs are not mocked: patch `window.fetch` to check those. |
 
 ## Running it
 
@@ -61,7 +61,7 @@ printf 'XHERD_WORKSPACE=%s/xherd\nXHERD_UID=%s\nXHERD_GID=%s\n' "$HOME" "$(id -u
 mkdir -p ~/xherd && docker compose up -d --build     # http://127.0.0.1:4740/
 ```
 
-UI (needs Node and pnpm; cargo does not run it): `cd ui && pnpm install && pnpm build` (served from `ui/dist`), `pnpm dev` (proxies `/api` to `XHERD_URL`), `pnpm check` (types). Debug builds read `ui/dist` from disk; release builds embed it, so build the UI before `cargo build --release`.
+UI (needs Node and pnpm; cargo does not run it): `cd ui && pnpm install && pnpm build` (served from `ui/dist`), `pnpm dev` (proxies `/api` to `XHERD_URL`), `pnpm check` (types), `pnpm test` (vitest). Debug builds read `ui/dist` from disk; release builds embed it, so build the UI before `cargo build --release`.
 
 Data root: `XHERD_HOME`, else `$XDG_DATA_HOME/xherd`, else `~/.local/share/xherd`; `config.json` there holds the port (4740), `tmuxSocket` and the user token. Worktrees live at `<workspace>/worktrees/<repo>/<job>`; workspace = `config.workspace`, else `$XHERD_WORKSPACE`, else `~/xherd`.
 

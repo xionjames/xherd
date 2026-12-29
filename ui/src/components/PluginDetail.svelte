@@ -144,7 +144,7 @@
 <Dialog title={`Update ${label}`} onclose={back}>
   {#if updated}
     <Callout tone="ok">Updated <b>{plugin.name}</b> to <span class="mono">{updated}</span>.</Callout>
-    <p>Restart needed: the new version loads when xherd restarts. Running agents keep going.</p>
+    <p>Restart needed: the new version loads when xherd restarts. Running jobs keep going.</p>
   {:else}
     <p class="hint">Installed: <span class="mono wrap-any">{sourceText}</span>{plugin.source?.ref ? ` · ${plugin.source.ref}` : ''}</p>
     <form class="stack-in" onsubmit={(e) => { e.preventDefault(); lookForUpdate(); }}>
@@ -177,7 +177,7 @@
 </Dialog>
 {:else if mode === 'remove'}
 <Dialog title={`Remove ${label}`} onclose={back}>
-  <p>Remove <b>{label}</b> from this xherd? Its folder is deleted; the repository it came from is not touched. A plugin that a running agent uses cannot be removed.</p>
+  <p>Remove <b>{label}</b> from this xherd? Its folder is deleted; the repository it came from is not touched. A plugin that a running job uses cannot be removed.</p>
   <label class="f chk"><input type="checkbox" bind:checked={forgetSettings} /> Also forget its saved settings and secrets</label>
   <p class="hint">The plugin stays loaded until xherd restarts.</p>
   {#if actionError}<Callout tone="bad"><span class="wrap-any">{actionError}</span></Callout>{/if}
@@ -216,7 +216,7 @@
     <label class="f">Default model
       <ModelInput runtime={plugin.name} bind:value={model} />
       {#if !modelOk}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>
-      {:else}<span class="hint">New agents of this runtime start with it; empty = the runtime's own default. A repo profile or the New agent form can choose another, and each agent can change it. Applies at once.</span>{/if}</label>
+      {:else}<span class="hint">New jobs of this runtime start with it; empty = the runtime's own default. A repo profile or the New job form can choose another, and each job can change it. Applies at once.</span>{/if}</label>
   {/if}
   {#if provider}
     <p class="hint">Git provider for {provider.hosts.join(', ')}.

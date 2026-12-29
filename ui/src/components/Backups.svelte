@@ -42,7 +42,7 @@
 </script>
 
 <div class="secs">
-  <Panel title="Backups" hint="Database, settings, plugins and each unfinished agent's notes, commits and uncommitted work. No tokens or logins." flush>
+  <Panel title="Backups" hint="Database, settings, plugins and each unfinished job's notes, commits and uncommitted work. No tokens or logins." flush>
     <div class="cb tight">
       <p class="muted wrap-any">Folder: <span class="mono">{dir}</span></p>
       {#each notes as n}<Callout tone="info">{n}</Callout>{/each}
@@ -60,6 +60,6 @@
   <Panel title="Restore or move to another computer">
     <p class="muted">Stop the daemon, then on the new computer run
       <span class="mono">xherd backup restore &lt;archive&gt; --workspace &lt;folder&gt;</span>.
-      Agents come back paused; resume the ones you want. Git tokens and logins are entered again. <span class="mono">xherd backup verify</span> checks an archive first.</p>
+      Jobs come back paused; resume the ones you want. Git tokens and logins are entered again. <span class="mono">xherd backup verify</span> checks an archive first.</p>
   </Panel>
 </div>

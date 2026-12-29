@@ -160,7 +160,7 @@
     <select aria-label="Swimlanes" value={lanes} onchange={(e) => go({ lanes: e.currentTarget.value === 'none' ? undefined : e.currentTarget.value })}>
       <option value="none">No swimlanes</option><option value="agent">Lanes by job</option><option value="agent-def">Lanes by agent</option><option value="repo">Lanes by repository</option><option value="flow">Lanes by flow</option>
     </select>
-    <select aria-label="Agent" value={only} onchange={(e) => go({ agent: e.currentTarget.value || undefined })}>
+    <select aria-label="Job" value={only} onchange={(e) => go({ agent: e.currentTarget.value || undefined })}>
       <option value="">All jobs</option>
       {#each everyone.filter((a) => finished || !isFinished(a) || a.name === only) as a (a.id)}<option value={a.name}>{a.name}</option>{/each}
     </select>

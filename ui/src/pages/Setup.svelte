@@ -12,8 +12,8 @@
   const failing = $derived(failingRequired());
   const optionalFailing = $derived(checks.filter((c) => !c.required && !c.ok).length);
   const GROUPS: [string, string, string][] = [
-    ['system', 'This computer', 'needed by every agent'],
-    ['runtime', 'Agent runtime', 'how agents start'],
+    ['system', 'This computer', 'needed by every job'],
+    ['runtime', 'Agent runtime', 'how jobs start'],
     ['plugins', 'Plugins', 'their own checks'],
     ['providers', 'Model providers', 'who uses each connection'],
     ['security', 'Security', 'limits you should know about'],
@@ -28,7 +28,7 @@
     <div class="gtop">
       <div class="ghand" aria-hidden="true"><Icon name="x" size={24} /></div>
       <div class="gtitle more">
-        <h2>{failing.length} required {failing.length === 1 ? 'check fails' : 'checks fail'}: fix them to start agents</h2>
+        <h2>{failing.length} required {failing.length === 1 ? 'check fails' : 'checks fail'}: fix them to start jobs</h2>
         <p>Everything except Setup checks and Settings is locked until they pass.</p>
       </div>
       <div class="gact"><button class="btn lg" disabled={setup.running} onclick={rerun}>Re-run all</button></div>
