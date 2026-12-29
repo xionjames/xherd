@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cardButtons, cardForm, cardFromEvent, cardFromWaiting, cardNote, deviceLink, fold, formAnswers, groupTools, jobView, linkPaths, resolutionText, runningTool, saveJobView, slashMatches, togglePick, toolsLabel } from './chat';
+import { agentLabel, cardButtons, cardForm, cardFromEvent, cardFromWaiting, cardNote, deviceLink, fold, formAnswers, groupTools, jobView, linkPaths, resolutionText, runningTool, saveJobView, slashMatches, togglePick, toolsLabel } from './chat';
 import type { ChatBody, ChatEvent } from './types';
 
 let seq = 0;
@@ -27,6 +27,21 @@ describe('fold (R8)', () => {
     const { items } = fold([ev({ kind: 'user', text: '/xherd:next', source: 'xherd' }), ev({ kind: 'user', text: 'hi', source: 'user' })]);
     expect(items.map((i) => i.xherd)).toEqual([true, undefined]);
   });
+  it('shows a recorded slash command as it was typed (#394 R4)', () => {
+    const text = (t: string) => fold([ev({ kind: 'user', text: t, source: 'xherd' })]).items[0];
+    const head = '<command-message>xherd:commit</command-message>\n<command-name>/xherd:commit</command-name>';
+    expect(text(`${head}\n<command-args>C05</command-args>`)).toMatchObject({ text: '/xherd:commit C05', xherd: true });
+    expect(text(head)).toMatchObject({ text: '/xherd:commit' });
+    // The runtime's own commands: name first, empty arguments.
+    const own = '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>';
+    expect(fold([ev({ kind: 'user', text: own, source: 'user' })]).items[0]).toMatchObject({ text: '/compact' });
+    expect(text(`${head}\n<command-args>a <b>\nc</command-args>`)).toMatchObject({ text: '/xherd:commit a <b>\nc' });
+  });
+  it('leaves a message that only mentions the tags, and agent text, alone', () => {
+    const t = 'what is <command-name>/x</command-name>?';
+    const { items } = fold([ev({ kind: 'user', text: t, source: 'user' }), ev({ kind: 'assistant', text: '<command-name>/x</command-name>' })]);
+    expect(items.map((i) => (i.kind === 'user' || i.kind === 'assistant' ? i.text : ''))).toEqual([t, '<command-name>/x</command-name>']);
+  });
   it('replaces a waiting card with its resolved one', () => {
     const q = { kind: 'permission' as const, id: 'p1', tool: 'Bash', summary: 'ls', options: ['allow' as const, 'deny' as const] };
     const { items } = fold([
@@ -35,6 +50,14 @@ describe('fold (R8)', () => {
     ]);
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ state: { state: 'answered', from: 'inbox' } });
+  });
+});
+
+describe('agentLabel (#394 R1, R2)', () => {
+  it('is the agent stored on the event, else Agent', () => {
+    const e = ev({ kind: 'assistant', text: 'a' });
+    expect(agentLabel({ ...e, agent: 'Coder' })).toBe('Coder');
+    expect(agentLabel(e)).toBe('Agent');
   });
 });
 
