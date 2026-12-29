@@ -4873,6 +4873,43 @@ async fn a_device_reaches_the_steer_routes_and_nothing_else() {
 }
 
 #[tokio::test]
+async fn promote_moves_a_waiting_job_to_the_flow_in_the_body() {
+    use xherd_core::report::{Report, ReportEvent};
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let mut job = Job::new("SC-2", 2);
+    job.launch = Some(vec!["rt".into()]);
+    job.pack = Some("xherd".into());
+    job.flow = Some("quick".into());
+    let job = r.d.create_job(job).await.unwrap();
+    for _ in 0..100 {
+        if r.d.action("SC-2", UserAction::Get).await.unwrap().status == Status::Running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    r.d.report(Report {
+        id: "stop-1".into(),
+        job_id: job.id,
+        event: ReportEvent::Stop,
+        payload: Value::Null,
+        seq: 1,
+        at: 0,
+    })
+    .await;
+
+    let req = user_req(
+        &r,
+        "POST",
+        "/api/v1/jobs/SC-2/promote",
+        json!({"flow": "plan"}),
+    );
+    let (s, v) = status_of(&r.app, req).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["job"]["flow"], json!("plan"), "{v}");
+    assert_eq!(v["job"]["stage"], json!("plan"), "{v}");
+}
+
+#[tokio::test]
 async fn promote_takes_the_target_flow_from_the_body() {
     let r = remote_setup(Arc::new(SystemClock)).await;
     let device = mint_device(&r, BOX).await;
