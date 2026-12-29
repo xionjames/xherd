@@ -6,7 +6,7 @@
   import { href } from '../lib/router.svelte';
   import { app } from '../lib/store.svelte';
   import { proxyUrl } from '../lib/portLinks';
-  import { cardFromEvent, deviceLink, fold, groupTools, linkPaths, runningTool, toolsLabel } from '../lib/chat';
+  import { agentLabel, cardFromEvent, deviceLink, fold, groupTools, linkPaths, runningTool, toolsLabel } from '../lib/chat';
   import MdViewer from './MdViewer.svelte';
   import WaitingCard from './WaitingCard.svelte';
   import type { ChatEvent, Job } from '../lib/types';
@@ -161,7 +161,7 @@
         </div>
       {:else if e.kind === 'assistant'}
         <div class="msg assistant">
-          <span class="who">Agent</span>
+          <span class="who">{agentLabel(e)}</span>
           <div class="text md">{@html html(e.text)}</div>
         </div>
       {:else if e.kind === 'tools'}

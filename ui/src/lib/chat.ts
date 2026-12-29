@@ -7,6 +7,20 @@ import type { ChatEvent, ChatQuestion, JobView, PermOption, PlanItem, Resolution
 /** An event the list shows; `xherd` marks a message the flow typed, not the person. */
 export type Item = ChatEvent & { xherd?: boolean };
 
+/** Who an agent message is from: its session's saved agent, when it had one. */
+export const agentLabel = (e: ChatEvent) => e.agent ?? 'Agent';
+
+/** A slash command as Claude Code records it: the whole message is these tags,
+ * with the message tag before or after the name. */
+const COMMAND =
+  /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>([^<]*)<\/command-name>\s*(?:<command-message>[^<]*<\/command-message>\s*)?(?:<command-args>([\s\S]*)<\/command-args>\s*)?$/;
+
+/** A recorded slash command as `/name args`; any other text unchanged. */
+function commandText(text: string): string {
+  const m = COMMAND.exec(text);
+  return m ? `${m[1]} ${m[2] ?? ''}`.trim() : text;
+}
+
 /** The log as the page draws it: one item per tool / permission / question
  * id (the latest event, at the place the id first appeared), the latest plan
  * apart, live status and unknown lines left out. */
@@ -20,7 +34,7 @@ export function fold(events: ChatEvent[]): { items: Item[]; plan: PlanItem[] | n
       continue;
     }
     if (e.kind === 'status' || e.kind === 'unknown') continue;
-    const item: Item = e.kind === 'user' && e.source === 'xherd' ? { ...e, xherd: true } : e;
+    const item: Item = e.kind === 'user' ? { ...e, text: commandText(e.text), ...(e.source === 'xherd' && { xherd: true }) } : e;
     if (e.kind === 'tool' || e.kind === 'permission' || e.kind === 'question') {
       const key = `${e.kind}:${e.id}`;
       const i = at.get(key);

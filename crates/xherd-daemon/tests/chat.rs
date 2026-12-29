@@ -280,6 +280,44 @@ async fn a_new_session_is_read_after_the_old_one_is_drained_with_a_notice() {
     assert_eq!(e.iter().map(|e| e.seq).collect::<Vec<_>>(), [1, 2, 3, 4]);
 }
 
+/// #394 R1-R3: an event carries the agent its session started with.
+#[tokio::test]
+async fn an_event_carries_the_agent_its_session_started_with() {
+    let t = running().await;
+    append(&t.transcript, &user("first"));
+    events(&t.d, &t.job, 1).await;
+    let def: xherd_core::agent_def::AgentDef = serde_json::from_value(json!({
+        "name": "xherd-reviewer",
+        "source": "xherd",
+        "runtime": "claude-code",
+    }))
+    .unwrap();
+    t.d.action(
+        "SC-1",
+        UserAction::AttachAgent {
+            snapshot: Box::new(def.snapshot()),
+        },
+    )
+    .await
+    .unwrap();
+    // Read after the change, still written by a session without an agent.
+    append(&t.transcript, &user("last words"));
+    t.d.report(report(
+        &t.job,
+        "r2",
+        ReportEvent::SessionStart,
+        2,
+        json!({"session_id": "s2"}),
+    ))
+    .await;
+    let second = t.transcript.with_file_name("s2.jsonl");
+    append(&second, &user("again"));
+    // `events` reads the log back, so the name is stored.
+    let e = events(&t.d, &t.job, 4).await;
+    let agents: Vec<_> = e.iter().map(|e| e.agent.as_deref()).collect();
+    assert_eq!(agents, [None, None, Some("reviewer"), Some("reviewer")]);
+}
+
 #[tokio::test]
 async fn leaving_the_live_states_reads_what_is_left_and_stops() {
     let t = running().await;

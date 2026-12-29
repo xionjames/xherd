@@ -771,8 +771,9 @@ export type ChatBody =
   | ({ kind: 'question'; id: string; questions: ChatQuestion[]; answerable: boolean; state: Resolution })
   | { kind: 'unknown'; raw: string };
 
-/** One entry of a job's chat log (`/ws/chat/{id}`). */
-export type ChatEvent = { seq: number; at: number; session?: string } & ChatBody;
+/** One entry of a job's chat log (`/ws/chat/{id}`). `agent` is the short name
+ * of the saved agent its session started with. */
+export type ChatEvent = { seq: number; at: number; session?: string; agent?: string } & ChatBody;
 
 /** A permission request or question waiting for an answer (`Job.waiting`). */
 export interface Waiting {

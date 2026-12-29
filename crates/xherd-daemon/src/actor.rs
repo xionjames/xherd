@@ -1680,6 +1680,10 @@ impl Actor {
             let payload = json!({"seq": r.seq, "result": result, "payload": r.payload});
             self.log(id, &kind, Some(payload)).await;
         }
+        // Before anything reads the new session's lines (#394 R3).
+        if result == ReportResult::Applied && r.event == ReportEvent::SessionStart {
+            self.chat_pin_agent();
+        }
         // Stale reports change nothing but the sequence bookkeeping is untouched;
         // dormant ones may still have updated last_seq or released the session.
         if result != ReportResult::Stale {
@@ -2175,15 +2179,52 @@ impl Actor {
         (changed, logs)
     }
 
+    /// The short name of the agent the job runs now (#394 R1).
+    fn chat_agent(&self) -> Option<String> {
+        self.job
+            .agent()
+            .map(|a| xherd_core::agent_def::label(&a.name, a.source.as_deref()).to_string())
+    }
+
+    /// A session started: keep its agent's name, so lines read after the
+    /// agent changes are not relabelled (#394 R3).
+    fn chat_pin_agent(&mut self) {
+        let chats = self.job.driver == xherd_core::job::Driver::Acp
+            || self
+                .runtime_kit()
+                .is_some_and(|k| k.terminal.as_ref().is_some_and(|t| t.chat.is_some()));
+        let (true, Some(session)) = (chats, self.job.session.clone()) else {
+            return;
+        };
+        let agent = self.chat_agent();
+        // A follower saves its whole state: write into it when there is one.
+        if let Some(f) = self.chat.as_mut() {
+            f.state.agents.insert(session, agent);
+            if let Err(e) = f.log.save_state(&f.state) {
+                tracing::warn!(job = %self.job.id, error = %e, "chat state not saved");
+            }
+        } else {
+            let log = crate::chat::ChatLog::new(&self.env.paths, &self.job.id);
+            let mut state = log.load_state();
+            state.agents.insert(session, agent);
+            if let Err(e) = log.save_state(&state) {
+                tracing::warn!(job = %self.job.id, error = %e, "chat state not saved");
+            }
+        }
+    }
+
     /// Logs and publishes bodies as the followed session's events: one append
     /// and one state save for the batch (R4, R5).
     fn chat_emit(&mut self, session: &str, bodies: Vec<(xherd_core::chat::ChatBody, Option<u64>)>) {
         use xherd_core::chat::{ChatBody, ChatEvent};
         let now = self.now();
         let job_id = self.job.id.clone();
+        let current = self.chat_agent();
         let Some(f) = self.chat.as_mut() else {
             return;
         };
+        // No entry: a session from before the pin, or ACP's placeholder id.
+        let agent = f.state.agents.get(session).cloned().unwrap_or(current);
         let unknown_before = f.state.unknown;
         let mut events = Vec::new();
         for (body, end) in bodies {
@@ -2196,6 +2237,7 @@ impl Actor {
                 at: now,
                 session: Some(session.to_string()),
                 end,
+                agent: agent.clone(),
                 body,
             });
         }
