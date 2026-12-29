@@ -3347,6 +3347,8 @@ struct PermissionBody {
     tool_input: Value,
     #[serde(default)]
     suggestions: bool,
+    #[serde(default)]
+    agent_id: Option<String>,
 }
 
 /// `POST /api/v1/hooks/permission`: held until the user answers (R19):
@@ -3370,6 +3372,7 @@ async fn hooks_permission(
         tool: b.tool_name,
         input: b.tool_input,
         suggestions: b.suggestions,
+        agent_id: b.agent_id,
     };
     let answer = d.permission_request(&b.job_id, req).await;
     Ok(Json(json!({"answer": answer})))

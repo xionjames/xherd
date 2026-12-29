@@ -111,6 +111,7 @@ fn request(t: &T, tool: &str, suggestions: bool) -> tokio::task::JoinHandle<Opti
                 tool,
                 input: json!({"command": "rm -rf target"}),
                 suggestions,
+                agent_id: None,
             },
         )
         .await
@@ -239,7 +240,8 @@ async fn xherd_does_not_decide_a_question_or_an_unknown_job() {
             PermRequest {
                 tool: "Bash".into(),
                 input: json!({}),
-                suggestions: false
+                suggestions: false,
+                agent_id: None,
             }
         )
         .await,
@@ -402,6 +404,115 @@ async fn a_request_that_waits_at_a_restart_is_lost() {
         states(&t, &ids[0]),
         vec![Resolution::Waiting, Resolution::Lost]
     );
+}
+
+/// A request for `Bash` `rm -rf target` from the given agent.
+fn request_from(t: &T, agent: &str) -> tokio::task::JoinHandle<Option<PermOption>> {
+    let sup = t.d.sup.clone();
+    let id = t.job.id.clone();
+    let agent_id = Some(agent.to_string());
+    tokio::spawn(async move {
+        sup.permission(
+            &id,
+            PermRequest {
+                tool: "Bash".into(),
+                input: json!({"command": "rm -rf target"}),
+                suggestions: false,
+                agent_id,
+            },
+        )
+        .await
+    })
+}
+
+fn tool_ran(command: &str, agent: Option<&str>) -> Value {
+    let mut p = json!({"tool_name": "Bash", "tool_input": {"command": command},
+        "tool_use_id": "t1"});
+    if let Some(a) = agent {
+        p["agent_id"] = a.into();
+    }
+    p
+}
+
+#[tokio::test]
+async fn the_report_of_the_same_call_ends_the_card_as_answered_in_the_terminal() {
+    let (t, hook, ids) = waiting_request().await;
+    t.d.report(report(
+        &t.job,
+        "r2",
+        ReportEvent::PostToolUse,
+        2,
+        tool_ran("rm -rf target", None),
+    ))
+    .await;
+    assert_eq!(hook.await.unwrap(), None);
+    let j = job(&t).await;
+    assert!(j.waiting.is_empty());
+    assert_eq!(j.status, Status::Running);
+    assert!(j.block_reason.is_none());
+    assert_eq!(
+        states(&t, &ids[0]),
+        vec![Resolution::Waiting, Resolution::InTerminal]
+    );
+}
+
+#[tokio::test]
+async fn another_call_or_another_agent_keeps_the_card() {
+    let t = running().await;
+    let main = request(&t, "Bash", false);
+    let first = cards(&t, 1).await;
+    let sub = request_from(&t, "a1");
+    let ids = cards(&t, 2).await;
+    let others = [
+        tool_ran("ls", None),
+        tool_ran("rm -rf target", Some("a2")),
+        json!({"tool_name": "Edit", "tool_input": {"command": "rm -rf target"}}),
+    ];
+    for (i, payload) in others.into_iter().enumerate() {
+        let seq = 2 + i as u64;
+        t.d.report(report(
+            &t.job,
+            &format!("r{seq}"),
+            ReportEvent::PostToolUse,
+            seq,
+            payload,
+        ))
+        .await;
+    }
+    assert_eq!(cards(&t, 2).await, ids);
+
+    // The sub-agent's call ran: only its card ends, not the older one.
+    t.d.report(report(
+        &t.job,
+        "r9",
+        ReportEvent::PostToolUse,
+        9,
+        tool_ran("rm -rf target", Some("a1")),
+    ))
+    .await;
+    assert_eq!(cards(&t, 1).await, first);
+    assert_eq!(sub.await.unwrap(), None);
+    assert_eq!(job(&t).await.status, Status::Blocked);
+    main.abort();
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_cards_only_with_no_background_task() {
+    for event in [ReportEvent::Stop, ReportEvent::Idle] {
+        let (t, hook, ids) = waiting_request().await;
+        let busy = json!({"background_tasks": [{"status": "running"}]});
+        t.d.report(report(&t.job, "r2", event, 2, busy)).await;
+        assert_eq!(cards(&t, 1).await, ids);
+
+        t.d.report(report(&t.job, "r3", event, 3, json!({}))).await;
+        assert_eq!(hook.await.unwrap(), None);
+        cards(&t, 0).await;
+        assert_eq!(
+            states(&t, &ids[0]),
+            vec![Resolution::Waiting, Resolution::InTerminal]
+        );
+        assert_ne!(job(&t).await.status, Status::Blocked);
+    }
 }
 
 /// The `waiting` notices on the hub so far.

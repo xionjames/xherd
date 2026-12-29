@@ -102,6 +102,17 @@ pub struct PermRequest {
     pub input: Value,
     /// The request carries `permission_suggestions`, so `allow-always` can be offered.
     pub suggestions: bool,
+    /// The sub-agent that asks; `None` for the main session.
+    pub agent_id: Option<String>,
+}
+
+/// A permission request whose hook waits. Memory only: the call is compared
+/// with the runtime's tool reports.
+struct PendingPermission {
+    reply: oneshot::Sender<Option<PermOption>>,
+    tool: String,
+    input: Value,
+    agent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1081,7 +1092,7 @@ struct Actor {
     needs_terminal: bool,
     /// The hooks waiting for a permission answer, by card id (R19). In memory:
     /// a restart drops them, so the runtime asks in its own prompt.
-    permission_replies: BTreeMap<String, oneshot::Sender<Option<PermOption>>>,
+    permission_replies: BTreeMap<String, PendingPermission>,
     /// Questions answered with keys, by id: the option's label and where the
     /// answer came from, until the question's tool result arrives (R22).
     question_from: BTreeMap<String, (String, AnsweredFrom)>,
@@ -1617,6 +1628,10 @@ impl Actor {
             && r.seq > self.job.last_seq
         {
             self.infer_gate().await;
+        }
+        // Before the report applies: it unblocks only once no card waits.
+        if origin == Origin::Job && r.seq > self.job.last_seq {
+            self.end_answered_in_terminal(&r).await;
         }
         let before = self.job.status;
         let now = self.now();
@@ -4445,7 +4460,15 @@ impl Actor {
             questions: Vec::new(),
             answerable: true,
         });
-        self.permission_replies.insert(id.clone(), reply);
+        self.permission_replies.insert(
+            id.clone(),
+            PendingPermission {
+                reply,
+                tool: req.tool.clone(),
+                input: req.input,
+                agent_id: req.agent_id,
+            },
+        );
         self.notify_waiting(&format!("wants to use {}", req.tool), &summary);
         let (tx, generation) = (self.tx.clone(), self.job.generation);
         let (pid, wait) = (id.clone(), self.env.settings.get().permission_wait);
@@ -4529,8 +4552,8 @@ impl Actor {
             return false;
         };
         let w = self.job.waiting.remove(i);
-        if let Some(reply) = self.permission_replies.remove(pid) {
-            let _ = reply.send(None);
+        if let Some(p) = self.permission_replies.remove(pid) {
+            let _ = p.reply.send(None);
         }
         if let Some(session) = self.chat.as_ref().map(|f| f.session.clone()) {
             self.chat_emit(
@@ -4601,10 +4624,47 @@ impl Actor {
         let gone: Vec<String> = self
             .permission_replies
             .iter()
-            .filter(|(_, r)| r.is_closed())
+            .filter(|(_, p)| p.reply.is_closed())
             .map(|(id, _)| id.clone())
             .collect();
         for id in gone {
+            self.end_permission(&id, xherd_core::chat::Resolution::InTerminal)
+                .await;
+        }
+    }
+
+    /// Cards the runtime's reports show were answered in its terminal (R19):
+    /// the tool ran (the same call, by the same agent), or the turn ended with
+    /// no background task that could still be asking.
+    async fn end_answered_in_terminal(&mut self, r: &Report) {
+        let ids: Vec<String> = match r.event {
+            ReportEvent::PostToolUse => {
+                let tool = r.payload.get("tool_name").and_then(Value::as_str);
+                let input = r.payload.get("tool_input").unwrap_or(&Value::Null);
+                let agent = r.payload.get("agent_id").and_then(Value::as_str);
+                // `waiting` is in arrival order: the oldest match ends.
+                self.job
+                    .waiting
+                    .iter()
+                    .find(|w| {
+                        self.permission_replies.get(&w.id).is_some_and(|p| {
+                            Some(p.tool.as_str()) == tool
+                                && p.input == *input
+                                && p.agent_id.as_deref() == agent
+                        })
+                    })
+                    .map(|w| w.id.clone())
+                    .into_iter()
+                    .collect()
+            }
+            ReportEvent::Stop | ReportEvent::Idle
+                if xherd_core::report::background_running(&r.payload) == 0 =>
+            {
+                self.permission_replies.keys().cloned().collect()
+            }
+            _ => return,
+        };
+        for id in ids {
             self.end_permission(&id, xherd_core::chat::Resolution::InTerminal)
                 .await;
         }
@@ -4626,8 +4686,8 @@ impl Actor {
             return Err(refuse("not_offered", "that answer is not offered here"));
         }
         let w = self.job.waiting.remove(i);
-        if let Some(reply) = self.permission_replies.remove(pid) {
-            let _ = reply.send(Some(answer));
+        if let Some(p) = self.permission_replies.remove(pid) {
+            let _ = p.reply.send(Some(answer));
         }
         let name = match answer {
             PermOption::Allow => "allow",

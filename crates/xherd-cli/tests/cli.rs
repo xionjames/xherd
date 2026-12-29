@@ -791,8 +791,14 @@ fn permission_request_prints_the_decision() {
     assert_eq!(
         body,
         serde_json::json!({"jobId": "J1", "sessionId": "s1", "toolName": "Bash",
-            "toolInput": {"command": "rm -rf target"}, "suggestions": true})
+            "toolInput": {"command": "rm -rf target"}, "suggestions": true, "agentId": null})
     );
+    // A sub-agent's request names it.
+    let sub_agent = r#"{"session_id":"s1","tool_name":"Bash","tool_input":{},"agent_id":"a1"}"#;
+    let (_, req) = run("200 OK", r#"{"answer":null}"#, sub_agent);
+    let body: serde_json::Value =
+        serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["agentId"], "a1");
 
     let (out, _) = run("200 OK", r#"{"answer":"allow-always"}"#, PERM_INPUT);
     let want: serde_json::Value =

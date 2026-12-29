@@ -383,6 +383,7 @@ async fn a_blocked_job_still_takes_the_answer() {
                 tool: "Bash".into(),
                 input: json!({"command": "ls"}),
                 suggestions: false,
+                agent_id: None,
             },
         )
         .await

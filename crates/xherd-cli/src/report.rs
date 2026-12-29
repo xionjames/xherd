@@ -131,6 +131,7 @@ pub fn permission_request() {
         "toolName": text("tool_name"),
         "toolInput": input.get("tool_input").cloned().unwrap_or(Value::Null),
         "suggestions": suggestions.is_some(),
+        "agentId": input.get("agent_id"),
     });
     let url = std::env::var("XHERD_URL")
         .ok()
