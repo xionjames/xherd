@@ -37,7 +37,7 @@ All paths are under `/api/v1`. `{id}` is a job id or name.
 | Method and path | Does |
 |---|---|
 | `GET /healthz` | Liveness, no auth. Returns `ok`, `version`, `buildVersion` and `startId`: a string fixed for each process start (it changes on every restart, re-exec included), so a client can tell a restarted daemon from one that never went down |
-| `GET /state` | Everything the UI starts from: jobs, saved agents (`agents`), flows (each pack flow's stages), plugins (with `enabled`, and `view: {entry}` for a view plugin), tracker links, `buildVersion`, and `config` (`config.autonomy` is the saved level, which new jobs get) |
+| `GET /state` | Everything the UI starts from: jobs, saved agents (`agents`), flows (each pack flow's stages), plugins (with `enabled`, `experimental`, and `view: {entry}` for a view plugin), tracker links, `buildVersion`, and `config` (`config.autonomy` is the saved level, which new jobs get) |
 | `GET /ws` (WebSocket) | The change feed: one JSON message per change, tagged `type` (kebab-case). The UI reloads `/state` when it reconnects. A client that falls behind is disconnected |
 | `GET /checks`, `POST /checks/{id}/fix` | Setup checks, and running a check's fix. A check may carry `"installing": true` while the daemon installs a runtime's CLI (container only): it has no fix, and `fix` answers 409 `install_running`. A failed install leaves the last lines of its output in `detail`. The hub sends `{"type": "checks"}` when such an install starts or ends; the UI reloads `/checks` |
 | `POST /install` | Body `{runtime?, pack?, removeObsolete?}`. Install the pack's commands for the runtimes (`xherd install`); `removeObsolete` deletes the files the pack no longer ships |
@@ -167,7 +167,7 @@ Connections to a [provider plugin](../extend/plugins.md#model-provider-plugins-k
 | Method and path | Does |
 |---|---|
 | `GET /providers` | `{providers}`: each connection as `{name, provider, values, secrets, status, usedBy}`. `secrets` is `{field: {set: bool}}`, never a value; `status` is `ok`, `missing-values` (a required value is missing) or `provider-unavailable` (the plugin is gone or off); `usedBy` names the agents and profiles that use it |
-| `GET /providers/presets` | `{presets}`: one per provider plugin that is on, `{name, label, description, fields, runtimes}` where `runtimes` maps each runtime to `{env, modelEnv, args, jsonEnv, model, models, notes}` and each field is `{id, label, secret, required, default, url}`. Fills the Add form |
+| `GET /providers/presets` | `{presets}`: one per provider plugin that is on, `{name, label, description, experimental, fields, runtimes}` where `runtimes` maps each runtime to `{env, modelEnv, args, jsonEnv, model, models, notes}` and each field is `{id, label, secret, required, default, url}`. Fills the Add form |
 | `POST /providers` | Create: `{name, provider, values?, secrets?}`. Returns the connection. `name_taken` 409; `unknown_provider` 404; `bad_provider` and `no_plugin` 422 |
 | `PUT /providers/{name}` | Replace the values: `{provider, values?, secrets?}`. A secret left out keeps the stored one; `""` clears it. `provider_in_use` when the new provider does not support the runtime of an agent that uses the connection |
 | `DELETE /providers/{name}` | `{ok: true}`. Refused with `provider_in_use` (409, with the users) while an agent or profile names it, or it is `defaultProvider` |

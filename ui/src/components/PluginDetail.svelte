@@ -190,7 +190,7 @@
 {:else}
 <Dialog title={`${label} options`} {onclose}>
   <p class="muted">{plugin.description}</p>
-  <p class="hint">{KIND_ONE[plugin.kind] ?? plugin.kind} · {plugin.version}{plugin.builtin ? ' · built in' : ''}{plugin.enabled ? '' : ' · switched off'}</p>
+  <p class="hint">{KIND_ONE[plugin.kind] ?? plugin.kind} · {plugin.version}{plugin.builtin ? ' · built in' : ''}{plugin.experimental ? ' · experimental' : ''}{plugin.enabled ? '' : ' · switched off'}</p>
   {#if plugin.source}<p class="hint wrap-any">Installed from <span class="mono">{sourceText}</span></p>
   {:else if !plugin.builtin}<p class="hint">Installed by hand, not pinned to a repository.</p>{/if}
   {#if loggingIn}

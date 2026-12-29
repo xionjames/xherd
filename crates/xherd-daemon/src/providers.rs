@@ -64,6 +64,8 @@ pub struct ProviderPreset {
     pub name: String,
     pub label: String,
     pub description: String,
+    /// Not run for real yet; the UI says so (#363).
+    pub experimental: bool,
     #[serde(flatten)]
     pub provider: Provider,
 }
@@ -92,6 +94,7 @@ impl Daemon {
                     name: p.name().to_string(),
                     label: p.manifest.label.clone(),
                     description: p.manifest.description.clone(),
+                    experimental: p.manifest.experimental,
                     provider: Provider::of(&p.manifest).ok()?,
                 })
             })

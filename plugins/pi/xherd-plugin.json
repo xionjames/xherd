@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "label": "Pi",
   "description": "The Pi coding agent in a tmux session (terminal driver).",
+  "experimental": true,
   "data": {
     "terminal": {
       "launch": [

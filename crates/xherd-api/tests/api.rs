@@ -3305,6 +3305,34 @@ async fn runtime_view_has_chat_and_slash_commands() {
     assert!(oc.get("slashCommands").is_none());
 }
 
+/// The plugin list and the provider presets say what is experimental (#363).
+#[tokio::test]
+async fn state_and_presets_carry_the_experimental_flag() {
+    let (_dir, d, _a) = setup().await;
+    let local = xherd_api::router(d.clone())
+        .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))));
+    let (s, v) = call(
+        local.clone(),
+        get("/api/v1/state").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let flag = |list: &Value, name: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()["experimental"]
+            .clone()
+    };
+    assert_eq!(flag(&v["plugins"], "codex"), json!(true));
+    assert_eq!(flag(&v["plugins"], "claude-code"), json!(false));
+
+    let (s, v) = call(local, send("GET", "/api/v1/providers/presets", None)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(flag(&v["presets"], "openrouter"), json!(true));
+}
+
 /// R18, R20, R22: the permission hook's request is held until the user's
 /// answer; the answer routes check their input and the first answer wins.
 #[tokio::test]

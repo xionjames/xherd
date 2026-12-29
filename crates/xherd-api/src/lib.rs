@@ -936,6 +936,7 @@ async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
                    "version": p.manifest.version,
                    "label": p.manifest.label, "description": p.manifest.description,
                    "builtin": p.builtin(), "settings": settings,
+                   "experimental": p.manifest.experimental,
                    "enabled": d.plugin_enabled(p.name()), "login": p.manifest.login.is_some(),
                    "chooseModel": models});
             // Where an installed plugin came from (R6).

@@ -16,7 +16,7 @@
   import { get, post, put, del } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
   import { MODE_HINT, modes } from '../lib/modes';
-  import { runtimes, runtimeLabel } from '../lib/runtimes';
+  import { runtimes, runtimeLabel, experimentalMark } from '../lib/runtimes';
   import { canChooseModel, compatibleProviders, connectionModels, providerRuntime, validModel, type ConnectionModels } from '../lib/models';
   import { providers, providerPresets } from '../lib/api';
   import type { ProviderConnection, ProviderPreset } from '../lib/types';
@@ -241,9 +241,9 @@
           <select bind:value={form.runtime}>
             <option value="">Default runtime</option>
             {#each rts as r (r.name)}<option value={r.name}>{runtimeLabel(r)}</option>{/each}
-            {#if form.runtime && !rts.some((r) => r.name === form.runtime)}<option value={form.runtime}>{form.runtime} (off)</option>{/if}
+            {#if form.runtime && !rts.some((r) => r.name === form.runtime)}<option value={form.runtime}>{form.runtime}{experimentalMark(app.state?.plugins, form.runtime)} (off)</option>{/if}
           </select>
-          {#if !form.runtime}<span class="hint">The repo profile's runtime, else the one in Settings → Gates &amp; autonomy (now {defaultRuntime}).</span>{/if}</label>
+          {#if !form.runtime}<span class="hint">The repo profile's runtime, else the one in Settings → Gates &amp; autonomy (now {defaultRuntime}{experimentalMark(app.state?.plugins, defaultRuntime)}).</span>{/if}</label>
         <label class="f">Model provider
           <select bind:value={form.provider}>
             <option value="">Default: the runtime's own login</option>

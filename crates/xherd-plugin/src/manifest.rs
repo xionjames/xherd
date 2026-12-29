@@ -164,6 +164,9 @@ pub struct Manifest {
     pub label: String,
     #[serde(default)]
     pub description: String,
+    /// Not run against the real thing yet: the UI says so (#363).
+    #[serde(default)]
+    pub experimental: bool,
     #[serde(default)]
     pub settings: Vec<Setting>,
     /// Kind-specific data (runtime drivers, tracker key pattern, …).

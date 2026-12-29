@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "label": "Amazon Bedrock",
   "description": "Run an agent on models served by Amazon Bedrock, with a region and a Bedrock API key.",
+  "experimental": true,
   "data": {
     "fields": [
       { "id": "region", "label": "AWS region", "required": true },

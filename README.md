@@ -47,7 +47,7 @@ You give xherd work: a sentence describing a change, or a ticket from your track
 - **One screen for the herd.** The browser shows what every job is doing and which ones are waiting for you.
 - **You approve the important steps.** Jobs follow a spec-driven flow (spec, design, tasks, commits, pull request) and stop at gates. You read what they propose, then approve or ask for changes; by default the routine steps (tasks, review, commits) are approved for you unless something needs you.
 - **A team of agents.** Save agents (runtime, model, instructions, autonomy) and give each the stages it is good at: one writes the spec, another builds, another reviews. Several agents can work on the same job, one stage after another.
-- **Bring your own runtime and process.** Claude Code, opencode, Codex or Pi (Codex and Pi are [not yet run end to end with a real model](ROADMAP.md#built-not-yet-verified)); runtimes, flows and integrations are plugins.
+- **Bring your own runtime and process.** Claude Code, opencode, Codex or Pi (Codex and Pi are experimental: [not yet run end to end with a real model](ROADMAP.md#built-not-yet-verified)); runtimes, flows and integrations are plugins.
 - **Docker or native.** Docker keeps jobs and toolchains in a container and shares only your workspace; native runs on your own machine with your own tools. [Choose how to run it](doc/user/getting-started.md#choose-how-to-run-it).
 
 > **Status: early, but it runs.** Jobs work end to end (worktree, runtime in tmux, approval gates, commits, draft PR, PR follow-up), with a web UI, a Docker image, Linux packages and macOS binaries ([releases](https://github.com/xionjames/xherd/releases)). It is a single-user tool for now, and the planned items below are not built yet. See the [roadmap](ROADMAP.md) and open an issue with feedback.
@@ -132,7 +132,7 @@ xherd is opinionated on purpose, with defaults you can change: it trades raw par
 
 - In Docker, toolchains (Java, Node, Go, Rust, Python) install inside the container, which also downloads the runtime CLIs it needs at first start. Open a worktree in your IDE or your own terminal.
 - Git access from the UI (HTTPS tokens, SSH keys, commit identity per repository owner) with a doctor that says what is wrong.
-- Model providers: point Claude Code, opencode or Codex at OpenRouter, Amazon Bedrock, Ollama or your own endpoint ([not yet run against the real services](doc/user/guide.md#model-providers)).
+- Model providers: point Claude Code, opencode or Codex at OpenRouter, Amazon Bedrock, Ollama or your own endpoint (experimental: [not yet run against the real services](doc/user/guide.md#model-providers)).
 - Repo profiles: base branch, autonomy, tripwires, test and lint commands, instructions and defaults per repository.
 - Backups of jobs and their work (`xherd backup create|verify|restore`), taken before every `xherd docker update`.
 - Remote access from your phone or another computer behind a private-network proxy (Tailscale, Caddy): sign in with the user token, or pair a phone as a remote control that can start and steer jobs but not change settings ([Remote access](doc/user/remote.md)).

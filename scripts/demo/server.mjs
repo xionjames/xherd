@@ -133,7 +133,7 @@ const actionsView = (n) => { const a = ACTIONS[n] ?? []; return { actions: a, po
 const plugins = [
   { name: 'claude-code', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true, chat: true, chooseModel: true, slashCommands: ['/xherd:next', '/xherd:status', '/xherd:ask'] },
   { name: 'opencode', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: false },
-  { name: 'codex', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true },
+  { name: 'codex', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true, experimental: true },
   { name: 'github', kind: 'host', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true },
   { name: 'gitea', kind: 'host', version: '0.2.0', builtin: false, settings: [], enabled: true, login: false, source: { url: 'https://github.com/acme/xherd-gitea', ref: null, path: null, sha: '3f2a9c1d0b7e4a5c8d9e1f2a3b4c5d6e7f8a9b0c', digest: 'a'.repeat(64), installedAt: '2026-11-01T10:00:00Z' } },
 ];
@@ -302,8 +302,8 @@ function startCleanup({ worktrees = [], delete: del = [], folders = [] }) {
 }
 // Model providers (mock): presets as the plugins declare them; a connection's secret is only ever { set }.
 const providerPresets = [
-  { name: 'custom-provider', label: 'Custom provider', description: 'Any endpoint that speaks the runtime\'s API: a base URL and a key.', fields: [{ id: 'base_url', label: 'Base URL', secret: false, required: true, default: null }, { id: 'api_key', label: 'API key', secret: true, required: true, default: null }], runtimes: { 'claude-code': { env: {}, modelEnv: [], models: [], notes: 'The endpoint must accept the Anthropic API.' }, opencode: { env: {}, modelEnv: [], models: [], notes: '' } } },
-  { name: 'openrouter', label: 'OpenRouter', description: 'Models from many labs through one key.', fields: [{ id: 'api_key', label: 'API key', secret: true, required: true, default: null }], runtimes: { 'claude-code': { env: {}, modelEnv: [], models: ['anthropic/claude-sonnet-4'], notes: '' } } },
+  { name: 'custom-provider', label: 'Custom provider', experimental: true, description: 'Any endpoint that speaks the runtime\'s API: a base URL and a key.', fields: [{ id: 'base_url', label: 'Base URL', secret: false, required: true, default: null }, { id: 'api_key', label: 'API key', secret: true, required: true, default: null }], runtimes: { 'claude-code': { env: {}, modelEnv: [], models: [], notes: 'The endpoint must accept the Anthropic API.' }, opencode: { env: {}, modelEnv: [], models: [], notes: '' } } },
+  { name: 'openrouter', label: 'OpenRouter', experimental: true, description: 'Models from many labs through one key.', fields: [{ id: 'api_key', label: 'API key', secret: true, required: true, default: null }], runtimes: { 'claude-code': { env: {}, modelEnv: [], models: ['anthropic/claude-sonnet-4'], notes: '' } } },
 ];
 const providerView = (name, provider, values = {}, secrets = {}) => {
   const p = providerPresets.find((x) => x.name === provider);

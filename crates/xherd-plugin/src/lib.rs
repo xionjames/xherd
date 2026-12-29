@@ -640,3 +640,27 @@ mod provider_builtins {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn experimental_builtins_are_the_ones_not_run_for_real() {
+        let mut names: Vec<String> = super::builtins()
+            .into_iter()
+            .filter(|m| m.experimental)
+            .map(|m| m.name)
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "bedrock",
+                "codex",
+                "custom-provider",
+                "ollama",
+                "openrouter",
+                "pi"
+            ]
+        );
+    }
+}

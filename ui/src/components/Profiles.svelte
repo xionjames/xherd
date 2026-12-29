@@ -9,7 +9,7 @@
   import Callout from './Callout.svelte';
   import Dialog from './Dialog.svelte';
   import { modes } from '../lib/modes';
-  import { runtimes, runtimeLabel } from '../lib/runtimes';
+  import { runtimes, runtimeLabel, experimentalMark } from '../lib/runtimes';
   import { app } from '../lib/store.svelte';
   import ModelInput from './ModelInput.svelte';
   import { validModel } from '../lib/models';
@@ -243,7 +243,7 @@
           <label class="f">Runtime of new jobs
             <select bind:value={form.runtime}><option value="">global setting</option>
               {#each runtimes(app.state?.plugins) as r (r.name)}<option value={r.name}>{runtimeLabel(r)}</option>{/each}
-              {#if form.runtime && !runtimes(app.state?.plugins).some((r) => r.name === form?.runtime)}<option value={form.runtime}>{form.runtime} (switched off)</option>{/if}
+              {#if form.runtime && !runtimes(app.state?.plugins).some((r) => r.name === form?.runtime)}<option value={form.runtime}>{form.runtime}{experimentalMark(app.state?.plugins, form.runtime)} (switched off)</option>{/if}
             </select></label>
           {#each modelRuntimes as r (r.name)}
             <label class="f">Model of new {runtimeLabel(r)} jobs

@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "label": "OpenRouter",
   "description": "Run an agent on models served by OpenRouter, with one API key.",
+  "experimental": true,
   "data": {
     "fields": [
       { "id": "apiKey", "label": "API key", "secret": true, "required": true },
