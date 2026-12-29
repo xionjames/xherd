@@ -20,7 +20,8 @@
   import { pendingOf, clearPending, pending } from '../lib/pending.svelte';
   import { pendingCount, bandButton, changeRequest } from '../lib/pending';
 
-  let { agent, flow, tabId }: { agent: Job; flow?: FlowInfo; tabId?: string } = $props();
+  // `chat`: the job's session tab shows the chat, not the terminal.
+  let { agent, flow, tabId, chat }: { agent: Job; flow?: FlowInfo; tabId?: string; chat: boolean } = $props();
   let text = $state('');
   let busy = $state(false);
   // Open questions are answered in the Documents panel, on their items (R-105a).
@@ -281,7 +282,7 @@
           <a class="btn gate" href={href('/settings', { tab: 'git' })}>Fix git access</a>
         {/if}
         <a class="btn" class:gate={agent.blockReason !== 'git access'} href={href(`/jobs/${agent.name}`, { s: 'terminal' })}>
-          <Icon name="term" />{agent.driver === 'acp' ? 'Open the chat' : 'Open the terminal'}</a>
+          <Icon name="term" />{chat ? 'Open the chat' : 'Open the terminal'}</a>
       {/if}
       {#if approvable && !reviewing}
         <a class="btn" class:gate={!sending} href={reviewHref}><Icon name={reviewTab === 'spec' ? 'doc' : reviewTab === 'pr' ? 'pr' : 'diff'} />{openLabel}</a>
