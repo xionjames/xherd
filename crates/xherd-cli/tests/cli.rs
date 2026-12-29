@@ -1670,6 +1670,10 @@ async fn answer_allow_reaches_the_hook_and_is_recorded_as_from_the_cli() {
         "{:?}",
         xherd_daemon::chat::ChatLog::new(&a.d.paths, &a.job.id).replay(0)
     );
+    // The Activity tab shows the event's payload.
+    let events = a.d.store.events(&a.job.id, 50).await.unwrap();
+    let event = events.iter().find(|e| e.kind == "user.permission").unwrap();
+    assert_eq!(event.payload.as_ref().unwrap()["from"], "cli", "{event:?}");
 
     let (code, out, err) = a.run(&["allow", "SC-1", &id]);
     assert_eq!(code, Some(2), "{out}");
@@ -1897,6 +1901,44 @@ fn wait_exit_codes_for_ended_timeout_and_refused() {
         &[("404 Not Found", r#"{"error":"no such job"}"#)],
     );
     assert_eq!((code, out.as_str()), (Some(2), ""));
+}
+
+/// An answer that cannot be read is never "nothing to do".
+#[test]
+fn inbox_show_and_wait_refuse_an_unreadable_answer() {
+    let jobs = ("200 OK", r#"{"jobs":["#);
+    let todos = ("200 OK", r#"{"todos":[]}"#);
+    let (code, out, _) = listing(&["inbox"], &[jobs, todos]);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    let replies = [("200 OK", r#"{"jobs":[]}"#), ("200 OK", "{}")];
+    let (code, out, _) = listing(&["inbox"], &replies);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+
+    let (code, out, _) = listing(&["show", "demo"], &[("200 OK", "{")]);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+
+    // wait asks again, as for a restarting daemon.
+    let asks = job_reply(
+        serde_json::json!({"lastMessage": "Which one?"}),
+        serde_json::json!([]),
+    );
+    let replies = [("200 OK", "{"), ("200 OK", asks.as_str())];
+    let (code, out, _) = listing(&["wait", "demo"], &replies);
+    assert_eq!(code, Some(0));
+    assert_eq!(out, "job demo (waiting-input): Which one?\n");
+}
+
+#[test]
+fn wait_always_says_why() {
+    for (status, why) in [
+        ("waiting-input", "waiting for input"),
+        ("blocked", "blocked"),
+    ] {
+        let reply = job_reply(serde_json::json!({"status": status}), serde_json::json!([]));
+        let (code, out, _) = listing(&["wait", "demo"], &[("200 OK", &reply)]);
+        assert_eq!(code, Some(0));
+        assert_eq!(out, format!("job demo ({status}): {why}\n"));
+    }
 }
 
 /// Takes the real 30 seconds a daemon may stay unreachable.

@@ -65,6 +65,10 @@ pub fn show(c: &Client, job: &str, json: bool) -> i32 {
             return 2;
         }
     };
+    if !v["job"].is_object() {
+        eprintln!("xherd show: {UNREADABLE}");
+        return 2;
+    }
     let j = &v["job"];
     let mut code = 0;
 
@@ -96,7 +100,8 @@ pub fn show(c: &Client, job: &str, json: bool) -> i32 {
                 let id = w["id"].as_str().unwrap_or("");
                 let path = format!("/jobs/{job}/permissions/{id}");
                 match c.request(&c.agent, "GET", &path, None) {
-                    Ok((200, p)) => card["input"] = p["input"].clone(),
+                    Ok((200, p)) if !p["input"].is_null() => card["input"] = p["input"].clone(),
+                    Ok((200, _)) => card["inputError"] = UNREADABLE.into(),
                     Ok((405, _)) => card["inputError"] = "the daemon is older than this CLI".into(),
                     Ok((_, e)) => {
                         card["inputError"] = e["error"].as_str().unwrap_or("request failed").into();
@@ -162,6 +167,11 @@ fn job_item(j: &Value) -> Value {
         };
         j[key].as_str().unwrap_or("").into()
     };
+    let text = match text.trim() {
+        "" if j["status"] == "blocked" => "blocked".into(),
+        "" => "waiting for input".into(),
+        _ => text,
+    };
     let since = cards
         .iter()
         .filter_map(|w| w["since"].as_u64())
@@ -175,10 +185,12 @@ fn job_item(j: &Value) -> Value {
 /// whose check failed, oldest first. Exit 0, or 2 when they cannot be read.
 pub fn inbox(c: &Client, json: bool) -> i32 {
     let read = || -> Result<(Value, Value), String> {
-        Ok((
-            c.call("GET", "/jobs", None)?,
-            c.call("GET", "/todos", None)?,
-        ))
+        let jobs = c.call("GET", "/jobs", None)?;
+        let todos = c.call("GET", "/todos", None)?;
+        if !jobs["jobs"].is_array() || !todos["todos"].is_array() {
+            return Err(UNREADABLE.into());
+        }
+        Ok((jobs, todos))
     };
     let (jobs, todos) = match read() {
         Ok(v) => v,
@@ -230,6 +242,9 @@ fn item_line(i: &Value) -> String {
     )
 }
 
+/// A 200 answer without what was asked for: cut short, or over the body limit.
+const UNREADABLE: &str = "the daemon's answer could not be read";
+
 /// How long `wait` puts up with no answer or a 5xx, so a daemon restart is
 /// ridden out.
 const UNREACHABLE_AFTER: Duration = Duration::from_secs(30);
@@ -267,7 +282,7 @@ pub fn wait(c: &Client, job: &str, timeout: Option<u64>, json: bool) -> i32 {
     loop {
         let asked = Instant::now();
         let failure = match c.request(&agent, "GET", &format!("/jobs/{job}"), None) {
-            Ok((200, v)) => {
+            Ok((200, v)) if v["job"].is_object() => {
                 failing_since = None;
                 let j = &v["job"];
                 status = j["status"].clone();
@@ -283,6 +298,7 @@ pub fn wait(c: &Client, job: &str, timeout: Option<u64>, json: bool) -> i32 {
                 }
                 None
             }
+            Ok((200, _)) => Some(UNREADABLE.into()),
             Ok((code, v)) if code < 500 => {
                 let e = v["error"].as_str().unwrap_or("request failed");
                 eprintln!("xherd wait: {}", clean(e));

@@ -3559,6 +3559,17 @@ async fn permission_input_is_served_to_the_user_only() {
         (StatusCode::FORBIDDEN, json!("steer_only"))
     );
 
+    // Nor may a job's token answer it.
+    let job = Request::post(url.clone())
+        .header("host", "127.0.0.1:4740")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"answer": "allow", "from": "cli"}).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(call(local.clone(), job).await.0, StatusCode::UNAUTHORIZED);
+
     // Once answered, the input is gone.
     let deny = Request::post(url.clone())
         .header("host", "127.0.0.1:4740")
