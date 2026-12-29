@@ -117,6 +117,54 @@ cleanup() {
 	fi
 }
 
+# xherd needs git, and tmux 3.3 or newer. Neither is installed from here.
+check_needs() {
+	have git || say "git is not installed: xherd needs it"
+	if ! have tmux; then
+		say "tmux is not installed: xherd needs 3.3 or newer"
+		return
+	fi
+	found=$(tmux -V 2>/dev/null) || found=
+	# `tmux 3.5a`, `tmux next-3.6`, read as the daemon's setup check does.
+	number=${found##* }
+	number=${number##*-}
+	major=${number%%.*}
+	minor=${number#"$major"}
+	minor=${minor#.}
+	minor=${minor%%[!0-9]*}
+	case $major/$minor in
+	/* | */ | *[!0-9/]*) say "could not tell the tmux version: xherd needs 3.3 or newer" ;;
+	*)
+		if [ "$major" -lt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -lt 3 ]; }; then
+			say "$found is too old: xherd needs tmux 3.3 or newer"
+		fi
+		;;
+	esac
+}
+
+# Says what to type next; nothing here runs xherd.
+next_steps() {
+	# The full path, when typing `xherd` would not run the one just installed.
+	run=xherd
+	case :${PATH:-}: in
+	*:"${dir%/}":* | *:"${dir%/}"/:*) ;;
+	*)
+		say "$dir is not on your PATH: add it to run xherd by name"
+		run="\"$dir/xherd\""
+		;;
+	esac
+	found=$(command -v xherd) || found=
+	if [ -n "$found" ] && [ ! "$found" -ef "$dir/xherd" ]; then
+		say "another xherd comes first on your PATH: $found"
+		run="\"$dir/xherd\""
+	fi
+	if [ -n "$replaced" ]; then
+		say "if the daemon is running, restart it: $run daemon restart (jobs keep running)"
+	else
+		say "start it with: $run daemon (keep it running), then open http://127.0.0.1:4740/"
+	fi
+}
+
 main() {
 	detect_target
 	choose_version
@@ -140,8 +188,14 @@ main() {
 	new=$dir/.xherd.new.$$
 	cp "$tmp/$name/xherd" "$new" || die "could not write to $dir"
 	chmod 755 "$new" || die "could not make xherd executable"
+	replaced=
+	if [ -e "$dir/xherd" ]; then
+		replaced=yes
+	fi
 	mv -f "$new" "$dir/xherd" || die "could not replace $dir/xherd"
 	say "installed xherd $version in $dir/xherd"
+	check_needs
+	next_steps
 }
 
 # In braces, so that a script cut off in the download runs nothing.

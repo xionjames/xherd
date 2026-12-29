@@ -1,7 +1,7 @@
 //! The install script (`deploy/install/install.sh`, R-1313): a stamped copy is
 //! piped into `sh` (and `bash`, `busybox sh` when found) with a temporary
 //! `HOME`, a `PATH` of only the tools it needs, and fake `uname`, `curl`,
-//! `wget` and `sudo`. The fake downloader serves a local release folder by file
+//! `wget`, `git`, `tmux` and `sudo`. The fake downloader serves a local release folder by file
 //! name; nothing touches the network.
 
 use std::io::Write;
@@ -82,6 +82,10 @@ fn uname(e: &Env, system: &str, machine: &str) {
     );
 }
 
+fn tmux(e: &Env, says: &str) {
+    fake_tool(&e.bin, "tmux", &format!("echo '{says}'"));
+}
+
 fn setup() -> Env {
     let tmp = tempfile::tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
@@ -123,6 +127,8 @@ fn setup() -> Env {
     };
     uname(&e, "Linux", "x86_64");
     downloader(&e, "curl");
+    fake_tool(&e.bin, "git", "exit 0");
+    tmux(&e, "tmux 3.5a");
     fake_tool(
         &e.bin,
         "sudo",
@@ -469,4 +475,80 @@ fn a_cut_off_script_runs_nothing() {
             assert!(names(&e.home).is_empty(), "{shell:?} cut at {cut}");
         }
     }
+}
+
+#[test]
+fn reports_what_xherd_needs() {
+    const OLD_TMUX: &str = "is too old: xherd needs tmux 3.3";
+    const UNKNOWN: &str = "could not tell the tmux version";
+    for (says, message) in [
+        ("tmux 3.3", None),
+        ("tmux 3.5a", None),
+        ("tmux next-3.4", None),
+        ("tmux 4.0", None),
+        ("tmux 3.2a", Some(OLD_TMUX)),
+        ("tmux 2.9", Some(OLD_TMUX)),
+        ("tmux master", Some(UNKNOWN)),
+        ("tmux 3", Some(UNKNOWN)),
+        ("", Some(UNKNOWN)),
+    ] {
+        let e = setup();
+        tmux(&e, says);
+        let o = install(&e, &[]);
+        assert_installed(&e, &o, &default_dir(&e));
+        match message {
+            Some(m) => assert!(o.stderr.contains(m), "{says}: {}", o.stderr),
+            None => assert!(!o.stderr.contains("needs"), "{says}: {}", o.stderr),
+        }
+    }
+    let e = setup();
+    for t in ["git", "tmux"] {
+        std::fs::remove_file(e.bin.join(t)).unwrap();
+    }
+    let o = install(&e, &[]);
+    assert_installed(&e, &o, &default_dir(&e));
+    assert!(o.stderr.contains("git is not installed"), "{}", o.stderr);
+    assert!(o.stderr.contains("tmux is not installed"), "{}", o.stderr);
+}
+
+#[test]
+fn says_what_to_type_next() {
+    // A first install, the directory not on PATH: the full path.
+    let e = setup();
+    let o = install(&e, &[]);
+    let full = format!("\"{}/xherd\"", default_dir(&e).display());
+    assert!(o.stderr.contains("is not on your PATH"), "{}", o.stderr);
+    assert!(o.stderr.contains(&format!("start it with: {full} daemon")));
+    assert!(o.stderr.contains("http://127.0.0.1:4740/"));
+    assert!(!o.stderr.contains("daemon restart"));
+
+    // A replacement, the directory on PATH (with a trailing slash too).
+    for slash in ["", "/"] {
+        let e = setup();
+        older(&e);
+        let path = format!("{}{slash}:{}", default_dir(&e).display(), e.bin.display());
+        let o = install(&e, &[("PATH", &path)]);
+        assert_installed(&e, &o, &default_dir(&e));
+        assert!(!o.stderr.contains("PATH"), "{}", o.stderr);
+        assert!(o.stderr.contains("restart it: xherd daemon restart"));
+        assert!(!o.stderr.contains("start it with"));
+    }
+
+    // Another xherd first on PATH: named, and never run.
+    let e = setup();
+    let mark = e.base.join("other-ran");
+    fake_tool(&e.bin, "xherd", &format!(": >'{}'", mark.display()));
+    let path = format!("{}:{}", e.bin.display(), default_dir(&e).display());
+    let o = install(&e, &[("PATH", &path)]);
+    assert_installed(&e, &o, &default_dir(&e));
+    let other = e.bin.join("xherd");
+    assert!(
+        o.stderr
+            .contains(&format!("comes first on your PATH: {}", other.display())),
+        "{}",
+        o.stderr
+    );
+    let full = format!("\"{}/xherd\"", default_dir(&e).display());
+    assert!(o.stderr.contains(&format!("start it with: {full} daemon")));
+    assert!(!mark.exists());
 }
