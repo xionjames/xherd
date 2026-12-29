@@ -164,6 +164,8 @@ pub enum Resolution {
     InTerminal,
     TimedOut,
     Lost,
+    /// The job's session ended first: the hook got no decision.
+    SessionEnded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

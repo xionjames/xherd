@@ -1462,6 +1462,9 @@ impl Actor {
 
     /// Persist and publish; tell the supervisor when the status moved.
     async fn commit(&mut self, before: Status) {
+        if !self.job.status.is_live() {
+            self.end_cards();
+        }
         self.job.note_stage();
         if !self.job.status.is_live() {
             self.job.pause_requested_at = None;
@@ -1552,6 +1555,7 @@ impl Actor {
         if let Err(e) = self.env.driver.stop(&self.ctx()).await {
             tracing::warn!(agent = %self.job.name, error = %e, "stopping session failed");
         }
+        self.end_cards();
         self.revoke_tokens().await;
         self.delivery = None;
     }
@@ -2081,7 +2085,8 @@ impl Actor {
             };
             let at = self.job.waiting.iter().position(|w| w.id == *id);
             match state {
-                Resolution::Waiting if at.is_none() => {
+                // A late transcript read must not bring a card back.
+                Resolution::Waiting if at.is_none() && self.job.status.is_live() => {
                     self.job.waiting.push(Waiting {
                         id: id.clone(),
                         kind: WaitKind::Question,
@@ -4484,35 +4489,10 @@ impl Actor {
     /// `waiting` and its chat event is resolved. With none left, the job stays
     /// blocked until the next hook shows the runtime moved on.
     async fn end_permission(&mut self, pid: &str, state: xherd_core::chat::Resolution) {
-        use xherd_core::chat::ChatBody;
         use xherd_core::job::WaitKind;
-        let Some(i) = self
-            .job
-            .waiting
-            .iter()
-            .position(|w| w.id == pid && w.kind == WaitKind::Permission)
-        else {
-            return;
-        };
         let before = self.job.status;
-        let w = self.job.waiting.remove(i);
-        if let Some(reply) = self.permission_replies.remove(pid) {
-            let _ = reply.send(None);
-        }
-        if let Some(session) = self.chat.as_ref().map(|f| f.session.clone()) {
-            self.chat_emit(
-                &session,
-                vec![(
-                    ChatBody::Permission {
-                        id: w.id,
-                        tool: w.tool.unwrap_or_default(),
-                        summary: w.summary,
-                        options: w.options,
-                        state,
-                    },
-                    None,
-                )],
-            );
+        if !self.close_permission(pid, state) {
+            return;
         }
         let by_permission = self
             .job
@@ -4533,6 +4513,58 @@ impl Actor {
             });
         }
         self.commit(before).await;
+    }
+
+    /// Takes the card off `waiting`, gives its hook no decision and resolves
+    /// its chat event, without saving the job. False when it was not waiting.
+    fn close_permission(&mut self, pid: &str, state: xherd_core::chat::Resolution) -> bool {
+        use xherd_core::chat::ChatBody;
+        use xherd_core::job::WaitKind;
+        let Some(i) = self
+            .job
+            .waiting
+            .iter()
+            .position(|w| w.id == pid && w.kind == WaitKind::Permission)
+        else {
+            return false;
+        };
+        let w = self.job.waiting.remove(i);
+        if let Some(reply) = self.permission_replies.remove(pid) {
+            let _ = reply.send(None);
+        }
+        if let Some(session) = self.chat.as_ref().map(|f| f.session.clone()) {
+            self.chat_emit(
+                &session,
+                vec![(
+                    ChatBody::Permission {
+                        id: w.id,
+                        tool: w.tool.unwrap_or_default(),
+                        summary: w.summary,
+                        options: w.options,
+                        state,
+                    },
+                    None,
+                )],
+            );
+        }
+        true
+    }
+
+    /// The session is over or replaced: its permission requests end with no
+    /// decision and its cards, questions too, leave `waiting`. The caller saves.
+    fn end_cards(&mut self) {
+        use xherd_core::job::WaitKind;
+        let ids: Vec<String> = self
+            .job
+            .waiting
+            .iter()
+            .filter(|w| w.kind == WaitKind::Permission)
+            .map(|w| w.id.clone())
+            .collect();
+        for id in ids {
+            self.close_permission(&id, xherd_core::chat::Resolution::SessionEnded);
+        }
+        self.job.waiting.retain(|w| w.kind != WaitKind::Question);
     }
 
     /// At the actor's start: the requests still in `waiting` lost their hook
@@ -7182,6 +7214,7 @@ impl Actor {
             .respawn(&self.ctx(), &self.session_argv(argv).await)
             .await
             .map_err(|e| refuse("driver", e.0))?;
+        self.end_cards();
         self.delivery = None;
         self.job.session = None;
         self.job.session_since = Some(self.now());
@@ -7724,6 +7757,8 @@ impl Actor {
             TickKind::SessionCheck { alive, recover } => {
                 // A job being set up has no session yet.
                 if self.job.status.is_live() && !alive && !self.setting_up() {
+                    // Here, not only in `commit`: an auto-resume keeps the job live.
+                    self.end_cards();
                     self.revoke_tokens().await;
                     self.delivery = None;
                     // Waiting at a gate you can approve: park, which is what

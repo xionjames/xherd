@@ -266,6 +266,57 @@ fn states(t: &T, pid: &str) -> Vec<Resolution> {
         .collect()
 }
 
+/// The request got no decision and its card is gone, ended with the session.
+async fn assert_session_ended(t: &T, hook: tokio::task::JoinHandle<Option<PermOption>>, pid: &str) {
+    assert_eq!(hook.await.unwrap(), None);
+    cards(t, 0).await;
+    assert_eq!(
+        states(t, pid),
+        vec![Resolution::Waiting, Resolution::SessionEnded]
+    );
+    let e = answer(t, pid, PermOption::Allow).await.unwrap_err();
+    assert_eq!(e.code, "already_answered");
+}
+
+/// A running job with one waiting request whose chat log is followed.
+async fn waiting_request() -> (T, tokio::task::JoinHandle<Option<PermOption>>, Vec<String>) {
+    let t = running().await;
+    t.d.sup.tick(TickKind::ScreenScan);
+    let hook = request(&t, "Bash", false);
+    let ids = cards(&t, 1).await;
+    (t, hook, ids)
+}
+
+#[tokio::test]
+async fn a_pause_ends_the_request_with_no_decision() {
+    let (t, hook, ids) = waiting_request().await;
+    t.d.action("SC-1", UserAction::PauseNow).await.unwrap();
+    assert_session_ended(&t, hook, &ids[0]).await;
+}
+
+#[tokio::test]
+async fn a_cancel_ends_the_request_with_no_decision() {
+    let (t, hook, ids) = waiting_request().await;
+    t.d.action(
+        "SC-1",
+        UserAction::Cancel {
+            remove_worktree: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_session_ended(&t, hook, &ids[0]).await;
+}
+
+#[tokio::test]
+async fn a_lost_session_ends_the_request_also_when_it_is_resumed() {
+    let (t, hook, ids) = waiting_request().await;
+    // The session is not among the live ones: it is lost and resumed at once.
+    t.d.sup.reconcile(Vec::new(), false);
+    assert_session_ended(&t, hook, &ids[0]).await;
+    assert!(job(&t).await.status.is_live());
+}
+
 #[tokio::test]
 async fn a_timed_out_request_gets_none_and_the_job_stays_blocked_until_a_hook() {
     let t = running_waiting(1).await;

@@ -411,6 +411,19 @@ async fn a_question_card_does_not_outlive_the_job() {
 }
 
 #[tokio::test]
+async fn a_late_transcript_line_opens_no_card_for_an_ended_job() {
+    let t = running().await;
+    append(&t.transcript, &ask("q1", store_question()));
+    cards(&t, 1).await;
+    t.d.action("SC-1", UserAction::PauseNow).await.unwrap();
+    assert!(job(&t).await.waiting.is_empty());
+    // Read during the settle period: logged, but no card.
+    append(&t.transcript, &ask("q2", store_question()));
+    states_len(&t, "q2", 1).await;
+    assert!(job(&t).await.waiting.is_empty());
+}
+
+#[tokio::test]
 async fn a_stopped_job_carries_the_choices_of_its_question() {
     let t = running().await;
     let said = "Which store?\n\nA) SQLite\nB) Memory";
