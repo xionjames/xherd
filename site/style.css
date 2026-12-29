@@ -51,3 +51,12 @@ h3 { margin: 24px 0 12px; }
 .flows strong { color: var(--ink); margin-right: 8px; }
 .flows .path { display: block; font: 13px/1.8 ui-monospace, 'SF Mono', Menlo, monospace; margin-top: 4px; }
 .tag { display: inline-block; font-size: 13px; border: 1px solid var(--line); border-radius: 999px; padding: 0 9px; margin-left: 6px; font-weight: 400; color: var(--ink-2); }
+@media (max-width: 600px) {
+  /* The name on its own row and the links on the next; the tabs scroll sideways. */
+  nav { gap: 14px 12px; }
+  nav .brand { flex-basis: 100%; }
+  nav a:not(.brand) { font-size: 14px; gap: 5px; }
+  nav svg.i { width: 16px; height: 16px; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .tabs button { flex: none; }
+}
