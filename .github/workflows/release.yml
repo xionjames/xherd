@@ -5,6 +5,7 @@
 # - the image ghcr.io/<owner>/<repo> for amd64 + arm64, tagged X.Y.Z, X.Y, X and latest
 #   (no X for 0.x: those are development versions);
 # - compose.yaml (deploy/compose/compose.release.yaml) for running the image;
+# - install.sh (deploy/install/install.sh) with the tag's version written in;
 # - the Homebrew formula in xionjames/homebrew-tap (deploy/homebrew/formula.sh), pushed with
 #   the secret HOMEBREW_TAP_TOKEN; not for prereleases.
 # A tag with a suffix (`v0.2.0-rc.1`) is a prerelease: no X.Y, X or latest.
@@ -248,6 +249,11 @@ jobs:
           merge-multiple: true
       - name: Compose file for the published image
         run: cp deploy/compose/compose.release.yaml dist/compose.yaml
+      - name: Install script for this release
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          sed "s/^version='@VERSION@'\$/version='$version'/" deploy/install/install.sh > dist/install.sh
+          grep -qxF "version='$version'" dist/install.sh
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

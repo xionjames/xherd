@@ -44,7 +44,7 @@ Cons:
 
 ## Versions
 
-Releases are listed at <https://github.com/xionjames/xherd/releases>. Each one publishes the image `ghcr.io/xionjames/xherd` (amd64 and arm64, tagged `latest`, `X.Y` and `X.Y.Z`), the Linux binaries (`.tar.gz`, `.deb`, `.rpm`) and the macOS binaries (`.tar.gz`, Apple silicon and Intel), each with a `.sha256` file. Stable releases are also in the Homebrew tap `xionjames/tap`.
+Releases are listed at <https://github.com/xionjames/xherd/releases>. Each one publishes the image `ghcr.io/xionjames/xherd` (amd64 and arm64, tagged `latest`, `X.Y` and `X.Y.Z`), the Linux binaries (`.tar.gz`, `.deb`, `.rpm`) and the macOS binaries (`.tar.gz`, Apple silicon and Intel), each with a `.sha256` file, and the install script `install.sh`. Stable releases are also in the Homebrew tap `xionjames/tap`.
 
 ## Run with Docker
 
@@ -101,6 +101,33 @@ and resume them. Your configuration, logins, toolchains and jobs live in the vol
 
 ## Run natively
 
+### Install script (macOS, Linux)
+
+```sh
+curl -fsSL https://github.com/xionjames/xherd/releases/latest/download/install.sh | sh
+```
+
+To read it before it runs:
+
+```sh
+curl -fLO https://github.com/xionjames/xherd/releases/latest/download/install.sh
+less install.sh
+sh install.sh
+```
+
+It downloads the archive of its release for your system (x86_64 or arm64), checks its sha256 (see [what that proves](security.md#what-it-does-not-do)) and puts `xherd` in `~/.local/bin`, replacing an older copy there. It never asks for root and edits no shell startup file. It installs neither `git` nor `tmux` ≥ 3.3: it says when one is missing or too old, and when `~/.local/bin` is not on your `PATH` or another `xherd` comes first on it.
+
+Two variables change what it does. With the pipe, set them on the `sh` side:
+
+- `XHERD_INSTALL_DIR`: another directory, one you can write to.
+- `XHERD_INSTALL_VERSION`: another release, for example `0.9.0`. An older xherd may not open data that a newer one has migrated.
+
+```sh
+curl -fsSL https://github.com/xionjames/xherd/releases/latest/download/install.sh | XHERD_INSTALL_DIR="$HOME/bin" sh
+```
+
+The script starts nothing: see [You also need](#you-also-need) and start the daemon. To update, run it again (with the same `XHERD_INSTALL_DIR`, if you set one), then run `xherd daemon restart` if the daemon is running; jobs keep running.
+
 ### macOS
 
 ```sh
@@ -130,7 +157,9 @@ tar -xzf xherd-<version>-x86_64-unknown-linux-musl.tar.gz \
 
 (arm64: `arm64` / `aarch64` in the names.) The binary is static and has the web UI built in. The packages pull in `git` and `tmux`; with the tarball, install them yourself (`tmux` ≥ 3.3).
 
-You also need:
+### You also need
+
+However you installed it:
 
 - A runtime: **Claude Code** logged in (`claude`, then `/login`, once), or opencode, or Codex (`codex login`), or Pi (`pi`, then `/login`).
 - **`gh`** (GitHub) or **`glab`** (GitLab) for pull requests, logged in. Settings → Git access can also hold a token per host.
@@ -146,7 +175,7 @@ Open <http://127.0.0.1:4740/>.
 
 Data lives in `XHERD_HOME`, else `$XDG_DATA_HOME/xherd`, else `~/.local/share/xherd` (`config.json` there holds the port and the token the CLI uses). Worktrees go to `<workspace>/worktrees/<repo>/<job>`; the workspace is `config.workspace`, else `$XHERD_WORKSPACE`, else `~/xherd`.
 
-To update, install the newer package (macOS with Homebrew: `brew upgrade xherd`) and restart `xherd daemon`. The restart brings the commands and the live jobs' hook files up to date; no `xherd install` is needed. If you edited a command file, xherd keeps your version and Setup asks what to do (see [Setup checks](guide.md#welcome-plugins-and-git-access)).
+To update, install the newer package (macOS with Homebrew: `brew upgrade xherd`; with the install script, run it again) and restart `xherd daemon`. The restart brings the commands and the live jobs' hook files up to date; no `xherd install` is needed. If you edited a command file, xherd keeps your version and Setup asks what to do (see [Setup checks](guide.md#welcome-plugins-and-git-access)).
 
 ## First run
 
