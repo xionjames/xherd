@@ -1,7 +1,6 @@
-// Turns the feature lists into tabs. Without JavaScript they stay as headed lists.
-(() => {
-  const list = document.querySelector('[role="tablist"]');
-  if (!list) return;
+// Turns the features and the install options into tabs. Without JavaScript they
+// stay as headed blocks, one after another.
+for (const list of document.querySelectorAll('[role="tablist"]')) {
   const tabs = [...list.querySelectorAll('[role="tab"]')];
   const select = (tab) => {
     for (const t of tabs) {
@@ -28,4 +27,4 @@
   document.documentElement.classList.add('js');
   list.hidden = false;
   select(tabs[0]);
-})();
+}
