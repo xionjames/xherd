@@ -84,7 +84,8 @@ flows:
       - { id: pr, role: pr, class: human-only }
   # A small change (a typo, a version bump, a short refactor): no spec, design,
   # tasks or review documents. One commit gate, then the feature flow's ship
-  # and PR rounds. A job that turns out larger can be promoted to `feature`.
+  # and PR rounds. A job that turns out larger can be promoted to `plan` or
+  # `feature`.
   quick:
     description: "A small, local change (a typo, a version bump, a short refactor) with one obvious approach: one commit, no spec or review documents."
     start: "{prefix}quick {key} {prompt}"

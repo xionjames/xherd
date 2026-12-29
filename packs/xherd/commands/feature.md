@@ -16,8 +16,10 @@ Read the xherd rules in `{{path:rules}}` first and follow them.
    description given above. When an MCP tool the step needs is missing or
    refused, name it with `xherd ask "The tool mcp__jira__get_issue is missing or refused: how should I continue?"`
    and stop; do not work around it. If `.xherd/spec/ticket.md` already exists (a job
-   promoted from the quick flow, or moved here by triage), read it and keep it, adding only what the
-   tracker has newer; otherwise write it (create the folder if needed).
+   promoted from the quick or plan flow, or moved here by triage), read it and keep it, adding only what the
+   tracker has newer; otherwise write it (create the folder if needed). In a
+   job promoted from the plan flow, `.xherd/spec/plan.md` holds the plan so
+   far: start the spec from it, and say which of its tasks are already done.
 3. Explore the code that the change touches. Do not change any code yet.
    Check the job's actions, as the rules say under Work: `xherd action ls`,
    then register what is missing and fix or remove a wrong one.
