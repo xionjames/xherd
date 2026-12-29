@@ -9,11 +9,18 @@
   import { app } from '../lib/store.svelte';
   import { watchAttention, attentionCount, tabTitle } from '../lib/attention.svelte';
   import { keys } from '../lib/shortcuts.svelte';
+  import { reclaim, watchReclaimable } from '../lib/reclaimable.svelte';
+  import { human } from '../lib/storage';
   let { blocked = false }: { blocked?: boolean } = $props();
   const failing = $derived(failingRequired().length);
   const attn = $derived(attentionCount());
   $effect(() => { if (!blocked) watchAttention(); });
   $effect(() => { document.title = tabTitle(attn); });
+  // Waits for the state: before it, a paired device is not yet known to be one.
+  const owner = $derived(!!app.state && !blocked && !app.device);
+  $effect(() => { if (owner) return watchReclaimable(); });
+  const freeable = $derived(owner && reclaim.size?.bytes ? reclaim.size : null);
+  const freeLabel = $derived(freeable ? `${freeable.partial ? 'At least ' : ''}${human(freeable.bytes)} of storage can be deleted` : '');
   const onInbox = $derived(route.path === '/inbox');
   const onTeam = $derived(['/agents', '/flows', '/skills'].some((p) => route.path === p || route.path.startsWith(`${p}/`)));
 </script>
@@ -44,6 +51,8 @@
   {#if !blocked && !app.device}<JumpBox />{/if}
   {#if !blocked}<Bell />{/if}
   <button class="bb hide-sm" aria-label="Keyboard shortcuts (?)" title="Keyboard shortcuts (?)" onclick={() => (keys.overlay = true)}><Icon name="keyboard" /></button>
+  {#if freeable}<a class="bb disk" href={href('/settings', { tab: 'storage' })} aria-label={freeLabel} title={freeLabel}>
+    <Icon name="disk" /><span class="num hide-sm">{human(freeable.bytes)}</span></a>{/if}
   <ThemeButton />
   {#if !app.device}<a class="bb" class:on={route.path === '/settings'} href={href('/settings')} aria-label="Settings"
      aria-current={route.path === '/settings' ? 'page' : undefined}><Icon name="settings" /></a>{/if}

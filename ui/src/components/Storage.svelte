@@ -5,7 +5,8 @@
   import { get, post } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
   import { ago } from '../lib/format';
-  import { oldJobs, splitUnsaved, sum, totals } from '../lib/storage';
+  import { noteReport } from '../lib/reclaimable.svelte';
+  import { human, oldJobs, splitUnsaved, sum, totals } from '../lib/storage';
   import type { CleanupRun, JobUse, Size, StorageReport } from '../lib/types';
   import Panel from './Panel.svelte';
   import Dialog from './Dialog.svelte';
@@ -22,12 +23,6 @@
   let run = $state<CleanupRun | null>(null);
   let shownRun = $state(0);
 
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  function human(n: number): string {
-    let i = 0;
-    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-    return `${i === 0 ? n : n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
-  }
   const size = (s: Size) => (s.partial ? `at least ${human(s.bytes)}` : human(s.bytes));
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
@@ -61,6 +56,7 @@
     loading = true;
     try {
       report = await get<StorageReport>('/storage');
+      noteReport(report);
       if (report.cleanup) {
         run = report.cleanup;
         if (run.finishedAt == null) { shownRun = run.startedAt; poll(); }
