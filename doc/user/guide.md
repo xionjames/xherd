@@ -214,7 +214,7 @@ While such files exist, **Mark done**, **Finish locally** and approving a ship o
 | Ticket | The ticket and its comments, read from the tracker, and posting a summary (below) |
 | Pull request | State, checks (with links to the runs), conflicts, reviewers, and the PR comment round |
 | Shared memory | A proposed update of the repository's `AGENTS.md` (below) |
-| Activity | The job's event log |
+| Activity | The job's event log. It records each permission request and question when it arrives, when you answer it, and when it ends without an answer; on a phone only these entries show their detail |
 
 ## Actions
 
