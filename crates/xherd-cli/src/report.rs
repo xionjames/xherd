@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use xherd_core::paths::Paths;
 use xherd_core::report::{Report, ReportEvent};
+use xherd_plugin::runtime::PERMISSION_HOOK_TIMEOUT_SEC;
 
 pub const DEFAULT_URL: &str = "http://127.0.0.1:4740";
 const STDIN_LIMIT: u64 = 1024 * 1024;
@@ -140,7 +141,8 @@ pub fn permission_request() {
     let agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_millis(300)))
-        .timeout_global(Some(Duration::from_secs(3630)))
+        // Below the hook's own timeout (#391), so the CLI is never killed.
+        .timeout_global(Some(Duration::from_secs(PERMISSION_HOOK_TIMEOUT_SEC - 60)))
         .build()
         .new_agent();
     let Ok(resp) = agent

@@ -676,7 +676,8 @@ pub struct ActorSettings {
     /// (`maxActionsPerJob`).
     pub job_actions: bool,
     pub max_actions_per_job: usize,
-    /// Longest a permission request waits for an answer (`permissionWaitSec`, R19).
+    /// Longest a permission request waits for an answer (`permissionWaitSec`,
+    /// R19); zero means no limit.
     pub permission_wait: Duration,
     /// Host names a local proxy serves xherd under (`trustedHosts`, #230);
     /// only values `normalize_host` accepts.
@@ -899,7 +900,7 @@ impl Default for ActorSettings {
             suggest_agents: true,
             job_actions: true,
             max_actions_per_job: 12,
-            permission_wait: Duration::from_secs(900),
+            permission_wait: Duration::ZERO,
             trusted_hosts: Vec::new(),
             limit_fallback: Default::default(),
             limit_retry_minutes: 30,
@@ -4517,15 +4518,18 @@ impl Actor {
         let card = Some(("pid", id.as_str()));
         self.log_card("permission.asked", card, &req.tool, &summary, None)
             .await;
-        let (tx, generation) = (self.tx.clone(), self.job.generation);
-        let (pid, wait) = (id.clone(), self.env.settings.get().permission_wait);
-        tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
-            let _ = tx.send(Msg::WorkDone {
-                generation,
-                result: WorkResult::PermissionTimeout { pid },
+        let wait = self.env.settings.get().permission_wait;
+        if !wait.is_zero() {
+            let (tx, generation) = (self.tx.clone(), self.job.generation);
+            let pid = id.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                let _ = tx.send(Msg::WorkDone {
+                    generation,
+                    result: WorkResult::PermissionTimeout { pid },
+                });
             });
-        });
+        }
         self.job.fire(Trigger::Blocked, self.now());
         if self.job.status == Status::Blocked {
             self.job.screen_blocked = false;

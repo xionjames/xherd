@@ -268,7 +268,7 @@ A job that waits on a question written as text has `Job.choices` (omitted when e
 | Method and path | Does |
 |---|---|
 | `POST /hooks` | A runtime hook or `xherd report` (scope `hooks`). Reports carry a sequence number; an older one is ignored |
-| `POST /hooks/permission` | The runtime's blocking permission hook, called by `xherd permission-request` (scope `hooks`; body `{jobId, sessionId, toolName, toolInput, suggestions, agentId?}`, `agentId` naming the sub-agent that asks). It is held until the user answers and replies `{answer: "allow"\|"allow-always"\|"deny"\|null}`; `null` means xherd does not decide and the runtime asks in the terminal (also after `permissionWaitSec`, and once the request was answered there: the tool report of the same call, or a stop with no background task, ends it) |
+| `POST /hooks/permission` | The runtime's blocking permission hook, called by `xherd permission-request` (scope `hooks`; body `{jobId, sessionId, toolName, toolInput, suggestions, agentId?}`, `agentId` naming the sub-agent that asks). It is held until the user answers and replies `{answer: "allow"\|"allow-always"\|"deny"\|null}`; `null` means xherd does not decide and the runtime asks in the terminal (also after a `permissionWaitSec` limit, when the session ends, and once the request was answered there: the tool report of the same call, or a stop with no background task, ends it) |
 | `POST /xap` | An XAP call (scope `xap`). See [XAP](xap.md) |
 
 ### Job port proxy (container only)

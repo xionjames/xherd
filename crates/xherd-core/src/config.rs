@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::paths::write_atomic;
 
-pub const CONFIG_SCHEMA_VERSION: u32 = 5;
+pub const CONFIG_SCHEMA_VERSION: u32 = 6;
 
 /// The runtime of agents created before they named one, and the default
 /// `defaultRuntime`.
@@ -177,7 +177,7 @@ pub struct Config {
     /// How the job page opens (#202, R13). Live.
     pub ui: UiSettings,
     /// Seconds a permission request waits for an answer before the runtime's
-    /// own prompt takes over (#202, R19); 30–3600. Live.
+    /// own prompt takes over (#202, R19; #391): 0 (no limit) or 30–3600. Live.
     pub permission_wait_sec: u64,
     /// Git access per host (R-685). Tokens live in `secrets.json` under `git`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -227,7 +227,7 @@ impl Default for Config {
             upload_max_job_bytes: 250 * 1024 * 1024,
             upload_max_files: 200,
             ui: UiSettings::default(),
-            permission_wait_sec: 900,
+            permission_wait_sec: 0,
             max_session_minutes: 0,
             pr_poll_minutes: 5,
             max_review_loops: 3,
@@ -379,7 +379,16 @@ const MIGRATIONS: &[Migration] = &[
     open_in_commands_to_links,
     agent_keys_to_job_keys,
     job_view_terminal_for_old_files,
+    permission_wait_unlimited,
 ];
+
+/// 5 → 6 (#391): the old default of 900 s was written into every saved file,
+/// so it becomes 0 (no limit) once; any other value is the user's.
+fn permission_wait_unlimited(m: &mut Map<String, Value>) {
+    if m.get("permissionWaitSec").and_then(Value::as_u64) == Some(900) {
+        m.insert("permissionWaitSec".into(), 0.into());
+    }
+}
 
 /// 4 → 5 (#202, R13): a config from before the chat view keeps the Terminal;
 /// only files created by this version default to `chat`.
@@ -1035,7 +1044,7 @@ mod tests {
         assert!(v["openIn"].get("commands").is_none());
         assert_eq!(
             (v["schemaVersion"].as_u64(), v["futureThing"].as_u64()),
-            (Some(5), Some(1))
+            (Some(6), Some(1))
         );
     }
 
@@ -1090,7 +1099,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("config.json");
         let (c, _) = Config::load(&f).unwrap();
-        assert_eq!((c.ui.job_view, c.permission_wait_sec), (JobView::Chat, 900));
+        assert_eq!((c.ui.job_view, c.permission_wait_sec), (JobView::Chat, 0));
         std::fs::write(&f, r#"{"schemaVersion": 4, "port": 5000}"#).unwrap();
         let (c, migrated) = Config::load(&f).unwrap();
         assert!(migrated);
@@ -1115,6 +1124,21 @@ mod tests {
         );
         let v = serde_json::to_value(&saved).unwrap();
         assert_eq!(v["ui"]["jobView"], "chat");
+    }
+
+    /// #391 R1, R3: no limit by default; a saved 900 becomes 0 once, another
+    /// value is kept, and a 900 set after the upgrade stays.
+    #[test]
+    fn the_old_permission_wait_default_becomes_no_limit_once() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("config.json");
+        for (found, saved, want) in [(5, 900, 0), (5, 60, 60), (6, 900, 900)] {
+            let file = format!(r#"{{"schemaVersion": {found}, "permissionWaitSec": {saved}}}"#);
+            std::fs::write(&f, file).unwrap();
+            let (c, _) = Config::load(&f).unwrap();
+            assert_eq!(c.permission_wait_sec, want, "{found} {saved}");
+        }
+        assert_eq!(Config::default().permission_wait_sec, 0);
     }
 
     /// R30: defaults, camelCase keys, and both keys are live.

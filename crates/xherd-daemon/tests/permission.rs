@@ -55,10 +55,11 @@ async fn wait_status(d: &Daemon, who: &str, want: Status) {
 
 /// A running job with session `s1`, whose transcript is in a temp folder.
 async fn running() -> T {
-    running_waiting(900).await
+    running_waiting(0).await
 }
 
-/// The same, with `permissionWaitSec` set (below the setting's own minimum).
+/// The same, with `permissionWaitSec` set (below the setting's own minimum;
+/// 0 is no limit).
 async fn running_waiting(wait_sec: u64) -> T {
     running_config(xherd_core::config::Config {
         permission_wait_sec: wait_sec,
@@ -380,6 +381,20 @@ async fn a_timed_out_request_gets_none_and_the_job_stays_blocked_until_a_hook() 
     t.d.report(report(&t.job, "r2", ReportEvent::PostToolUse, 2, json!({})))
         .await;
     assert_eq!(job(&t).await.status, Status::Running);
+}
+
+/// #391 R1, R2: with no limit no timer ends the request, and a late answer
+/// still reaches the hook.
+#[tokio::test]
+async fn a_request_with_no_limit_is_answered_late() {
+    let t = running().await;
+    let hook = request(&t, "Bash", false);
+    let pid = cards(&t, 1).await.remove(0);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(cards(&t, 1).await, std::slice::from_ref(&pid));
+    assert!(!hook.is_finished());
+    answer(&t, &pid, PermOption::Allow).await.unwrap();
+    assert_eq!(hook.await.unwrap(), Some(PermOption::Allow));
 }
 
 #[tokio::test]
