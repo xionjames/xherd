@@ -1,4 +1,5 @@
-//! Reading a job from the terminal (issue #379): `xherd show`.
+//! Reading and answering a job from the terminal (issue #379): `xherd show`,
+//! `allow` and `deny`.
 
 use serde_json::{Value, json};
 
@@ -128,6 +129,73 @@ pub fn show(c: &Client, job: &str, json: bool) -> i32 {
         print!("{}", render(j, error.as_deref(), &documents, &cards));
     }
     code
+}
+
+/// Whether this runs inside a job, where only the user's commands that answer
+/// it are refused (R9). A guard of the CLI, not a security boundary.
+pub fn in_job() -> bool {
+    std::env::var("XHERD_ENV").is_ok_and(|v| v == "1")
+        || std::env::var_os("XHERD_JOB_TOKEN").is_some_and(|v| !v.is_empty())
+}
+
+/// `xherd allow <job> <id>` and `xherd deny <job> [<id>]` (R5–R8): answers a
+/// waiting permission request and prints it. Exit 0, or 2 when refused.
+pub fn answer(c: &Client, job: &str, id: Option<&str>, answer: &str) -> i32 {
+    let (verb, done) = match answer {
+        "allow" => ("allow", "allowed"),
+        "allow-always" => ("allow", "allowed (always)"),
+        _ => ("deny", "denied"),
+    };
+    match send_answer(c, job, id, answer) {
+        Ok(request) => {
+            println!("{done} {request}");
+            0
+        }
+        Err(e) => {
+            eprintln!("xherd {verb}: {}", clean(&e));
+            2
+        }
+    }
+}
+
+/// Posts the answer and returns the line naming the request. An id that does
+/// not wait is still posted: the daemon says why it is refused.
+fn send_answer(c: &Client, job: &str, id: Option<&str>, answer: &str) -> Result<String, String> {
+    let v = c.call("GET", &format!("/jobs/{job}"), None)?;
+    let requests: Vec<&Value> = list(&v["job"]["waiting"])
+        .filter(|w| w["kind"] == "permission")
+        .collect();
+    let line = |w: &Value| {
+        format!(
+            "{} ({}): {}",
+            inline(&w["id"]),
+            inline(&w["tool"]),
+            inline(&w["summary"])
+        )
+    };
+    let (id, request) = match id {
+        Some(id) => {
+            let card = requests.iter().find(|w| w["id"] == id);
+            (id, card.map_or_else(|| clean(id), |w| line(w)))
+        }
+        None => match requests[..] {
+            [w] => (w["id"].as_str().unwrap_or(""), line(w)),
+            [] => return Err("no permission request is waiting".into()),
+            _ => {
+                let all: Vec<String> = requests.iter().map(|w| line(w)).collect();
+                return Err(format!(
+                    "several requests are waiting, name one:\n{}",
+                    all.join("\n")
+                ));
+            }
+        },
+    };
+    c.call(
+        "POST",
+        &format!("/jobs/{job}/permissions/{id}"),
+        Some(json!({"answer": answer, "from": "cli"})),
+    )?;
+    Ok(request)
 }
 
 /// Why a job in `error` failed: its failed setup step, else the newest

@@ -150,6 +150,16 @@ enum Cmd {
     Ls,
     /// Show what a job waits on: the gate's documents, commit or question, and each waiting card.
     Show { job: String },
+    /// Allow a job's waiting permission request (`xherd show` prints its id and whole input).
+    Allow {
+        job: String,
+        id: String,
+        /// Allow always, when the request offers it.
+        #[arg(long)]
+        always: bool,
+    },
+    /// Deny a job's waiting permission request (the only one, without an id).
+    Deny { job: String, id: Option<String> },
     /// Install a pack's commands for job runtimes (default: xherd, every runtime switched on).
     Install {
         #[arg(long)]
@@ -528,6 +538,14 @@ fn main() -> ExitCode {
         }
     };
     let json = cli.json;
+    let answers = matches!(
+        cli.cmd,
+        Cmd::Approve { .. } | Cmd::Changes { .. } | Cmd::Allow { .. } | Cmd::Deny { .. }
+    );
+    if answers && review::in_job() {
+        eprintln!("only the user may answer a job; run this outside it");
+        return ExitCode::from(2);
+    }
     let code = match cli.cmd {
         Cmd::Daemon { action: None } => run_daemon(),
         Cmd::Daemon {
@@ -563,6 +581,11 @@ fn main() -> ExitCode {
         Cmd::Pair { host } => pair(host),
         Cmd::Ls => ls(),
         Cmd::Show { job } => with_client(|c| review::show(c, &job, json)),
+        Cmd::Allow { job, id, always } => with_client(|c| {
+            let answer = if always { "allow-always" } else { "allow" };
+            review::answer(c, &job, Some(&id), answer)
+        }),
+        Cmd::Deny { job, id } => with_client(|c| review::answer(c, &job, id.as_deref(), "deny")),
         Cmd::Agent(c) => agent::run(c, json),
         Cmd::Provider(c) => provider::run(c, json),
         Cmd::Flow(c) => flow::run(c, json),

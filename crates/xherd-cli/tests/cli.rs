@@ -1472,3 +1472,221 @@ fn show_json_and_refusal() {
     assert_eq!(code, Some(2), "{out}");
     assert!(err.contains("no job nope"), "{err}");
 }
+
+#[test]
+fn answer_is_refused_inside_a_job_before_any_request() {
+    let home = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    for (var, value) in [("XHERD_ENV", "1"), ("XHERD_JOB_TOKEN", "t")] {
+        for argv in [
+            &["approve", "demo"][..],
+            &["changes", "demo", "redo it"],
+            &["allow", "demo", "p1"],
+            &["deny", "demo"],
+            &["job", "allow", "demo", "p1", "--always"],
+        ] {
+            let env = [("XHERD_URL", url.as_str()), (var, value)];
+            let o = xherd(home.path(), home.path(), argv, &env, "");
+            let err = String::from_utf8_lossy(&o.stderr).into_owned();
+            assert_eq!(o.status.code(), Some(2), "{var} {argv:?}: {err}");
+            assert!(err.contains("only the user"), "{var} {argv:?}: {err}");
+            assert!(listener.accept().is_err(), "{var} {argv:?}: a request");
+        }
+    }
+}
+
+/// A daemon with one running job `SC-1`, served over HTTP.
+struct Answering {
+    home: tempfile::TempDir,
+    d: xherd_daemon::Daemon,
+    url: String,
+    job: xherd_core::Job,
+}
+
+impl Answering {
+    async fn start() -> Answering {
+        use xherd_core::report::{Report, ReportEvent};
+        let home = tempfile::tempdir().unwrap();
+        let paths = xherd_core::paths::Paths::at(home.path());
+        paths.ensure().unwrap();
+        let ws = home.path().join("ws");
+        xherd_core::config::Config {
+            workspace: Some(ws.to_string_lossy().into_owned()),
+            ..Default::default()
+        }
+        .save(&paths.config())
+        .unwrap();
+        let mut o = xherd_daemon::Options::new(
+            std::sync::Arc::new(xherd_daemon::FakeDriver::default()),
+            std::sync::Arc::new(xherd_daemon::SystemClock),
+        );
+        o.scheduler = None;
+        // The chat card is logged only for a session with a transcript folder.
+        let projects = home.path().join("projects");
+        std::fs::create_dir_all(projects.join("p")).unwrap();
+        let runtime = o
+            .builtin_plugins
+            .iter_mut()
+            .find(|m| m.name == "claude-code")
+            .unwrap();
+        runtime.data["terminal"]["resume"]["transcripts"] = projects.to_string_lossy().into();
+        let d = xherd_daemon::Daemon::start(paths, o).await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(xherd_api::serve(
+            d.clone(),
+            listener,
+            std::future::pending(),
+        ));
+        let mut job = xherd_core::Job::new("SC-1", 1);
+        job.workdir = Some("/tmp".into());
+        job.launch = Some(vec!["fake-runtime".into()]);
+        let job = d.create_job(job).await.unwrap();
+        let a = Answering { home, d, url, job };
+        a.until(|j| j.status == xherd_core::Status::Running).await;
+        a.d.report(Report {
+            id: "r1".into(),
+            job_id: a.job.id.clone(),
+            event: ReportEvent::SessionStart,
+            payload: serde_json::json!({"session_id": "s1"}),
+            seq: 1,
+            at: 0,
+        })
+        .await;
+        // There is no scheduler: this tick starts following the session's chat.
+        a.d.sup.tick(xherd_daemon::TickKind::ScreenScan);
+        a
+    }
+
+    async fn until(&self, done: impl Fn(&xherd_core::Job) -> bool) -> xherd_core::Job {
+        for _ in 0..400 {
+            let j = self.d.action("SC-1", xherd_daemon::UserAction::Get).await;
+            let j = j.unwrap();
+            if done(&j) {
+                return j;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the job never got there");
+    }
+
+    /// A permission request for `command`, and the id of its card.
+    async fn ask(
+        &self,
+        command: &str,
+        suggestions: bool,
+    ) -> (
+        tokio::task::JoinHandle<Option<xherd_core::chat::PermOption>>,
+        String,
+    ) {
+        let before = self.until(|_| true).await.waiting.len();
+        let (sup, id) = (self.d.sup.clone(), self.job.id.clone());
+        let input = serde_json::json!({"command": command});
+        let hook = tokio::spawn(async move {
+            sup.permission(
+                &id,
+                xherd_daemon::actor::PermRequest {
+                    tool: "Bash".into(),
+                    input,
+                    suggestions,
+                    agent_id: None,
+                },
+            )
+            .await
+        });
+        let j = self.until(|j| j.waiting.len() > before).await;
+        (hook, j.waiting.last().unwrap().id.clone())
+    }
+
+    fn run(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        let env = [("XHERD_URL", self.url.as_str())];
+        let o = xherd(self.home.path(), self.home.path(), args, &env, "");
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn answer_allow_reaches_the_hook_and_is_recorded_as_from_the_cli() {
+    use xherd_core::chat::{AnsweredFrom, ChatBody, PermOption, Resolution};
+    let a = Answering::start().await;
+
+    let (hook, id) = a.ask("rm -rf \u{1b}[2J", false).await;
+    let (code, out, err) = a.run(&["allow", "SC-1", &id, "--always"]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(err.contains("not offered"), "{err}");
+
+    let (code, out, err) = a.run(&["allow", "SC-1", &id]);
+    assert_eq!(code, Some(0), "{err}");
+    for want in [id.as_str(), "Bash", "rm -rf \\u{1b}[2J", "allowed"] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    assert!(!out.contains('\u{1b}'), "{out:?}");
+    assert_eq!(hook.await.unwrap(), Some(PermOption::Allow));
+    let answered = xherd_daemon::chat::ChatLog::new(&a.d.paths, &a.job.id)
+        .replay(0)
+        .into_iter()
+        .any(|e| {
+            matches!(
+                e.body,
+                ChatBody::Permission {
+                    state: Resolution::Answered {
+                        from: AnsweredFrom::Cli,
+                        ..
+                    },
+                    ..
+                }
+            )
+        });
+    assert!(
+        answered,
+        "{:?}",
+        xherd_daemon::chat::ChatLog::new(&a.d.paths, &a.job.id).replay(0)
+    );
+
+    let (code, out, err) = a.run(&["allow", "SC-1", &id]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(err.contains("not waiting"), "{err}");
+
+    let (hook, id) = a.ask("ls", true).await;
+    let (code, out, err) = a.run(&["allow", "SC-1", &id, "--always"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("always"), "{out}");
+    assert_eq!(hook.await.unwrap(), Some(PermOption::AllowAlways));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn answer_deny_picks_the_only_request_and_lists_several() {
+    use xherd_core::chat::PermOption;
+    let a = Answering::start().await;
+
+    let (code, out, err) = a.run(&["deny", "SC-1"]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(err.contains("no permission request"), "{err}");
+
+    let (first, one) = a.ask("cargo build", false).await;
+    let (second, two) = a.ask("cargo test", false).await;
+    let (code, out, err) = a.run(&["deny", "SC-1"]);
+    assert_eq!(code, Some(2), "{out}");
+    for want in [one.as_str(), two.as_str(), "cargo build", "cargo test"] {
+        assert!(err.contains(want), "{want}: {err}");
+    }
+
+    let (code, out, err) = a.run(&["deny", "SC-1", &one]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.contains("denied") && out.contains("cargo build"),
+        "{out}"
+    );
+    assert_eq!(first.await.unwrap(), Some(PermOption::Deny));
+
+    let (code, out, err) = a.run(&["deny", "SC-1"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains(&two) && out.contains("cargo test"), "{out}");
+    assert_eq!(second.await.unwrap(), Some(PermOption::Deny));
+}
