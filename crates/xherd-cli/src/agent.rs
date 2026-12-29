@@ -78,7 +78,7 @@ pub struct Fields {
     /// One line.
     #[arg(long)]
     description: Option<String>,
-    /// Runtime plugin (default for a new agent: claude-code).
+    /// Runtime plugin ("" = the default runtime, also for a new agent).
     #[arg(long)]
     runtime: Option<String>,
     /// Runtime a job uses when `--runtime`'s is switched off ("" clears).
@@ -128,6 +128,20 @@ fn set_text(m: &mut Map<String, Value>, key: &str, v: &str) {
     } else {
         m.insert(key.into(), json!(v));
     }
+}
+
+/// A model belongs to a runtime, so an agent on the default one cannot take
+/// `--model`.
+fn model_has_runtime(def: &Map<String, Value>, f: &Fields) -> Result<(), &'static str> {
+    let runtime = f
+        .runtime
+        .as_deref()
+        .or_else(|| def.get("runtime").and_then(Value::as_str))
+        .unwrap_or("");
+    if f.model.is_some() && runtime.is_empty() {
+        return Err("--model needs --runtime: the default runtime can change");
+    }
+    Ok(())
 }
 
 /// Apply the flags to an agent as the API shows it (pure; `new` starts from
@@ -237,7 +251,10 @@ pub fn table(agents: &[Value]) -> String {
                 a["version"].as_u64().unwrap_or(1)
             ),
             a["status"].as_str().unwrap_or("?").to_string(),
-            a["runtime"].as_str().unwrap_or("?").to_string(),
+            match a["runtime"].as_str() {
+                Some("") => "default".to_string(),
+                r => r.unwrap_or("?").to_string(),
+            },
             a["fallbackRuntime"].as_str().unwrap_or("-").to_string(),
             a["liveJobs"].as_u64().unwrap_or(0).to_string(),
             a["lastJob"].as_str().unwrap_or("-").to_string(),
@@ -317,7 +334,9 @@ pub fn run(cmd: AgentCmd, json: bool) -> i32 {
             };
             let mut def = Map::new();
             def.insert("name".into(), json!(name));
-            def.insert("runtime".into(), json!("claude-code"));
+            if let Err(e) = model_has_runtime(&def, &fields) {
+                return fail("new", e);
+            }
             apply(&mut def, &fields, ins);
             saved(
                 "new",
@@ -335,6 +354,9 @@ pub fn run(cmd: AgentCmd, json: bool) -> i32 {
                 Ok(_) => return fail("edit", "unexpected answer"),
                 Err(e) => return fail("edit", e),
             };
+            if let Err(e) = model_has_runtime(&def, &fields) {
+                return fail("edit", e);
+            }
             apply(&mut def, &fields, ins);
             saved(
                 "edit",
@@ -694,6 +716,18 @@ mod tests {
         assert_eq!(saved["instructions"], json!("x"));
         apply(&mut saved, &fields(&[]), Some(String::new()));
         assert!(!saved.contains_key("instructions"));
+    }
+
+    #[test]
+    fn a_model_needs_a_runtime() {
+        let model = fields(&["--model", "opus"]);
+        let mut d = Map::new();
+        assert!(model_has_runtime(&d, &model).is_err());
+        assert!(model_has_runtime(&d, &fields(&[])).is_ok());
+        let both = fields(&["--model", "gpt", "--runtime", "codex"]);
+        assert!(model_has_runtime(&d, &both).is_ok());
+        d.insert("runtime".into(), json!("claude-code"));
+        assert!(model_has_runtime(&d, &model).is_ok());
     }
 
     #[test]

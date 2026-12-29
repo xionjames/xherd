@@ -436,6 +436,42 @@ mod job {
     }
 
     #[tokio::test]
+    async fn an_acp_job_runs_without_the_built_in_agents_and_refuses_the_users() {
+        let j = setup().await;
+        let mut def: xherd_core::agent_def::AgentDef = serde_json::from_value(serde_json::json!({
+            "id": "b1", "name": "xherd-helper", "source": "xherd"
+        }))
+        .unwrap();
+        j.d.store.put_agent_def(&def).await.unwrap();
+        let row = |agent: &str| {
+            vec![xherd_core::resolve::Assignment {
+                stage: "triage".into(),
+                agent_id: agent.into(),
+                human: false,
+            }]
+        };
+        j.d.set_assignments("xherd", "auto", row("b1"))
+            .await
+            .unwrap();
+        let mut r = req(&j, "acp-4", "opencode", Some(Kind::Acp));
+        r.flow = Some("auto".into());
+        let a = j.d.new_job(r).await.unwrap();
+        assert!(a.agents.is_empty() && a.stage_agents.is_empty());
+        assert_eq!(a.current_agent, None);
+
+        def.id = "u1".into();
+        def.name = "mine".into();
+        def.source = None;
+        j.d.store.put_agent_def(&def).await.unwrap();
+        j.d.set_assignments("xherd", "auto", row("u1"))
+            .await
+            .unwrap();
+        let mut r = req(&j, "acp-5", "opencode", Some(Kind::Acp));
+        r.flow = Some("auto".into());
+        assert_eq!(j.d.new_job(r).await.unwrap_err().code, "acp_unsupported");
+    }
+
+    #[tokio::test]
     async fn an_acp_turn_that_ends_with_choices_waits_for_an_answer() {
         let j = setup_with(
             "FAKE_ACP_TEXT",

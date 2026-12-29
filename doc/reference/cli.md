@@ -97,7 +97,7 @@ A saved agent is a named, versioned setup (runtime, model, autonomy, tool permis
 |---|---|
 | `xherd agent ls` | Agents with their status, runtime, fallback runtime, live jobs and last job |
 | `xherd agent show <agent>` | Every setting of one agent |
-| `xherd agent new <name> [flags]` | Save an agent. Default runtime `claude-code` |
+| `xherd agent new <name> [flags]` | Save an agent. Without `--runtime` it uses the default runtime (the repo profile's, else the `defaultRuntime` setting) |
 | `xherd agent edit <agent> [flags]` | Change the settings given; the agent's version goes up by one. The name cannot change |
 | `xherd agent archive\|unarchive <agent>` | Hide an agent from pickers, or bring it back (same version) |
 | `xherd agent rm <agent>` | Delete an agent with no live jobs (its jobs keep their snapshot) |
@@ -106,7 +106,7 @@ A saved agent is a named, versioned setup (runtime, model, autonomy, tool permis
 | `xherd agent export [<agent>] [--out FILE]` | The agents as JSON (no ids, no secrets), with `mcpTools` when set. `agent new`/`edit` have no flag for it: use the agent form, or edit the exported file and import it |
 | `xherd agent import FILE [--yes]` | Prints every setting of each agent in the file first, with `!` and a "look at" line for the ones that widen what a job may do or add text it reads (`permissionMode` `auto`/`all`, `autonomy` other than `ask`, `instructions`, `skills`), then asks (`--yes` skips the question). Fields an agent no longer has (`repo`, `baseBranch`, `workflow`, `stageOverrides`) are listed as ignored. All or nothing; a name that exists is refused, never replaced |
 
-`new` and `edit` flags: `--description`, `--runtime`, `--fallback-runtime` (used once, at creation, when the runtime is unusable), `--model` (for the agent's runtime), `--autonomy`, `--mode`, `--instructions` or `--instructions-file`, `--job-token-budget`, `--sensitive-path` (repeat), `--max-diff-lines`, `--skill` (repeat), `--max-live-jobs`. On `edit` a repeated flag replaces its whole list, and an empty value (`--model ""`, `--sensitive-path ""`) clears the setting.
+`new` and `edit` flags: `--description`, `--runtime`, `--fallback-runtime` (used once, at creation, when the runtime is unusable), `--model` (for the agent's runtime; needs one, so not with the default runtime), `--autonomy`, `--mode`, `--instructions` or `--instructions-file`, `--job-token-budget`, `--sensitive-path` (repeat), `--max-diff-lines`, `--skill` (repeat), `--max-live-jobs`. On `edit` a repeated flag replaces its whole list, and an empty value (`--model ""`, `--sensitive-path ""`) clears the setting.
 
 ## Model providers
 

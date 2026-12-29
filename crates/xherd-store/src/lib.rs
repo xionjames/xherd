@@ -858,6 +858,56 @@ impl Store {
         .await
     }
 
+    /// The flows of `pack` that `seed_flows` already saw.
+    pub async fn seeded_flows(&self, pack: &str) -> Result<Vec<String>> {
+        let pack = pack.to_string();
+        self.read(move |c| {
+            let mut st = c.prepare("SELECT flow FROM flow_seeds WHERE pack = ?1")?;
+            let rows = st.query_map([pack], |r| r.get(0))?;
+            Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        })
+        .await
+    }
+
+    /// Save new agents and the assignments that use them, and mark `flows` as
+    /// seeded, in one transaction.
+    pub async fn seed_flows(
+        &self,
+        pack: &str,
+        flows: &[String],
+        agents: &[xherd_core::agent_def::AgentDef],
+        rows: &[(String, xherd_core::resolve::Assignment)],
+    ) -> Result<()> {
+        let (pack, flows, agents, rows) = (
+            pack.to_string(),
+            flows.to_vec(),
+            agents.to_vec(),
+            rows.to_vec(),
+        );
+        self.write(move |c| {
+            let tx = c.transaction()?;
+            for def in &agents {
+                put_agent_tx(&tx, def)?;
+            }
+            for (flow, a) in &rows {
+                tx.execute(
+                    "INSERT INTO flow_assignments (pack, flow, stage, agent_id, human)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![pack, flow, a.stage, a.agent_id, a.human as i64],
+                )?;
+            }
+            for flow in &flows {
+                tx.execute(
+                    "INSERT INTO flow_seeds (pack, flow) VALUES (?1, ?2)",
+                    [&pack, flow],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
     /// The stages of one flow that have the fresh-context check on, in name order.
     pub async fn flow_fresh_checks(&self, pack: &str, flow: &str) -> Result<Vec<String>> {
         let (pack, flow) = (pack.to_string(), flow.to_string());

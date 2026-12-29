@@ -106,6 +106,9 @@ pub struct StageView {
     pub agent_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// The agent xherd ships for the stage (R-041a), whoever runs it now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub built_in_agent: Option<String>,
     /// Why the resolved agent cannot run now (archived, runtime off, gone).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub broken: Option<String>,
@@ -254,7 +257,10 @@ impl Daemon {
             Vec::new()
         };
         // A runtime that cannot run now is fine when the fallback can (R36).
-        if let Err(m) = self.check_runtime(&def.runtime, &off) {
+        // The default runtime (empty) is known, and checked, per job.
+        if !def.runtime.is_empty()
+            && let Err(m) = self.check_runtime(&def.runtime, &off)
+        {
             let fallback_runs = running
                 && def
                     .fallback_runtime
@@ -283,7 +289,7 @@ impl Daemon {
             ));
         }
         if let Some(p) = def.provider.as_deref().filter(|p| !p.is_empty()) {
-            self.check_provider_for(p, &def.runtime)
+            self.check_provider_for(p, &self.runtime_of(def))
                 .map_err(|e| err(e.code, format!("provider: {}", e.message)))?;
         }
         for s in &def.skills {
@@ -295,6 +301,15 @@ impl Daemon {
             }
         }
         Ok(())
+    }
+
+    /// The agent's runtime, with the default one read from Settings.
+    fn runtime_of(&self, def: &AgentDef) -> String {
+        if def.runtime.is_empty() {
+            self.live_config().default_runtime
+        } else {
+            def.runtime.clone()
+        }
     }
 
     /// Clean and check an agent before it is saved (R10).
@@ -358,7 +373,8 @@ impl Daemon {
         }
         self.check_agent(&mut def)?;
         if def.runtime != old.runtime {
-            self.refuse_mixed_by(&old.id, &def.runtime).await?;
+            self.refuse_mixed_by(&old.id, &self.runtime_of(&def))
+                .await?;
         }
         def.id = old.id.clone();
         def.version = old.version + 1;
@@ -731,6 +747,7 @@ impl Daemon {
                     human: row.is_some_and(|a| a.human),
                     agent_id: id,
                     agent: def.map(|d| d.name.clone()),
+                    built_in_agent: crate::builtin_agents::name_of(pack, &s.id),
                     broken,
                     fresh_check: fresh.contains(&s.id),
                     fresh_check_allowed: s.fresh_check_eligible(),
@@ -851,7 +868,7 @@ impl Daemon {
         let mut runtimes = out
             .iter()
             .filter_map(|r| agents.iter().find(|a| a.id == r.agent_id))
-            .map(|a| a.runtime.as_str());
+            .map(|a| self.runtime_of(a));
         if let Some(first) = runtimes.next()
             && let Some(other) = runtimes.find(|r| *r != first)
         {
@@ -881,13 +898,15 @@ impl Daemon {
                 .iter()
                 .filter(|(p, f, o)| p == pack && f == flow && o.agent_id != id)
                 .filter_map(|(_, _, o)| agents.iter().find(|d| d.id == o.agent_id))
-                .find(|d| d.runtime != runtime);
+                .find(|d| self.runtime_of(d) != runtime);
             if let Some(d) = other {
                 return Err(err(
                     "mixed_runtime",
                     format!(
                         "stage {} of {pack}/{flow} would run on {runtime} while {} runs on {}",
-                        a.stage, d.name, d.runtime
+                        a.stage,
+                        d.name,
+                        self.runtime_of(d)
                     ),
                 ));
             }

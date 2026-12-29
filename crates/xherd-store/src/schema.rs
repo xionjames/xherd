@@ -79,4 +79,9 @@ ALTER TABLE tokens ADD COLUMN label TEXT;
 CREATE TABLE push_subscriptions (endpoint TEXT PRIMARY KEY, token_id TEXT, p256dh TEXT NOT NULL,
                                  auth TEXT NOT NULL, created_at INTEGER NOT NULL);
 "#,
+    // 10: the built-in flows that were given their built-in agents (R-041a).
+    // A row means it was done once, whatever the user changed since.
+    r#"
+CREATE TABLE flow_seeds (pack TEXT NOT NULL, flow TEXT NOT NULL, PRIMARY KEY (pack, flow));
+"#,
 ];

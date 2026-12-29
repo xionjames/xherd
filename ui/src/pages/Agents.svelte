@@ -63,7 +63,7 @@
       <span class="av l" class:ringg={a.status === 'needs-you'} class:ring={a.status === 'working'} style:background={avatarBg(a.name)}>{initials(a.name)}</span>
       <div class="t">
         <a class="mono nm" href={href(`/agents/${a.name}`)}>{a.name}</a>
-        <span class="hint">v{a.version} · {a.description || a.runtime}</span>
+        <span class="hint">v{a.version} · {a.description || a.runtime || 'default runtime'}</span>
       </div>
       <span class="grow"></span>
       {#if a.status === 'needs-you'}<span class="pill gate"><Icon name="handSolid" size={12} solid /> {STATUS_LABEL[a.status]}</span>
@@ -72,7 +72,7 @@
     </div>
     <div class="b">
       <dl class="kv2">
-        <dt>Runs on</dt><dd class="mono">{a.runtime}{a.models?.[a.runtime] ? ` · ${a.models[a.runtime]}` : ''}</dd>
+        <dt>Runs on</dt><dd class="mono">{a.runtime || 'default runtime'}{a.models?.[a.runtime] ? ` · ${a.models[a.runtime]}` : ''}</dd>
         <dt>Jobs</dt><dd>{a.liveJobs}{#if a.maxLiveJobs}{' of '}{a.maxLiveJobs}{/if}{' live'}{#if a.lastJob}{' · last '}<a class="mono" href={href(`/jobs/${a.lastJob}`)}>{a.lastJob}</a>{/if}</dd>
         <dt>Tokens today</dt><dd>{a.tokensToday ? tokens(a.tokensToday) : '–'}</dd>
       </dl>

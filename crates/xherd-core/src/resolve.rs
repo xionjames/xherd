@@ -88,7 +88,7 @@ pub fn effective(
     r: &Requested,
 ) -> Effective {
     let runtime = non_empty(&r.runtime)
-        .or(a.map(|a| &a.runtime))
+        .or(a.map(|a| &a.runtime).filter(|r| !r.is_empty()))
         .or(p.and_then(|p| non_empty(&p.runtime)))
         .unwrap_or(&d.runtime)
         .clone();
@@ -630,6 +630,21 @@ mod tests {
             agent_id: agent.into(),
             human: false,
         }
+    }
+
+    #[test]
+    fn an_agent_on_the_default_runtime_takes_the_profiles_then_settings() {
+        let mut a = agent();
+        a.runtime = String::new();
+        let mut p = profile();
+        let rt = |p: &Profile, a: &AgentDef| {
+            effective(&defaults(), Some(p), Some(a), &Requested::default()).runtime
+        };
+        assert_eq!(rt(&p, &a), "claude-code");
+        p.runtime = Some("codex".into());
+        assert_eq!(rt(&p, &a), "codex");
+        a.runtime = "pi".into();
+        assert_eq!(rt(&p, &a), "pi");
     }
 
     #[test]

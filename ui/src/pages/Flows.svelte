@@ -75,6 +75,11 @@
       busy = false;
     }
   }
+  // Only fills the form: Save applies it. "Always wait" and the fresh-context check stay as set.
+  const builtIn = $derived(view?.stages.map((s) => s.builtInAgent ?? '') ?? []);
+  const canReset = $derived(builtIn.some(Boolean) && rows.some((r, i) => r.agent !== builtIn[i]));
+  const missing = $derived([...new Set(builtIn)].filter((n) => n && !choices.some((a) => a.name === n)));
+  const useBuiltIn = () => { rows = rows.map((r, i) => ({ ...r, agent: builtIn[i] })); };
   const discard = () => { rows = orig.map((r) => ({ ...r })); };
   // A stage's agent as it would resolve with the edits: its own, else the one before's.
   const resolved = $derived.by(() => {
@@ -109,7 +114,9 @@
         {:else}
           {@const st = view.stages[sel] ?? view.stages[0]}
           {@const i = view.stages.indexOf(st)}
-          <div class="flw-head"><b class="mono big">{flowName}</b> <span class="hint">{view.source ? `from plugin ${view.source}` : `from pack ${pack}`}</span></div>
+          <div class="flw-head"><b class="mono big">{flowName}</b> <span class="hint">{view.source ? `from plugin ${view.source}` : `from pack ${pack}`}</span>
+            {#if canReset}<button class="btn sm" disabled={busy || missing.length > 0} onclick={useBuiltIn}
+              title={missing.length ? `Archived, deleted or unable to run: ${missing.join(', ')}` : 'Every stage goes back to the agent xherd ships for it. Nothing changes until you save.'}>Use built-in agents</button>{/if}</div>
           {#if view.description}<p class="hint">{view.description}</p>{/if}
           <div class="flw-track">
             {#each view.stages as s, k (s.id)}

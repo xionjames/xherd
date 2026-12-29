@@ -38,7 +38,10 @@
   ]);
 
   // ---- the form -------------------------------------------------------------
+  // An empty runtime is the default one; its models and providers are those of Settings' runtime.
+  const defaultRuntime = $derived(String(app.state?.config.defaultRuntime ?? 'claude-code'));
   let form = $state<AgentForm>(toForm());
+  const runtime = $derived(form.runtime || defaultRuntime);
   let base = $state('');
   let loadedId = '';
   // Fill the form once per agent, and again after a save (the version changes).
@@ -48,15 +51,14 @@
     if (key === loadedId) return;
     loadedId = key;
     untrack(() => {
-      form = toForm(a);
-      if (!a) form.runtime = String(app.state?.config.defaultRuntime ?? 'claude-code');
+      form = toForm(a, defaultRuntime);
       base = JSON.stringify(form);
     });
   });
   const dirty = $derived(JSON.stringify(form) !== base);
 
   const rts = $derived(runtimes(app.state?.plugins));
-  const canModel = $derived(canChooseModel(app.state?.plugins, form.runtime));
+  const canModel = $derived(canChooseModel(app.state?.plugins, runtime));
   const modelOk = $derived(validModel(form.model));
 
   // ---- model provider (R9, R11) -----------------------------------------------
@@ -67,8 +69,8 @@
   $effect(() => {
     Promise.all([providers(), providerPresets()]).then(([c, p]) => { conns = c; presets = p; }, () => {});
   });
-  const compat = $derived(compatibleProviders(conns, presets, form.runtime));
-  const chosen = $derived(form.provider ? providerRuntime(conns, presets, form.provider, form.runtime) : undefined);
+  const compat = $derived(compatibleProviders(conns, presets, runtime));
+  const chosen = $derived(form.provider ? providerRuntime(conns, presets, form.provider, runtime) : undefined);
   // A saved provider that cannot serve the runtime now is kept visible, not silently dropped.
   const providerGone = $derived(!!form.provider && !chosen);
   // The chosen connection's own model names (R-1524); null while asking, or with none chosen.
@@ -76,13 +78,13 @@
   let listed = $state<ConnectionModels | null>(null);
   $effect(() => {
     const conn = chosenConn;
-    const rt = form.runtime;
+    const rt = runtime;
     listed = null;
     if (!conn || !canModel) return;
-    connectionModels(conn, rt).then((l) => { if (conn === chosenConn && rt === form.runtime) listed = l; });
+    connectionModels(conn, rt).then((l) => { if (conn === chosenConn && rt === runtime) listed = l; });
   });
   const nameOk = $derived(/^[a-z0-9][a-z0-9-]{0,40}$/.test(form.name));
-  const ready = $derived((!isNew || nameOk) && modelOk && form.runtime !== '' && Number(form.maxLiveJobs) >= 1);
+  const ready = $derived((!isNew || nameOk) && modelOk && Number(form.maxLiveJobs) >= 1);
 
   // ---- what a matching profile does to this agent (R13, R23) ------------------
   // An agent names no repository now, so there is no profile to read here: the
@@ -102,11 +104,11 @@
     busy = true;
     try {
       if (isNew) {
-        const a = await post<AgentDef>('/agents', fromForm(form));
+        const a = await post<AgentDef>('/agents', fromForm(form, undefined, defaultRuntime));
         await reloadAgents();
         go(`/agents/${a.name}`);
       } else if (agent) {
-        await put<AgentDef>(`/agents/${agent.id}`, fromForm(form, agent));
+        await put<AgentDef>(`/agents/${agent.id}`, fromForm(form, agent, defaultRuntime));
         await reloadAgents();
       }
     } catch (e) {
@@ -216,7 +218,7 @@
     <Callout tone="bad">Jobs cannot start from this agent: {agent.broken}. Fix its settings or switch the plugin back on.</Callout>
   {/if}
   {#if agent?.source}
-    <Callout tone="plain">From plugin <b class="mono">{agent.source}</b>.</Callout>
+    <Callout tone="plain">{#if agent.source === 'xherd'}Built in: xherd adds it for its own flows and never changes it afterwards.{:else}From plugin <b class="mono">{agent.source}</b>.{/if}</Callout>
   {/if}
   {#if agent?.status === 'archived'}
     <Callout tone="plain">Archived: hidden from pickers. Its jobs keep working.
@@ -237,21 +239,23 @@
       <div class="g2">
         <label class="f">Runtime
           <select bind:value={form.runtime}>
+            <option value="">Default runtime</option>
             {#each rts as r (r.name)}<option value={r.name}>{runtimeLabel(r)}</option>{/each}
             {#if form.runtime && !rts.some((r) => r.name === form.runtime)}<option value={form.runtime}>{form.runtime} (off)</option>{/if}
-          </select></label>
+          </select>
+          {#if !form.runtime}<span class="hint">The repo profile's runtime, else the one in Settings → Gates &amp; autonomy (now {defaultRuntime}).</span>{/if}</label>
         <label class="f">Model provider
           <select bind:value={form.provider}>
             <option value="">Default: the runtime's own login</option>
             {#each compat as c (c.name)}<option value={c.name}>{c.name}</option>{/each}
             {#if providerGone}<option value={form.provider}>{form.provider} (not available)</option>{/if}
           </select>
-          {#if providerGone}<span class="hint err">{form.provider} is not a connection that supports {form.runtime}: jobs cannot start with it.</span>
+          {#if providerGone}<span class="hint err">{form.provider} is not a connection that supports {runtime}: jobs cannot start with it.</span>
           {:else if chosen?.notes}<span class="hint">{chosen.notes}</span>{/if}</label>
       </div>
       {#if canModel}
         <label class="f">Model
-          <ModelInput runtime={form.runtime} bind:value={form.model} suggestions={listed?.models.length ? listed.models : chosen?.models} />
+          <ModelInput {runtime} bind:value={form.model} suggestions={listed?.models.length ? listed.models : chosen?.models} />
           {#if !modelOk}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>
           {:else if chosenConn && !listed}<span class="hint">Asking {form.provider} for its models…</span>
           {:else if listed?.why}<span class="hint">No model list from {form.provider}: {listed.why}. Any name can be typed.</span>{/if}</label>

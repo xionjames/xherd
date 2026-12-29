@@ -9,7 +9,7 @@ What is built, what is built but not yet run for real, what v1.0 needs, and what
 - **Review and autonomy**: documents and diffs with comments, autonomy `ask` / `important`, tripwires, budgets, session and loop limits, To review.
 - **Pull requests**: draft PR, polling, comment rounds, text sync, Resolve conflicts, Fix failing checks, unpushed commits and Push.
 - **Runtimes and models**: Claude Code, opencode, Codex, Pi; per-job model; model providers; fallback at a usage limit; chat view (Claude Code, Codex, opencode over ACP).
-- **Agents**: saved agents, skills, agent memory, agents on workflow stages.
+- **Agents**: saved agents, skills, agent memory, agents on workflow stages, built-in agents for the built-in flows.
 - **UI**: Jobs, Board, Inbox, Team, TODOs, Time, Usage, keyboard shortcuts, notifications, Herd view plugins.
 - **Phone**: remote access behind a proxy, pairing, installable app, Web Push.
 - **Docker and native**: two users in the container, toolchains, job port links, file drop, job actions, Open in, backups, git access and doctor.

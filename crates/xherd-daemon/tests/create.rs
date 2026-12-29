@@ -2425,3 +2425,85 @@ flows:
     let md = std::fs::read_to_string(wt.join(".xherd/instructions.md")).unwrap();
     assert!(md.contains("(`--pack acme-sdd`)"), "{md}");
 }
+
+// ---- built-in agents (R-041a) ----
+
+/// Start again on the same data root as the CLI does: with an `install_env`,
+/// whose HOME is a scratch folder.
+async fn restart_like_the_cli(t: &T, home: &Path) -> Daemon {
+    let mut o = Options::new(t.fake.clone(), Arc::new(SystemClock));
+    let h = home.to_string_lossy().into_owned();
+    o.install_env = Some(Arc::new(move |k: &str| (k == "HOME").then(|| h.clone())));
+    Daemon::start(Paths::at(t.home.path()), o).await.unwrap()
+}
+
+#[tokio::test]
+async fn built_in_flows_get_their_agents_once_and_never_over_the_users() {
+    let t = setup().await;
+    let user = tempfile::tempdir().unwrap();
+    let mine = t.d.create_agent(saved("coder")).await.unwrap().def;
+    t.d.set_assignments("xherd", "feature", vec![assign("spec", "coder", false)])
+        .await
+        .unwrap();
+
+    let d = restart_like_the_cli(&t, user.path()).await;
+    // The user's flow is as it was, its empty stages included.
+    let rows = d.assignments("xherd", "feature").await.unwrap();
+    assert_eq!(rows, vec![assign("spec", &mine.id, false)]);
+    // The Flows page can offer the built-in ones for it.
+    let spec = &d.flow("xherd", "feature").await.unwrap().stages[0];
+    assert_eq!(spec.built_in_agent.as_deref(), Some("xherd-architect"));
+    // Every stage of the others has a built-in agent.
+    for flow in ["auto", "plan", "quick", "bugfix"] {
+        for s in d.flow("xherd", flow).await.unwrap().stages {
+            assert!(s.assigned && s.broken.is_none(), "{flow}/{}", s.id);
+            assert!(s.agent.unwrap().starts_with("xherd-"), "{flow}/{}", s.id);
+        }
+    }
+    let agents = d.agents().await.unwrap();
+    assert_eq!(agents.len(), 5);
+    let built_in = agents.iter().find(|a| a.def.name == "xherd-coder").unwrap();
+    assert_eq!(built_in.def.source.as_deref(), Some("xherd"));
+    assert!(built_in.def.runtime.is_empty() && built_in.def.permission_mode.is_none());
+
+    // What the user clears or edits stays so at the next start.
+    d.set_assignments("xherd", "plan", vec![]).await.unwrap();
+    let mut edited = built_in.def.clone();
+    edited.instructions = Some("Mine.".into());
+    d.update_agent("xherd-coder", edited).await.unwrap();
+    drop(d);
+    let d = restart_like_the_cli(&t, user.path()).await;
+    assert!(d.assignments("xherd", "plan").await.unwrap().is_empty());
+    assert_eq!(d.agents().await.unwrap().len(), 5);
+    let kept = d.agent("xherd-coder").await.unwrap().def;
+    assert_eq!(kept.instructions.as_deref(), Some("Mine."));
+}
+
+#[tokio::test]
+async fn an_agent_on_the_default_runtime_follows_the_job() {
+    let t = setup().await;
+    let mut def = saved("anywhere");
+    def.runtime = String::new();
+    def.permission_mode = None;
+    t.d.create_agent(def).await.unwrap();
+    t.d.create_agent(saved("fixed")).await.unwrap();
+    // It shares a flow with an agent on what is now the default runtime.
+    t.d.set_assignments(
+        "xherd",
+        "plan",
+        vec![
+            assign("plan", "anywhere", false),
+            assign("review", "fixed", false),
+        ],
+    )
+    .await
+    .unwrap();
+    let mut r = req(&t, "A-1");
+    r.ticket = None;
+    r.flow = Some("plan".into());
+    let j = t.d.new_job(r).await.unwrap();
+    assert_eq!(j.runtime.as_deref(), Some("claude-code"));
+    assert_eq!(j.agent().unwrap().runtime, "claude-code");
+    // No mode of its own: Settings' one.
+    assert_eq!(j.permission_mode, Some(PermissionMode::Edits));
+}

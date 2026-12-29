@@ -14,6 +14,8 @@
   import PluginList from '../components/PluginList.svelte';
   import Panel from '../components/Panel.svelte';
   import AppearanceSettings from '../components/AppearanceSettings.svelte';
+  import Seg from '../components/Seg.svelte';
+  import { MODE_HINT, modes, type PermissionMode } from '../lib/modes';
   import type { ConfigView } from '../lib/types';
 
   const STEPS = ['Welcome', 'Plugins', 'Commit identity', 'Git access', 'Connect & check', 'Ready'];
@@ -56,6 +58,16 @@
   const noRuntime = $derived(!plugins.some((p) => p.kind === 'runtime' && p.enabled));
   // The plugin whose options dialog is open.
   let opened = $state<string | null>(null);
+
+  // What agents may do without asking, for every job that sets nothing else.
+  const mode = $derived((setup.config?.config.permissionMode ?? app.state?.config.permissionMode ?? 'edits') as PermissionMode);
+  async function setMode(permissionMode: PermissionMode) {
+    try {
+      setup.config = await put<ConfigView>('/config', { permissionMode });
+    } catch (e) {
+      showError('Could not save', e);
+    }
+  }
 
   async function finish(next: string) {
     try {
@@ -108,6 +120,12 @@
       <h1>Plugins</h1>
       <p class="muted">Everything starts off. Switch on what you use. Pick at least one agent runtime; once an agent runtime or a toolchain is on, the last one cannot be switched off. Git providers and issue trackers are optional. A card says whether the plugin is ready; open Options to set it up.</p>
       <PluginList start="available" selected={opened} onselect={(n) => (opened = n)} />
+      <h2>Tool permissions</h2>
+      <Panel>
+        <Seg label="Tool permissions" value={mode} onchange={setMode}
+          options={modes(!!app.state?.sandbox).map((m) => ({ value: m, label: m === 'auto' ? 'auto (recommended)' : m }))} />
+        <p class="hint">{MODE_HINT[mode]} Change it later in Settings → Gates &amp; autonomy, or per agent and job.</p>
+      </Panel>
       {#if noRuntime}<p class="hint">To continue, switch on an agent runtime.</p>{/if}
       {#if toolsBlocked}<p class="hint">To continue, log in to {waiting.map((p) => p.label || p.name).join(' and ')} or switch {waiting.length > 1 ? 'them' : 'it'} off.</p>{/if}
     {:else if step === 3}

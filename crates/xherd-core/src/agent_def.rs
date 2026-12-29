@@ -38,6 +38,8 @@ pub struct AgentDef {
     /// 1 on creation, bumped on each edit (R11).
     #[serde(default = "one_u32")]
     pub version: u32,
+    /// Empty = the default runtime: the repo profile's, else Settings'.
+    #[serde(default)]
     pub runtime: String,
     /// Runtime plugin → model.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -235,9 +237,6 @@ pub fn check(def: &mut AgentDef) -> Result<(), Refusal> {
         )));
     }
     def.runtime = def.runtime.trim().to_string();
-    if def.runtime.is_empty() {
-        return Err(bad("a runtime is needed"));
-    }
     def.models = crate::model::clean_map(std::mem::take(&mut def.models)).map_err(bad)?;
     if let Some(f) = def.fallback_runtime.as_deref() {
         let f = f.trim();
@@ -430,7 +429,6 @@ mod tests {
             ("bad_name", Box::new(|d| d.name = String::new())),
             ("bad_agent", Box::new(|d| d.description = "a\nb".into())),
             ("bad_agent", Box::new(|d| d.description = "x".repeat(201))),
-            ("bad_agent", Box::new(|d| d.runtime = " ".into())),
             (
                 "bad_agent",
                 Box::new(|d| {
