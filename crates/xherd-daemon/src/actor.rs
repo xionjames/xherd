@@ -4704,9 +4704,20 @@ impl Actor {
             .filter(|(_, p)| p.reply.is_closed())
             .map(|(id, _)| id.clone())
             .collect();
+        if gone.is_empty() {
+            return;
+        }
+        // A killed session takes its hook with it, and the reconcile that
+        // notices comes later: that is not an answer in the terminal (R9).
+        let name = self.ctx().name;
+        let lost = matches!(self.env.driver.sessions().await, Ok(s) if !s.contains(&name));
+        let state = if lost {
+            xherd_core::chat::Resolution::SessionEnded
+        } else {
+            xherd_core::chat::Resolution::InTerminal
+        };
         for id in gone {
-            self.end_permission(&id, xherd_core::chat::Resolution::InTerminal)
-                .await;
+            self.end_permission(&id, state.clone()).await;
         }
     }
 

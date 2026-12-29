@@ -356,6 +356,27 @@ async fn a_lost_session_ends_the_request_also_when_it_is_resumed() {
     assert!(job(&t).await.status.is_live());
 }
 
+/// A killed session takes its hook with it, before the reconcile notices.
+#[tokio::test]
+async fn a_dropped_request_of_a_dead_session_is_not_answered_in_the_terminal() {
+    let (t, hook, ids) = waiting_request().await;
+    t.drv.alive.lock().unwrap().clear();
+    hook.abort();
+    let _ = hook.await;
+    t.d.sup.tick(TickKind::ScreenScan);
+    cards(&t, 0).await;
+    assert_eq!(
+        states(&t, &ids[0]),
+        vec![Resolution::Waiting, Resolution::SessionEnded]
+    );
+    assert_eq!(
+        logged(&t.d, &t.job, "permission.ended").await,
+        [
+            json!({"pid": ids[0], "tool": "Bash", "summary": "Bash: rm -rf target", "how": "session-end"})
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_timed_out_request_gets_none_and_the_job_stays_blocked_until_a_hook() {
     let t = running_waiting(1).await;
