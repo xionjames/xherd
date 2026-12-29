@@ -89,7 +89,7 @@
 
   <section id="install" aria-labelledby="install-h">
     <h2 id="install-h">Install</h2>
-    <p class="lead">Open <code>http://127.0.0.1:4740/</code> after either one. The <a href="https://github.com/xionjames/xherd/blob/main/doc/user/getting-started.md">getting started guide</a> covers Linux packages and what each choice means.</p>
+    <p class="lead">Open <code>http://127.0.0.1:4740/</code> after any of these. The <a href="https://github.com/xionjames/xherd/blob/main/doc/user/getting-started.md">getting started guide</a> covers Linux packages and what each choice means.</p>
     <div class="install">
       <div>
         <h3>Docker</h3>
@@ -100,10 +100,16 @@ printf 'XHERD_WORKSPACE=%s/xherd\nXHERD_UID=%s\nXHERD_GID=%s\n' "$HOME" "$(id -u
 docker compose up -d</code></pre>
       </div>
       <div>
+        <h3>Linux or macOS, with the install script</h3>
+<pre><code>curl -fsSL https://github.com/xionjames/xherd/releases/latest/download/install.sh | sh
+xherd daemon</code></pre>
+        <p>Puts <code>xherd</code> in <code>~/.local/bin</code> after checking its sha256, without <code>sudo</code>. Install <code>git</code> and <code>tmux</code> 3.3 or newer yourself.</p>
+      </div>
+      <div>
         <h3>macOS with Homebrew</h3>
 <pre><code>brew install xionjames/tap/xherd
 xherd daemon</code></pre>
-        <p>Native also needs a logged-in coding agent, and <code>gh</code> or <code>glab</code> for pull requests.</p>
+        <p>Without Docker you also need a logged-in coding agent, and <code>gh</code> or <code>glab</code> for pull requests.</p>
       </div>
     </div>
   </section>
