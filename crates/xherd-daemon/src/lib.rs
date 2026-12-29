@@ -726,6 +726,16 @@ impl Daemon {
         self.sup.permission(job_id, req).await
     }
 
+    /// The tool and whole input of a waiting permission request (R10), for
+    /// the local user: `{id, tool, input}`.
+    pub async fn permission_input(
+        &self,
+        who: &str,
+        pid: &str,
+    ) -> Result<serde_json::Value, ActionError> {
+        self.sup.permission_input(who, pid).await
+    }
+
     /// A chat client for a job (R6): subscribed first, then the log's events
     /// after `after` read, so no event falls between them (a live event with
     /// a `seq` the replay already holds is the client's to skip). A runtime

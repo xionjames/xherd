@@ -745,7 +745,7 @@ export interface AssignmentRow { stage: string; agentId: string; human: boolean 
 export type ToolStatus = 'running' | 'ok' | 'error';
 export type PlanStatus = 'pending' | 'in-progress' | 'completed';
 export type PermOption = 'allow' | 'allow-always' | 'deny';
-export type AnsweredFrom = 'chat' | 'inbox' | 'terminal';
+export type AnsweredFrom = 'chat' | 'inbox' | 'terminal' | 'cli';
 
 /** How a permission or question card ended. */
 export type Resolution =

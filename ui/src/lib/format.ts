@@ -51,7 +51,11 @@ export function waitsAtGate(a: Job): boolean {
   return !!a.gate && !a.autoApprovePending && !['running', 'cancelled', 'done'].includes(a.status);
 }
 
-/** Needs you = waiting for input, blocked, or an open gate (R-007). */
+/**
+ * Needs you = waiting for input, blocked, or an open gate (R-007). `xherd inbox`
+ * repeats this rule (`needs_user` in `crates/xherd-cli/src/review.rs`): change
+ * them together.
+ */
 export function needsYou(a: Job): boolean {
   return a.status === 'waiting-input' || a.status === 'blocked' || waitsAtGate(a);
 }

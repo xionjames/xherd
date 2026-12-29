@@ -43,6 +43,8 @@ pub enum SupMsg {
         crate::actor::PermRequest,
         oneshot::Sender<Option<xherd_core::chat::PermOption>>,
     ),
+    /// Job, then the permission request's id (R10).
+    PermissionInput(String, String, oneshot::Sender<Result<Value, ActionError>>),
     /// An ACP session's update or prompt end, for a job's chat (R6).
     Acp(String, crate::actor::AcpEvent),
     /// Live session names from the driver (R-011).
@@ -121,6 +123,18 @@ impl SupervisorHandle {
             .send(SupMsg::Permission(job_id.to_string(), req, tx))
             .ok()?;
         rx.await.ok().flatten()
+    }
+
+    pub async fn permission_input(&self, who: &str, pid: &str) -> Result<Value, ActionError> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SupMsg::PermissionInput(
+                who.to_string(),
+                pid.to_string(),
+                tx,
+            ))
+            .map_err(|_| gone())?;
+        rx.await.map_err(|_| gone())?
     }
 
     /// What an ACP session sent for a job's chat (R6); dropped when the job
@@ -341,6 +355,19 @@ impl Supervisor {
                     let _ = reply.send(None);
                 }
             },
+            SupMsg::PermissionInput(who, pid, reply) => {
+                match self.resolve(&who).map(|id| self.agents.get(id)) {
+                    Ok(Some(e)) => {
+                        let _ = e.tx.send(Msg::PermissionInput(pid, reply));
+                    }
+                    Ok(None) => {
+                        let _ = reply.send(Err(gone()));
+                    }
+                    Err(e) => {
+                        let _ = reply.send(Err(e));
+                    }
+                }
+            }
             SupMsg::Acp(id, ev) => {
                 if let Some(e) = self.agents.get(&id) {
                     let _ = e.tx.send(Msg::Acp(ev));

@@ -86,6 +86,7 @@ describe('resolutionText (R23)', () => {
     expect(resolutionText({ state: 'waiting' })).toBeNull();
     expect(resolutionText({ state: 'answered', answer: 'Allow', from: 'inbox' })).toBe('Allow · in the Inbox');
     expect(resolutionText({ state: 'answered', answer: 'Deny', from: 'chat' })).toBe('Deny · in the chat');
+    expect(resolutionText({ state: 'answered', answer: 'Allow', from: 'cli' })).toBe('Allow · from the CLI');
     expect(resolutionText({ state: 'in-terminal' })).toMatch(/terminal/);
     expect(resolutionText({ state: 'timed-out' })).toMatch(/No answer/);
     expect(resolutionText({ state: 'lost' })).toMatch(/restarted/);

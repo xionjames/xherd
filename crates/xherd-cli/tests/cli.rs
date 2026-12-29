@@ -1213,3 +1213,750 @@ fn copy_files_copies_untracked_files_and_reports() {
     assert!(o.stdout.is_empty());
     assert!(String::from_utf8_lossy(&o.stderr).contains("source is missing"));
 }
+
+/// `xherd show <args>` against canned replies: exit code, stdout, stderr and
+/// the requests made.
+fn show(args: &[&str], replies: &[(&str, &str)]) -> (Option<i32>, String, String, Vec<String>) {
+    let home = tempfile::tempdir().unwrap();
+    let (url, h) = canned_replies(replies);
+    let argv: Vec<&str> = std::iter::once("show")
+        .chain(args.iter().copied())
+        .collect();
+    let env = [("XHERD_URL", url.as_str())];
+    let o = xherd(home.path(), home.path(), &argv, &env, "");
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.code() != Some(64), "{err}");
+    let requests = h.join().unwrap();
+    (o.status.code(), out, err, requests)
+}
+
+/// The answer of `GET /jobs/{id}`: a feature job with `fields` over it.
+fn job_reply(fields: serde_json::Value, events: serde_json::Value) -> String {
+    let mut job = serde_json::json!({"name": "demo", "status": "waiting-input", "flow": "feature",
+        "stage": "spec", "statusSince": 5});
+    for (k, v) in fields.as_object().unwrap() {
+        job[k] = v.clone();
+    }
+    serde_json::json!({"job": job, "events": events}).to_string()
+}
+
+fn docs_job() -> String {
+    job_reply(
+        serde_json::json!({"gate": {"kind": "docs", "stage": "spec", "role": "spec",
+            "files": [{"path": "spec.md", "sha256": "aa"}, {"path": "my notes.md", "sha256": "bb"}],
+            "needsHuman": "it touches auth", "questions": ["Which store?"],
+            "asked": ["Keep the old flag?"]}}),
+        serde_json::json!([]),
+    )
+}
+
+#[test]
+fn show_docs_gate_prints_documents_without_control_characters() {
+    let job = docs_job();
+    let doc = serde_json::json!({"path": "spec.md", "sha256": "aa",
+            "text": "# Title\r\n\tindented \u{1b}[2J\u{7}\u{9b}\u{202e}end"})
+    .to_string();
+    let notes = serde_json::json!({"path": "my notes.md", "sha256": "bb", "text": "Notes"});
+    let (code, out, err, requests) = show(
+        &["demo"],
+        &[
+            ("200 OK", &job),
+            ("200 OK", &doc),
+            ("200 OK", &notes.to_string()),
+        ],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    for want in [
+        "demo",
+        "waiting-input",
+        "feature",
+        "spec",
+        "it touches auth",
+        "Which store?",
+        "Keep the old flag?",
+        "# Title\n",
+        "\tindented \\u{1b}[2J\\u{7}\\u{9b}\\u{202e}end",
+        "Notes",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    assert!(
+        !out.chars()
+            .any(|c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{202e}'),
+        "{out:?}"
+    );
+    assert!(requests[0].starts_with("GET /api/v1/jobs/demo "));
+    assert!(requests[1].starts_with("GET /api/v1/jobs/demo/file?path=spec.md "));
+    assert!(requests[2].starts_with("GET /api/v1/jobs/demo/file?path=my%20notes.md "));
+}
+
+fn permission_job(options: &[&str]) -> String {
+    job_reply(
+        serde_json::json!({"status": "blocked", "blockReason": "permission",
+            "waiting": [{"id": "p1", "kind": "permission", "since": 1, "tool": "Bash",
+                "summary": "cargo build", "options": options, "answerable": true}]}),
+        serde_json::json!([]),
+    )
+}
+
+#[test]
+fn show_permission_card_prints_the_whole_input() {
+    let job = permission_job(&["allow", "allow-always", "deny"]);
+    let long = "x".repeat(200);
+    let input = serde_json::json!({"id": "p1", "tool": "Bash", "input": {
+        "command": format!("cargo build\n\u{1b}]0;t\u{7}echo {long}"), "timeout": 5}})
+    .to_string();
+    let (code, out, err, requests) = show(&["demo"], &[("200 OK", &job), ("200 OK", &input)]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(requests[1].starts_with("GET /api/v1/jobs/demo/permissions/p1 "));
+    for want in [
+        "permission p1 (Bash)",
+        "  cargo build\n",
+        &format!("  \\u{{1b}}]0;t\\u{{7}}echo {long}\n"),
+        "  timeout: 5\n",
+        // At the margin, where the indented input cannot put a line.
+        "\nxherd allow demo p1\n",
+        "\nxherd allow demo p1 --always\n",
+        "\nxherd deny demo p1\n",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    assert!(!out.contains('\u{1b}'), "{out:?}");
+
+    // Not offered: no `--always`. Another tool: its input as indented JSON.
+    let job = permission_job(&["allow", "deny"]);
+    let input = serde_json::json!({"id": "p1", "tool": "Write",
+        "input": {"file_path": "a.rs", "content": "a\u{202e}b"}})
+    .to_string();
+    let (_, out, _, _) = show(&["demo"], &[("200 OK", &job), ("200 OK", &input)]);
+    assert!(!out.contains("--always"), "{out}");
+    assert!(out.contains("\"file_path\": \"a.rs\""), "{out}");
+    assert!(out.contains("a\\u{202e}b"), "{out}");
+}
+
+#[test]
+fn show_says_when_the_input_is_unavailable() {
+    let job = permission_job(&["allow", "deny"]);
+    // An older daemon has no such route.
+    let (code, out, err, _) = show(
+        &["demo"],
+        &[("200 OK", &job), ("405 Method Not Allowed", "")],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("cargo build"), "{out}");
+    assert!(out.contains("full input is unavailable"), "{out}");
+}
+
+#[test]
+fn show_prints_the_command_for_each_gate() {
+    let cases = [
+        (
+            serde_json::json!({"gate": {"kind": "commit", "id": "C01", "subject": "Add it",
+                "message": "Add it\n\nlong story", "files": ["a.rs", "b.rs"],
+                "needsHuman": "big diff"}}),
+            vec![
+                "C01",
+                "Add it",
+                "long story",
+                "a.rs",
+                "b.rs",
+                "big diff",
+                "xherd diff demo",
+            ],
+        ),
+        (
+            serde_json::json!({"gate": {"kind": "question", "text": "Which one?"}}),
+            vec!["Which one?", "xherd send demo"],
+        ),
+        (
+            serde_json::json!({"lastMessage": "Shall I go on?"}),
+            vec!["Shall I go on?", "xherd send demo"],
+        ),
+        (
+            serde_json::json!({"gate": {"kind": "flow-pick", "pack": "xherd", "flow": "bugfix",
+                "reason": "it is broken"}}),
+            vec!["it is broken", "xherd pick-flow demo bugfix"],
+        ),
+        (
+            serde_json::json!({"gate": {"kind": "pr-triage", "count": 3}}),
+            vec!["3 ", "web UI"],
+        ),
+        (
+            serde_json::json!({"gate": {"kind": "pr-replies", "count": 2}}),
+            vec!["2 ", "web UI"],
+        ),
+    ];
+    for (fields, wants) in cases {
+        let job = job_reply(fields, serde_json::json!([]));
+        let (code, out, err, _) = show(&["demo"], &[("200 OK", &job)]);
+        assert_eq!(code, Some(0), "{err}");
+        for want in wants {
+            assert!(out.contains(want), "{want}: {out}");
+        }
+    }
+}
+
+#[test]
+fn show_question_card_and_failure() {
+    let job = job_reply(
+        serde_json::json!({"mcpWarning": "no MCP here", "waiting": [{"id": "q1",
+            "kind": "question", "since": 1, "summary": "Pick", "answerable": true,
+            "questions": [{"question": "Which db?", "header": "DB", "multiSelect": false,
+                "options": [{"label": "sqlite", "description": "one file"}]}]}]}),
+        serde_json::json!([]),
+    );
+    let (_, out, _, requests) = show(&["demo"], &[("200 OK", &job)]);
+    assert_eq!(requests.len(), 1);
+    for want in [
+        "question q1",
+        "Which db?",
+        "sqlite",
+        "one file",
+        "web UI or the terminal",
+        "no MCP here",
+    ] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+
+    let job = job_reply(
+        serde_json::json!({"status": "error", "setup": {"state": "failed", "step": "pnpm i",
+            "index": 1, "total": 2, "output": "ENOENT"}}),
+        // Newest first.
+        serde_json::json!([
+            {"kind": "setup-failed", "payload": {"step": "pnpm i", "why": "exit 1"}},
+            {"kind": "start-failed", "payload": {"error": "an older failure"}},
+        ]),
+    );
+    let (_, out, _, _) = show(&["demo"], &[("200 OK", &job)]);
+    for want in ["exit 1", "pnpm i", "step 1 of 2", "ENOENT"] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    assert!(!out.contains("an older failure"), "{out}");
+
+    // A session lost later is the reason, not what failed before it.
+    let job = job_reply(
+        serde_json::json!({"status": "error"}),
+        serde_json::json!([
+            {"kind": "session-lost", "payload": null},
+            {"kind": "start-failed", "payload": {"error": "an older failure"}},
+        ]),
+    );
+    let (_, out, _, _) = show(&["demo"], &[("200 OK", &job)]);
+    assert!(out.contains("the session was lost"), "{out}");
+    assert!(!out.contains("an older failure"), "{out}");
+}
+
+#[test]
+fn show_json_and_refusal() {
+    let job = permission_job(&["allow", "deny"]);
+    let input = r#"{"id":"p1","tool":"Bash","input":{"command":"ls"}}"#;
+    let (code, out, err, _) = show(&["demo", "--json"], &[("200 OK", &job), ("200 OK", input)]);
+    assert_eq!(code, Some(0), "{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["job"]["name"], "demo");
+    assert_eq!(v["job"]["statusSince"], 5);
+    assert_eq!(v["job"]["blockReason"], "permission");
+    assert!(v["gate"].is_null());
+    assert!(v["job"]["lastMessage"].is_null());
+    assert_eq!(v["documents"], serde_json::json!([]));
+    assert_eq!(v["cards"][0]["id"], "p1");
+    assert_eq!(v["cards"][0]["input"]["command"], "ls");
+
+    let job = docs_job();
+    let doc = r#"{"path":"spec.md","sha256":"aa","text":"A","dataUrl":null}"#;
+    let (_, out, _, _) = show(
+        &["demo", "--json"],
+        &[("200 OK", &job), ("200 OK", doc), ("200 OK", doc)],
+    );
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["gate"]["kind"], "docs");
+    assert_eq!(
+        v["documents"][0],
+        serde_json::json!({"path": "spec.md", "sha256": "aa", "text": "A"})
+    );
+
+    let job = job_reply(
+        serde_json::json!({"status": "waiting-input", "lastMessage": "Shall I go on?"}),
+        serde_json::json!([]),
+    );
+    let (_, out, _, _) = show(&["demo", "--json"], &[("200 OK", &job)]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["job"]["lastMessage"], "Shall I go on?");
+
+    let (code, out, err, _) = show(
+        &["nope"],
+        &[(
+            "404 Not Found",
+            r#"{"error":"no job nope","code":"not_found"}"#,
+        )],
+    );
+    assert_eq!(code, Some(2), "{out}");
+    assert!(err.contains("no job nope"), "{err}");
+}
+
+#[test]
+fn answer_is_refused_inside_a_job_before_any_request() {
+    let home = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    for (var, value) in [("XHERD_ENV", "1"), ("XHERD_JOB_TOKEN", "t")] {
+        for argv in [
+            &["approve", "demo"][..],
+            &["changes", "demo", "redo it"],
+            &["allow", "demo", "p1"],
+            &["deny", "demo"],
+            &["job", "allow", "demo", "p1", "--always"],
+        ] {
+            let env = [("XHERD_URL", url.as_str()), (var, value)];
+            let o = xherd(home.path(), home.path(), argv, &env, "");
+            let err = String::from_utf8_lossy(&o.stderr).into_owned();
+            assert_eq!(o.status.code(), Some(2), "{var} {argv:?}: {err}");
+            assert!(err.contains("only the user"), "{var} {argv:?}: {err}");
+            assert!(listener.accept().is_err(), "{var} {argv:?}: a request");
+        }
+    }
+}
+
+/// A daemon with one running job `SC-1`, served over HTTP.
+struct Answering {
+    home: tempfile::TempDir,
+    d: xherd_daemon::Daemon,
+    url: String,
+    job: xherd_core::Job,
+}
+
+impl Answering {
+    async fn start() -> Answering {
+        use xherd_core::report::{Report, ReportEvent};
+        let home = tempfile::tempdir().unwrap();
+        let paths = xherd_core::paths::Paths::at(home.path());
+        paths.ensure().unwrap();
+        let ws = home.path().join("ws");
+        xherd_core::config::Config {
+            workspace: Some(ws.to_string_lossy().into_owned()),
+            ..Default::default()
+        }
+        .save(&paths.config())
+        .unwrap();
+        let mut o = xherd_daemon::Options::new(
+            std::sync::Arc::new(xherd_daemon::FakeDriver::default()),
+            std::sync::Arc::new(xherd_daemon::SystemClock),
+        );
+        o.scheduler = None;
+        // The chat card is logged only for a session with a transcript folder.
+        let projects = home.path().join("projects");
+        std::fs::create_dir_all(projects.join("p")).unwrap();
+        let runtime = o
+            .builtin_plugins
+            .iter_mut()
+            .find(|m| m.name == "claude-code")
+            .unwrap();
+        runtime.data["terminal"]["resume"]["transcripts"] = projects.to_string_lossy().into();
+        let d = xherd_daemon::Daemon::start(paths, o).await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(xherd_api::serve(
+            d.clone(),
+            listener,
+            std::future::pending(),
+        ));
+        let mut job = xherd_core::Job::new("SC-1", 1);
+        job.workdir = Some("/tmp".into());
+        job.launch = Some(vec!["fake-runtime".into()]);
+        let job = d.create_job(job).await.unwrap();
+        let a = Answering { home, d, url, job };
+        a.until(|j| j.status == xherd_core::Status::Running).await;
+        a.d.report(Report {
+            id: "r1".into(),
+            job_id: a.job.id.clone(),
+            event: ReportEvent::SessionStart,
+            payload: serde_json::json!({"session_id": "s1"}),
+            seq: 1,
+            at: 0,
+        })
+        .await;
+        // There is no scheduler: this tick starts following the session's chat.
+        a.d.sup.tick(xherd_daemon::TickKind::ScreenScan);
+        a
+    }
+
+    async fn until(&self, done: impl Fn(&xherd_core::Job) -> bool) -> xherd_core::Job {
+        for _ in 0..400 {
+            let j = self.d.action("SC-1", xherd_daemon::UserAction::Get).await;
+            let j = j.unwrap();
+            if done(&j) {
+                return j;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the job never got there");
+    }
+
+    /// A permission request for `command`, and the id of its card.
+    async fn ask(
+        &self,
+        command: &str,
+        suggestions: bool,
+    ) -> (
+        tokio::task::JoinHandle<Option<xherd_core::chat::PermOption>>,
+        String,
+    ) {
+        let before = self.until(|_| true).await.waiting.len();
+        let (sup, id) = (self.d.sup.clone(), self.job.id.clone());
+        let input = serde_json::json!({"command": command});
+        let hook = tokio::spawn(async move {
+            sup.permission(
+                &id,
+                xherd_daemon::actor::PermRequest {
+                    tool: "Bash".into(),
+                    input,
+                    suggestions,
+                    agent_id: None,
+                },
+            )
+            .await
+        });
+        let j = self.until(|j| j.waiting.len() > before).await;
+        (hook, j.waiting.last().unwrap().id.clone())
+    }
+
+    fn run(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        let env = [("XHERD_URL", self.url.as_str())];
+        let o = xherd(self.home.path(), self.home.path(), args, &env, "");
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn answer_allow_reaches_the_hook_and_is_recorded_as_from_the_cli() {
+    use xherd_core::chat::{AnsweredFrom, ChatBody, PermOption, Resolution};
+    let a = Answering::start().await;
+
+    let (hook, id) = a.ask("rm -rf \u{1b}[2J", false).await;
+    let (code, out, err) = a.run(&["allow", "SC-1", &id, "--always"]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(err.contains("not offered"), "{err}");
+
+    let (code, out, err) = a.run(&["allow", "SC-1", &id]);
+    assert_eq!(code, Some(0), "{err}");
+    for want in [id.as_str(), "Bash", "rm -rf \\u{1b}[2J", "allowed"] {
+        assert!(out.contains(want), "{want}: {out}");
+    }
+    assert!(!out.contains('\u{1b}'), "{out:?}");
+    assert_eq!(hook.await.unwrap(), Some(PermOption::Allow));
+    let answered = xherd_daemon::chat::ChatLog::new(&a.d.paths, &a.job.id)
+        .replay(0)
+        .into_iter()
+        .any(|e| {
+            matches!(
+                e.body,
+                ChatBody::Permission {
+                    state: Resolution::Answered {
+                        from: AnsweredFrom::Cli,
+                        ..
+                    },
+                    ..
+                }
+            )
+        });
+    assert!(
+        answered,
+        "{:?}",
+        xherd_daemon::chat::ChatLog::new(&a.d.paths, &a.job.id).replay(0)
+    );
+    // The Activity tab shows the event's payload.
+    let events = a.d.store.events(&a.job.id, 50).await.unwrap();
+    let event = events.iter().find(|e| e.kind == "user.permission").unwrap();
+    assert_eq!(event.payload.as_ref().unwrap()["from"], "cli", "{event:?}");
+
+    let (code, out, err) = a.run(&["allow", "SC-1", &id]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(err.contains("not waiting"), "{err}");
+
+    let (hook, id) = a.ask("ls", true).await;
+    let (code, out, err) = a.run(&["allow", "SC-1", &id, "--always"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("always"), "{out}");
+    assert_eq!(hook.await.unwrap(), Some(PermOption::AllowAlways));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn answer_deny_picks_the_only_request_and_lists_several() {
+    use xherd_core::chat::PermOption;
+    let a = Answering::start().await;
+
+    let (code, out, err) = a.run(&["deny", "SC-1"]);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(err.contains("no permission request"), "{err}");
+
+    let (first, one) = a.ask("cargo build", false).await;
+    let (second, two) = a.ask("cargo test", false).await;
+    let (code, out, err) = a.run(&["deny", "SC-1"]);
+    assert_eq!(code, Some(2), "{out}");
+    for want in [one.as_str(), two.as_str(), "cargo build", "cargo test"] {
+        assert!(err.contains(want), "{want}: {err}");
+    }
+
+    let (code, out, err) = a.run(&["deny", "SC-1", &one]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.contains("denied") && out.contains("cargo build"),
+        "{out}"
+    );
+    assert_eq!(first.await.unwrap(), Some(PermOption::Deny));
+
+    let (code, out, err) = a.run(&["deny", "SC-1"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains(&two) && out.contains("cargo test"), "{out}");
+    assert_eq!(second.await.unwrap(), Some(PermOption::Deny));
+}
+
+/// Runs `args` against a canned daemon; the exit code, stdout and request lines.
+fn listing(args: &[&str], replies: &[(&str, &str)]) -> (Option<i32>, String, Vec<String>) {
+    let home = tempfile::tempdir().unwrap();
+    let (url, h) = canned_replies(replies);
+    let env = [("XHERD_URL", url.as_str())];
+    let o = xherd(home.path(), home.path(), args, &env, "");
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.code() != Some(64), "{err}");
+    let requests = h
+        .join()
+        .unwrap()
+        .iter()
+        .map(|r| r.lines().next().unwrap_or("").to_string())
+        .collect();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    (o.status.code(), out, requests)
+}
+
+fn inbox_replies() -> (String, String) {
+    let job = |name: &str, fields: serde_json::Value| {
+        let mut j = serde_json::json!({"name": name, "status": "waiting-input", "statusSince": 50});
+        for (k, v) in fields.as_object().unwrap() {
+            j[k] = v.clone();
+        }
+        j
+    };
+    let commit =
+        serde_json::json!({"kind": "commit", "id": "C02", "subject": "Add it", "files": ["a.rs"]});
+    let jobs = serde_json::json!({"jobs": [
+        job("asks", serde_json::json!({"statusSince": 40, "lastMessage": "Which \u{1b}[2J one?"})),
+        job("card", serde_json::json!({"status": "running", "statusSince": 1, "waiting": [
+            {"id": "p1", "kind": "permission", "since": 10, "summary": "Bash: rm x"}]})),
+        job("gated", serde_json::json!({"status": "paused", "statusSince": 30, "gate": commit})),
+        job("stuck", serde_json::json!({"status": "blocked", "statusSince": 60,
+            "blockReason": "no API key"})),
+        job("busy", serde_json::json!({"status": "running", "gate": commit})),
+        job("auto", serde_json::json!({"status": "paused", "gate": commit,
+            "autoApprovePending": true})),
+        job("over", serde_json::json!({"status": "done", "gate": commit})),
+    ]});
+    let todo = |id: &str, status: &str, due: u64| serde_json::json!({"id": id, "title": format!("title {id}"), "status": status, "due": due});
+    let mut failed = todo("t2", "error", 55);
+    failed["lastCheck"] = serde_json::json!({"at": 1, "outcome": "error", "summary": "no network"});
+    let todos = serde_json::json!({"todos": [
+        failed, todo("t1", "due", 20), todo("t3", "scheduled", 1), todo("t4", "done", 1),
+    ]});
+    (jobs.to_string(), todos.to_string())
+}
+
+#[test]
+fn inbox_lists_only_what_waits_oldest_first() {
+    let (jobs, todos) = inbox_replies();
+    let (code, out, requests) = listing(&["inbox"], &[("200 OK", &jobs), ("200 OK", &todos)]);
+    assert_eq!(code, Some(0));
+    assert!(requests[0].starts_with("GET /api/v1/jobs "), "{requests:?}");
+    assert!(
+        requests[1].starts_with("GET /api/v1/todos "),
+        "{requests:?}"
+    );
+    assert_eq!(
+        out,
+        "job card (running): Bash: rm x\n\
+         todo t1 (due): title t1\n\
+         job gated (paused): commit C02: a.rs\n\
+         job asks (waiting-input): Which \\u{1b}[2J one?\n\
+         todo t2 (error): title t2: no network\n\
+         job stuck (blocked): no API key\n"
+    );
+}
+
+#[test]
+fn inbox_json_and_empty() {
+    let (jobs, todos) = inbox_replies();
+    let replies = [("200 OK", jobs.as_str()), ("200 OK", todos.as_str())];
+    let (code, out, _) = listing(&["inbox", "--json"], &replies);
+    assert_eq!(code, Some(0));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        v["items"][0],
+        serde_json::json!({"kind": "job", "name": "card", "title": "card",
+            "status": "running", "since": 10, "text": "Bash: rm x"})
+    );
+    assert_eq!(
+        v["items"][1],
+        serde_json::json!({"kind": "todo", "id": "t1", "title": "title t1",
+            "status": "due", "since": 20, "text": ""})
+    );
+    assert_eq!(v["items"].as_array().unwrap().len(), 6);
+
+    let empty = [("200 OK", r#"{"jobs":[]}"#), ("200 OK", r#"{"todos":[]}"#)];
+    let (code, out, _) = listing(&["inbox"], &empty);
+    assert_eq!((code, out.as_str()), (Some(0), "nothing needs you\n"));
+
+    let (code, _, _) = listing(&["inbox"], &[("500 Oops", r#"{"error":"boom"}"#)]);
+    assert_eq!(code, Some(2));
+}
+
+#[test]
+fn inbox_ls_json_prints_the_jobs() {
+    let (jobs, _) = inbox_replies();
+    let (code, out, _) = listing(&["ls", "--json"], &[("200 OK", &jobs)]);
+    assert_eq!(code, Some(0));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v, serde_json::from_str::<serde_json::Value>(&jobs).unwrap());
+}
+
+#[test]
+fn wait_returns_when_the_job_needs_you() {
+    let running = job_reply(
+        serde_json::json!({"status": "running"}),
+        serde_json::json!([]),
+    );
+    let asks = job_reply(
+        serde_json::json!({"lastMessage": "Which \u{1b}[2J\none?"}),
+        serde_json::json!([]),
+    );
+    // A 5xx answer (a restarting daemon) is ridden out.
+    let replies = [
+        ("200 OK", running.as_str()),
+        ("502 Bad Gateway", "{}"),
+        ("200 OK", asks.as_str()),
+    ];
+    let (code, out, requests) = listing(&["wait", "demo"], &replies);
+    assert_eq!(code, Some(0));
+    assert_eq!(out, "job demo (waiting-input): Which \\u{1b}[2J one?\n");
+    assert!(
+        requests[0].starts_with("GET /api/v1/jobs/demo "),
+        "{requests:?}"
+    );
+
+    let (code, out, _) = listing(&["wait", "demo", "--json"], &[("200 OK", &asks)]);
+    assert_eq!(code, Some(0));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({"job": "demo", "status": "waiting-input", "result": "needs-you",
+            "text": "Which \u{1b}[2J\none?"})
+    );
+}
+
+#[test]
+fn wait_exit_codes_for_ended_timeout_and_refused() {
+    // Ended is checked before needs-you: a paused job that kept a gate is ended.
+    for status in ["done", "cancelled", "error", "paused"] {
+        let gate = serde_json::json!({"kind": "commit", "id": "C02", "files": []});
+        let reply = job_reply(
+            serde_json::json!({"status": status, "gate": gate}),
+            serde_json::json!([]),
+        );
+        let (code, out, _) = listing(&["wait", "demo"], &[("200 OK", &reply)]);
+        assert_eq!(code, Some(5), "{status}");
+        assert_eq!(out, format!("job demo ({status}): ended\n"));
+    }
+
+    let running = job_reply(
+        serde_json::json!({"status": "running"}),
+        serde_json::json!([]),
+    );
+    let (code, out, _) = listing(
+        &["wait", "demo", "--timeout", "0", "--json"],
+        &[("200 OK", &running)],
+    );
+    assert_eq!(code, Some(4));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["result"], "timeout");
+    assert_eq!(v["status"], "running");
+
+    // Too long to count: no deadline, not a panic.
+    let waiting = job_reply(
+        serde_json::json!({"status": "waiting-input"}),
+        serde_json::json!([]),
+    );
+    let max = u64::MAX.to_string();
+    let (code, out, _) = listing(
+        &["wait", "demo", "--timeout", &max],
+        &[("200 OK", &waiting)],
+    );
+    assert_eq!(code, Some(0), "{out}");
+
+    let (code, out, _) = listing(
+        &["wait", "nope"],
+        &[("404 Not Found", r#"{"error":"no such job"}"#)],
+    );
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+}
+
+/// An answer that cannot be read is never "nothing to do".
+#[test]
+fn inbox_show_and_wait_refuse_an_unreadable_answer() {
+    let jobs = ("200 OK", r#"{"jobs":["#);
+    let todos = ("200 OK", r#"{"todos":[]}"#);
+    let (code, out, _) = listing(&["inbox"], &[jobs, todos]);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    let replies = [("200 OK", r#"{"jobs":[]}"#), ("200 OK", "{}")];
+    let (code, out, _) = listing(&["inbox"], &replies);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+
+    let (code, out, _) = listing(&["show", "demo"], &[("200 OK", "{")]);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+
+    // wait asks again, as for a restarting daemon.
+    let asks = job_reply(
+        serde_json::json!({"lastMessage": "Which one?"}),
+        serde_json::json!([]),
+    );
+    let replies = [("200 OK", "{"), ("200 OK", asks.as_str())];
+    let (code, out, _) = listing(&["wait", "demo"], &replies);
+    assert_eq!(code, Some(0));
+    assert_eq!(out, "job demo (waiting-input): Which one?\n");
+}
+
+#[test]
+fn wait_always_says_why() {
+    for (status, why) in [
+        ("waiting-input", "waiting for input"),
+        ("blocked", "blocked"),
+    ] {
+        let reply = job_reply(serde_json::json!({"status": status}), serde_json::json!([]));
+        let (code, out, _) = listing(&["wait", "demo"], &[("200 OK", &reply)]);
+        assert_eq!(code, Some(0));
+        assert_eq!(out, format!("job demo ({status}): {why}\n"));
+    }
+}
+
+/// Takes the real 30 seconds a daemon may stay unreachable.
+#[test]
+fn wait_gives_up_on_an_unreachable_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let url = format!("http://127.0.0.1:{}", free_port());
+    let env = [("XHERD_URL", url.as_str())];
+    let began = std::time::Instant::now();
+    let o = xherd(
+        home.path(),
+        home.path(),
+        &["wait", "demo", "--json"],
+        &env,
+        "",
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(began.elapsed() >= Duration::from_secs(30));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["result"], "unreachable");
+}

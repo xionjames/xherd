@@ -3463,6 +3463,16 @@ async fn permission_and_question_routes() {
     )
     .await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    // The CLI is a source too: past the `from` check.
+    let (s, v) = call(
+        app.clone(),
+        post(
+            "/api/v1/jobs/SC-1/questions/q9".into(),
+            json!({"answers": [[0]], "from": "cli"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
     let (s, v) = call(
         app.clone(),
         post(
@@ -3484,6 +3494,98 @@ async fn permission_and_question_routes() {
     )
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// R10: the whole input of a waiting request, for the local user only.
+#[tokio::test]
+async fn permission_input_is_served_to_the_user_only() {
+    use xherd_core::report::{Report, ReportEvent};
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let a = r.d.action("SC-1", UserAction::Get).await.unwrap();
+    r.d.report(Report {
+        id: "r1".into(),
+        job_id: a.id.clone(),
+        event: ReportEvent::SessionStart,
+        payload: json!({"session_id": "s1"}),
+        seq: 1,
+        at: 0,
+    })
+    .await;
+    let input = json!({"command": format!("echo {}", "x".repeat(300)), "timeout": 5});
+    let token = mint_token(&r.d.store, TOKEN_AGENT, Some(&a.id), &[SCOPE_HOOKS], 1)
+        .await
+        .unwrap();
+    let hook = Request::post("/api/v1/hooks/permission")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"jobId": a.id, "toolName": "Bash", "toolInput": input}).to_string(),
+        ))
+        .unwrap();
+    let local = xherd_api::router(r.d.clone())
+        .layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+    let held = tokio::spawn(call(local.clone(), hook));
+    let mut pid = None;
+    for _ in 0..400 {
+        let j = r.d.action("SC-1", UserAction::Get).await.unwrap();
+        pid = j.waiting.first().map(|w| w.id.clone());
+        if pid.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let pid = pid.expect("a card");
+    let url = format!("/api/v1/jobs/SC-1/permissions/{pid}");
+    let get = || {
+        Request::get(url.clone())
+            .header("host", "127.0.0.1:4740")
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let (s, v) = call(local.clone(), get()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v, json!({"id": pid, "tool": "Bash", "input": input}));
+    // A job's token and a paired device are refused.
+    let job = Request::get(url.clone())
+        .header("host", "127.0.0.1:4740")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(call(local.clone(), job).await.0, StatusCode::UNAUTHORIZED);
+    let device = mint_device(&r, BOX).await;
+    let (s, v) = status_of(&r.app, device_req("GET", &url, &device)).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::FORBIDDEN, json!("steer_only"))
+    );
+
+    // Nor may a job's token answer it.
+    let job = Request::post(url.clone())
+        .header("host", "127.0.0.1:4740")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"answer": "allow", "from": "cli"}).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(call(local.clone(), job).await.0, StatusCode::UNAUTHORIZED);
+
+    // Once answered, the input is gone.
+    let deny = Request::post(url.clone())
+        .header("host", "127.0.0.1:4740")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"answer": "deny", "from": "cli"}).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(call(local.clone(), deny).await.0, StatusCode::OK);
+    held.await.unwrap();
+    let (s, v) = call(local, get()).await;
+    assert_eq!(
+        (s, v["code"].clone()),
+        (StatusCode::CONFLICT, json!("already_answered"))
+    );
 }
 
 // ---- proxied requests (#230, T08) -----------------------------------------------

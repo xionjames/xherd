@@ -21,6 +21,7 @@ mod open_in;
 mod plugin;
 mod provider;
 mod report;
+mod review;
 mod toolchain;
 mod xap;
 
@@ -31,7 +32,7 @@ mod xap;
     about = "Run, watch and steer a herd of coding agents"
 )]
 struct Cli {
-    /// Machine-readable output (XAP commands).
+    /// Machine-readable output (XAP commands, show, diff, …).
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -147,6 +148,27 @@ enum Cmd {
     Plugin(plugin::PluginCmd),
     /// List jobs.
     Ls,
+    /// List what waits for you: jobs and due TODOs, oldest first.
+    Inbox,
+    /// Wait until a job needs you (exit 0) or ends (5); 4 on timeout, 3 when the daemon is unreachable.
+    Wait {
+        job: String,
+        /// Give up after this many seconds.
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+    /// Show what a job waits on: the gate's documents, commit or question, and each waiting card.
+    Show { job: String },
+    /// Allow a job's waiting permission request (`xherd show` prints its id and whole input).
+    Allow {
+        job: String,
+        id: String,
+        /// Allow always, when the request offers it.
+        #[arg(long)]
+        always: bool,
+    },
+    /// Deny a job's waiting permission request (the only one, without an id).
+    Deny { job: String, id: Option<String> },
     /// Install a pack's commands for job runtimes (default: xherd, every runtime switched on).
     Install {
         #[arg(long)]
@@ -525,6 +547,14 @@ fn main() -> ExitCode {
         }
     };
     let json = cli.json;
+    let answers = matches!(
+        cli.cmd,
+        Cmd::Approve { .. } | Cmd::Changes { .. } | Cmd::Allow { .. } | Cmd::Deny { .. }
+    );
+    if answers && review::in_job() {
+        eprintln!("only the user may answer a job; run this outside it");
+        return ExitCode::from(2);
+    }
     let code = match cli.cmd {
         Cmd::Daemon { action: None } => run_daemon(),
         Cmd::Daemon {
@@ -558,7 +588,15 @@ fn main() -> ExitCode {
         Cmd::Doctor => doctor::run(json),
         Cmd::UserToken { rotate } => user_token(rotate),
         Cmd::Pair { host } => pair(host),
-        Cmd::Ls => ls(),
+        Cmd::Ls => ls(json),
+        Cmd::Inbox => with_client(|c| review::inbox(c, json)),
+        Cmd::Wait { job, timeout } => with_client(|c| review::wait(c, &job, timeout, json)),
+        Cmd::Show { job } => with_client(|c| review::show(c, &job, json)),
+        Cmd::Allow { job, id, always } => with_client(|c| {
+            let answer = if always { "allow-always" } else { "allow" };
+            review::answer(c, &job, Some(&id), answer)
+        }),
+        Cmd::Deny { job, id } => with_client(|c| review::answer(c, &job, id.as_deref(), "deny")),
         Cmd::Agent(c) => agent::run(c, json),
         Cmd::Provider(c) => provider::run(c, json),
         Cmd::Flow(c) => flow::run(c, json),
@@ -1136,6 +1174,26 @@ impl Client {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, String> {
+        let (status, v) = self.request(agent, method, path, body)?;
+        if (200..300).contains(&status) {
+            Ok(v)
+        } else {
+            let mut e = v["error"].as_str().unwrap_or("request failed").to_string();
+            if v["code"] == "needs_accept" {
+                e.push_str(" (pass --accept to commit anyway)");
+            }
+            Err(e)
+        }
+    }
+
+    /// The HTTP status and body of an answer; `Err` only when none came.
+    fn request(
+        &self,
+        agent: &ureq::Agent,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(u16, Value), String> {
         let url = format!("{}/api/v1{path}", self.url.trim_end_matches('/'));
         let auth = self.token.as_ref().map(|t| format!("Bearer {t}"));
         let res = if method == "GET" || method == "DELETE" {
@@ -1163,17 +1221,9 @@ impl Client {
             }
         };
         let resp = res.map_err(|e| format!("daemon not reachable at {}: {e}", self.url))?;
-        let ok = resp.status().is_success();
+        let status = resp.status().as_u16();
         let v: Value = resp.into_body().read_json().unwrap_or(Value::Null);
-        if ok {
-            Ok(v)
-        } else {
-            let mut e = v["error"].as_str().unwrap_or("request failed").to_string();
-            if v["code"] == "needs_accept" {
-                e.push_str(" (pass --accept to commit anyway)");
-            }
-            Err(e)
-        }
+        Ok((status, v))
     }
 }
 
@@ -1247,7 +1297,7 @@ fn pair(host: Option<String>) -> i32 {
     0
 }
 
-fn ls() -> i32 {
+fn ls(json: bool) -> i32 {
     let v = match Client::new().and_then(|c| c.call("GET", "/jobs", None)) {
         Ok(v) => v,
         Err(e) => {
@@ -1255,6 +1305,10 @@ fn ls() -> i32 {
             return 1;
         }
     };
+    if json {
+        println!("{v}");
+        return 0;
+    }
     let agents = v["jobs"].as_array().cloned().unwrap_or_default();
     if agents.is_empty() {
         println!("no jobs");

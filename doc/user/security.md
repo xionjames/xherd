@@ -26,7 +26,9 @@ xherd runs coding agents that can read, write and execute. This page says what i
 
 ## An agent that runs the CLI
 
-Whatever runs `xherd` as your user has your rights, approvals included: a coding agent you let [drive xherd](guide.md#driving-xherd-from-a-coding-agent) can pass a gate without you, `pr-review` among them. The human-only gates limit what autonomy approves, not what calls the CLI. A permission rule in that agent stops the plain command only. If the gates must hold, approve them yourself and do not allow the agent to run `xherd approve`.
+Whatever runs `xherd` as your user has your rights, approvals included: a coding agent you let [drive xherd](guide.md#driving-xherd-from-a-coding-agent) can pass a gate without you, `pr-review` among them. The human-only gates limit what autonomy approves, not what calls the CLI. A permission rule in that agent stops the plain command only. The same holds for `xherd allow`, which answers a job's permission request. If the gates and permission requests must hold, answer them yourself and do not allow the agent to run `xherd approve` or `xherd allow`.
+
+Inside a job (`XHERD_ENV=1` or `XHERD_JOB_TOKEN` set), `approve`, `changes`, `allow` and `deny` exit without calling the daemon. That stops a job that runs them by mistake or because text it read told it to type them. It is not a boundary: a job can unset those variables, and on a native install it can call the API itself, which needs no token from this machine. Other commands, such as `send` and `pick-flow`, are not refused. In Docker the jobs cannot read that token and do not have the local user's rights, which is the boundary. A job's own token is refused when it tries to answer a permission request or to read a request's whole input.
 
 ## MCP servers
 
