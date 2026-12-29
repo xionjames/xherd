@@ -129,7 +129,7 @@
     <ul class="list">
       {#each list as c (c.name)}
         <li><div class="row">
-          <span class="grow wrap-any"><b style="font-weight:500">{c.name}</b> <span class="hint">{c.provider}</span></span>
+          <span class="grow wrap-any"><b style="font-weight:500">{c.name}</b> <span class="hint">{c.provider}{presets.find((p) => p.name === c.provider)?.experimental ? ' · experimental' : ''}</span></span>
           <span class="hint" class:warn={c.status !== 'ok'}>{c.status === 'ok' ? '✓ ' : '! '}{STATUS[c.status]}</span>
           <button class="btn sm" disabled={tests[c.name]?.busy} onclick={() => test(c.name)} aria-label={`Test connection ${c.name}`}>Test connection</button>
           <button class="btn sm" onclick={() => startEdit(c)} aria-label={`Edit ${c.name}`}>Edit</button>
@@ -149,14 +149,14 @@
     <div class="row">
       <span class="hint">Add from</span>
       {#each presets as p (p.name)}
-        <button class="btn sm" title={p.description} onclick={() => startAdd(p)}>{p.label || p.name}</button>
+        <button class="btn sm" title={p.description} onclick={() => startAdd(p)}>{p.label || p.name}{p.experimental ? ' (experimental)' : ''}</button>
       {/each}
       {#if loaded && !presets.length}<span class="hint">No provider plugin is installed.</span>{/if}
     </div>
   </div>
   {#if open && preset}
     <div class="cb tight">
-      <h3>{editing ? `Edit ${editing}` : `New ${preset.label || preset.name} connection`}</h3>
+      <h3>{editing ? `Edit ${editing}` : `New ${preset.label || preset.name} connection`}{#if preset.experimental} <span class="hint">experimental</span>{/if}</h3>
       {#if preset.description}<p class="hint">{preset.description}</p>{/if}
       <label class="f">Name
         <input bind:value={name} disabled={!!editing} autocomplete="off" spellcheck="false" />

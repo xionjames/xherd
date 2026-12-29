@@ -351,6 +351,8 @@ export interface PluginInfo {
   settings: PluginSetting[];
   /** Switched on (read live from the saved config). */
   enabled: boolean;
+  /** Not yet run against the real thing: the UI says so. */
+  experimental?: boolean;
   /** Has an interactive login; its status is the check `plugin:<name>:login`. */
   login: boolean;
   /** A runtime plugin that takes a model; its suggestions come from `GET /runtimes/{name}/models`. */
@@ -839,7 +841,7 @@ export interface StorageReport {
 /** Model providers (R10): a plugin's fields and what it does for each runtime. Secrets come back as `{ set }` only (R4). */
 export interface ProviderField { id: string; label: string; secret: boolean; required: boolean; default: string | null; url: boolean }
 export interface ProviderRuntime { env: Record<string, string>; modelEnv: string[]; args: string[]; jsonEnv: Record<string, unknown>; model: string; models: string[]; notes: string }
-export interface ProviderPreset { name: string; label: string; description: string; fields: ProviderField[]; runtimes: Record<string, ProviderRuntime> }
+export interface ProviderPreset { name: string; label: string; description: string; fields: ProviderField[]; runtimes: Record<string, ProviderRuntime>; experimental?: boolean }
 export type ProviderStatus = 'ok' | 'missing-values' | 'provider-unavailable';
 export interface ProviderConnection {
   name: string;

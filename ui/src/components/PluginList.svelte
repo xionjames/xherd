@@ -165,7 +165,7 @@
               disabled={last} aria-label={p.label || p.name} onchange={() => toggle(p)} />
               <span class="tick" aria-hidden="true">✓</span></label>
             <div><h3>{p.label || p.name}</h3><p class="hint">{p.description}</p>
-              <p class="hint">{KIND_ONE[p.kind] ?? p.kind} · {p.version}{p.builtin ? ' · built in' : ''}</p>
+              <p class="hint">{KIND_ONE[p.kind] ?? p.kind} · {p.version}{p.builtin ? ' · built in' : ''}{p.experimental ? ' · experimental' : ''}</p>
               {#if p.source}<p class="hint wrap-any">from {short(p.source)}</p>{:else if !p.builtin}<p class="hint">installed by hand, not pinned</p>{/if}</div></div>
           <div class="tf">
             <span class="ckst {st.tone === 'off' ? '' : st.tone}" aria-hidden="true">{st.tone === 'ok' ? '✓' : st.tone === 'bad' ? '✕' : st.tone === 'opt' ? '–' : '○'}</span>
