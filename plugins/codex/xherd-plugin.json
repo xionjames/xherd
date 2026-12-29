@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "label": "Codex",
   "description": "The OpenAI Codex CLI in a tmux session (terminal driver).",
+  "experimental": true,
   "data": {
     "terminal": {
       "limitPatterns": ["(?i)you.?ve hit your usage limit"],

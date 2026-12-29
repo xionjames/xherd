@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "label": "Ollama",
   "description": "Run an agent on models served by an Ollama server, with no API key.",
+  "experimental": true,
   "data": {
     "fields": [
       { "id": "baseUrl", "label": "Base URL", "default": "http://localhost:11434", "url": true }

@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "label": "Custom endpoint",
   "description": "Run an agent against any endpoint you name: a gateway, a proxy or a local server. Claude Code needs one that speaks the Anthropic API; opencode one that speaks the OpenAI API, Codex one that speaks the OpenAI Responses API.",
+  "experimental": true,
   "data": {
     "fields": [
       { "id": "baseUrl", "label": "Base URL", "required": true, "url": true },
