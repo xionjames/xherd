@@ -603,6 +603,27 @@ async fn a_stop_ends_the_cards_only_with_no_background_task() {
     }
 }
 
+/// #391 R9: an ACP job has no terminal, so a card left when its turn ends was
+/// not answered there.
+#[tokio::test]
+async fn an_acp_turn_end_does_not_record_an_answer_in_the_terminal() {
+    let t = running_job(Default::default(), |j| {
+        j.driver = xherd_core::job::Driver::Acp;
+    })
+    .await;
+    // An ACP job's chat log starts with its first update.
+    let update = json!({"sessionUpdate": "agent_message_chunk",
+        "content": {"type": "text", "text": "Starting"}});
+    t.d.sup
+        .acp_update(&t.job.id, AcpEvent::Update(update.to_string()));
+    let hook = request(&t, "Bash", false);
+    let ids = cards(&t, 1).await;
+
+    t.d.report(report(&t.job, "r2", ReportEvent::Stop, 2, Value::Null))
+        .await;
+    assert_session_ended(&t, hook, &ids[0]).await;
+}
+
 #[tokio::test]
 async fn the_job_stays_blocked_when_the_turn_ends_and_a_sub_agent_waits() {
     let t = running().await;

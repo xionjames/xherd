@@ -4712,7 +4712,8 @@ impl Actor {
 
     /// Cards the runtime's reports show were answered in its terminal (R19):
     /// the tool ran (the same call, by the same agent), or the turn ended with
-    /// no background task that could still be asking.
+    /// no background task that could still be asking. An ACP job has no
+    /// terminal: a card left at the end of its turn was dropped unanswered.
     async fn end_answered_in_terminal(&mut self, r: &Report) {
         let ids: Vec<String> = match r.event {
             ReportEvent::PostToolUse => {
@@ -4741,9 +4742,13 @@ impl Actor {
             }
             _ => return,
         };
+        let state = if self.job.driver == xherd_core::job::Driver::Acp {
+            xherd_core::chat::Resolution::SessionEnded
+        } else {
+            xherd_core::chat::Resolution::InTerminal
+        };
         for id in ids {
-            self.end_permission(&id, xherd_core::chat::Resolution::InTerminal)
-                .await;
+            self.end_permission(&id, state.clone()).await;
         }
     }
 
