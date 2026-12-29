@@ -1,5 +1,7 @@
 //! Reading and answering jobs from the terminal (issue #379): `xherd show`,
-//! `inbox`, `allow` and `deny`.
+//! `inbox`, `wait`, `allow` and `deny`.
+
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -225,6 +227,80 @@ fn item_line(i: &Value) -> String {
         inline(&i["id"]),
         inline(&i["title"])
     )
+}
+
+/// How long `wait` puts up with no answer or a 5xx, so a daemon restart is
+/// ridden out.
+const UNREACHABLE_AFTER: Duration = Duration::from_secs(30);
+
+/// `xherd wait <job>` (R12): polls until the job needs the user (exit 0) or
+/// ends (5), `timeout` passes (4), the daemon stays unreachable (3) or it
+/// refuses (2).
+pub fn wait(c: &Client, job: &str, timeout: Option<u64>, json: bool) -> i32 {
+    let deadline = timeout.map(|s| Instant::now() + Duration::from_secs(s));
+    // A daemon that hangs must not hold the command much past its limits.
+    let agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(1)))
+        .timeout_global(Some(Duration::from_secs(
+            timeout.unwrap_or(10).clamp(1, 10),
+        )))
+        .build()
+        .new_agent();
+    let report = |code: i32, status: &Value, result: &str, text: &str| {
+        if json {
+            println!(
+                "{}",
+                json!({"job": job, "status": status, "result": result, "text": text})
+            );
+        } else {
+            let status = status.as_str().map_or("unknown".into(), clean);
+            let text = clean(text).replace('\n', " ");
+            println!("job {} ({status}): {text}", clean(job));
+        }
+        code
+    };
+    let mut status = Value::Null;
+    let mut failing_since = None;
+    loop {
+        let asked = Instant::now();
+        let failure = match c.request(&agent, "GET", &format!("/jobs/{job}"), None) {
+            Ok((200, v)) => {
+                failing_since = None;
+                let j = &v["job"];
+                status = j["status"].clone();
+                if matches!(
+                    status.as_str(),
+                    Some("done" | "cancelled" | "error" | "paused")
+                ) {
+                    return report(5, &status, "ended", "ended");
+                }
+                if needs_user(j) {
+                    let text = job_item(j)["text"].as_str().unwrap_or("").to_string();
+                    return report(0, &status, "needs-you", &text);
+                }
+                None
+            }
+            Ok((code, v)) if code < 500 => {
+                let e = v["error"].as_str().unwrap_or("request failed");
+                eprintln!("xherd wait: {}", clean(e));
+                return 2;
+            }
+            Ok((code, _)) => Some(format!("the daemon answered {code}")),
+            Err(e) => Some(e),
+        };
+        if let Some(e) = failure
+            && failing_since.get_or_insert(asked).elapsed() >= UNREACHABLE_AFTER
+        {
+            return report(3, &status, "unreachable", &e);
+        }
+        let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        if left.is_some_and(|l| l.is_zero()) {
+            return report(4, &status, "timeout", "timed out");
+        }
+        let pause = Duration::from_secs(2);
+        std::thread::sleep(left.map_or(pause, |l| l.min(pause)));
+    }
 }
 
 /// Whether this runs inside a job, where only the user's commands that answer

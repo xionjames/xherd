@@ -1796,3 +1796,91 @@ fn inbox_ls_json_prints_the_jobs() {
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v, serde_json::from_str::<serde_json::Value>(&jobs).unwrap());
 }
+
+#[test]
+fn wait_returns_when_the_job_needs_you() {
+    let running = job_reply(
+        serde_json::json!({"status": "running"}),
+        serde_json::json!([]),
+    );
+    let asks = job_reply(
+        serde_json::json!({"lastMessage": "Which \u{1b}[2J\none?"}),
+        serde_json::json!([]),
+    );
+    // A 5xx answer (a restarting daemon) is ridden out.
+    let replies = [
+        ("200 OK", running.as_str()),
+        ("502 Bad Gateway", "{}"),
+        ("200 OK", asks.as_str()),
+    ];
+    let (code, out, requests) = listing(&["wait", "demo"], &replies);
+    assert_eq!(code, Some(0));
+    assert_eq!(out, "job demo (waiting-input): Which \\u{1b}[2J one?\n");
+    assert!(
+        requests[0].starts_with("GET /api/v1/jobs/demo "),
+        "{requests:?}"
+    );
+
+    let (code, out, _) = listing(&["wait", "demo", "--json"], &[("200 OK", &asks)]);
+    assert_eq!(code, Some(0));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({"job": "demo", "status": "waiting-input", "result": "needs-you",
+            "text": "Which \u{1b}[2J\none?"})
+    );
+}
+
+#[test]
+fn wait_exit_codes_for_ended_timeout_and_refused() {
+    // Ended is checked before needs-you: a paused job that kept a gate is ended.
+    for status in ["done", "cancelled", "error", "paused"] {
+        let gate = serde_json::json!({"kind": "commit", "id": "C02", "files": []});
+        let reply = job_reply(
+            serde_json::json!({"status": status, "gate": gate}),
+            serde_json::json!([]),
+        );
+        let (code, out, _) = listing(&["wait", "demo"], &[("200 OK", &reply)]);
+        assert_eq!(code, Some(5), "{status}");
+        assert_eq!(out, format!("job demo ({status}): ended\n"));
+    }
+
+    let running = job_reply(
+        serde_json::json!({"status": "running"}),
+        serde_json::json!([]),
+    );
+    let (code, out, _) = listing(
+        &["wait", "demo", "--timeout", "0", "--json"],
+        &[("200 OK", &running)],
+    );
+    assert_eq!(code, Some(4));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["result"], "timeout");
+    assert_eq!(v["status"], "running");
+
+    let (code, out, _) = listing(
+        &["wait", "nope"],
+        &[("404 Not Found", r#"{"error":"no such job"}"#)],
+    );
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+}
+
+/// Takes the real 30 seconds a daemon may stay unreachable.
+#[test]
+fn wait_gives_up_on_an_unreachable_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let url = format!("http://127.0.0.1:{}", free_port());
+    let env = [("XHERD_URL", url.as_str())];
+    let began = std::time::Instant::now();
+    let o = xherd(
+        home.path(),
+        home.path(),
+        &["wait", "demo", "--json"],
+        &env,
+        "",
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(began.elapsed() >= Duration::from_secs(30));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["result"], "unreachable");
+}

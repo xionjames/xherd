@@ -150,6 +150,13 @@ enum Cmd {
     Ls,
     /// List what waits for you: jobs and due TODOs, oldest first.
     Inbox,
+    /// Wait until a job needs you (exit 0) or ends (5); 4 on timeout, 3 when the daemon is unreachable.
+    Wait {
+        job: String,
+        /// Give up after this many seconds.
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
     /// Show what a job waits on: the gate's documents, commit or question, and each waiting card.
     Show { job: String },
     /// Allow a job's waiting permission request (`xherd show` prints its id and whole input).
@@ -583,6 +590,7 @@ fn main() -> ExitCode {
         Cmd::Pair { host } => pair(host),
         Cmd::Ls => ls(json),
         Cmd::Inbox => with_client(|c| review::inbox(c, json)),
+        Cmd::Wait { job, timeout } => with_client(|c| review::wait(c, &job, timeout, json)),
         Cmd::Show { job } => with_client(|c| review::show(c, &job, json)),
         Cmd::Allow { job, id, always } => with_client(|c| {
             let answer = if always { "allow-always" } else { "allow" };
