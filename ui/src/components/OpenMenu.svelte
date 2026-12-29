@@ -52,6 +52,5 @@
 </div>
 
 <style>
-  .anchor { position: relative; }
   .mpad { padding: 6px 10px; }
 </style>
