@@ -273,7 +273,7 @@ async fn tasks_and_commit_with_real_git() {
     xap(&t, "c1", "tasks.sync", json!({})).await.unwrap();
     let r = xap(&t, "c1b", "tasks.sync", json!({})).await.unwrap();
     assert_eq!(r["changed"], false);
-    assert_eq!(r["reason"], "the tasks already match tasks.md");
+    assert_eq!(r["reason"], "the tasks already match the task file");
     xap(&t, "c2", "task.start", json!({"id": "T01"}))
         .await
         .unwrap();

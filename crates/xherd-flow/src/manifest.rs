@@ -598,7 +598,7 @@ mod tests {
     fn builtin_has_descriptions_and_the_auto_flow() {
         let p = crate::builtin();
         let names: Vec<&str> = p.triage_candidates().iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, ["bugfix", "feature", "quick"]);
+        assert_eq!(names, ["bugfix", "feature", "plan", "quick"]);
         let auto = p.flow("auto").unwrap();
         assert_eq!(auto.start, "{prefix}triage {key} {prompt}");
         assert_eq!(auto.stages.len(), 1);
@@ -636,6 +636,31 @@ mod tests {
         assert_eq!(f.after("ship").unwrap().id, "pr-review");
         assert_eq!(p.install["claude-code"].slash_enters, 1);
         assert!(f.stages.iter().all(|s| s.label.is_none()));
+
+        let plan = p.flow("plan").unwrap();
+        assert_eq!(plan.start, "{prefix}plan {key} {prompt}");
+        let stages: Vec<(&str, Role, Class)> = plan
+            .stages
+            .iter()
+            .map(|s| (s.id.as_str(), s.role, s.class))
+            .collect();
+        assert_eq!(
+            stages,
+            [
+                ("plan", Role::Tasks, Class::Critical),
+                ("implement", Role::Implement, Class::Code),
+                ("review", Role::Review, Class::Routine),
+                ("ship", Role::Ship, Class::Critical),
+                ("pr-review", Role::Pr, Class::HumanOnly),
+                ("pr", Role::Pr, Class::HumanOnly),
+            ]
+        );
+        assert_eq!(plan.stage("plan").unwrap().docs(), ["plan.md"]);
+        assert!(plan.stage("plan").unwrap().gates_tasks());
+        // From the plan gate on, the stages are the feature flow's.
+        for (a, b) in plan.stages[1..].iter().zip(&f.stages[3..]) {
+            assert_eq!((&a.id, &a.command, &a.then), (&b.id, &b.command, &b.then));
+        }
 
         let b = p.flow("bugfix").unwrap();
         assert_eq!(b.start, "{prefix}bugfix {key} {prompt}");
@@ -716,6 +741,7 @@ mod tests {
         };
         assert_eq!(eligible("feature"), ["spec", "design"]);
         assert_eq!(eligible("bugfix"), ["analysis"]);
+        assert_eq!(eligible("plan"), ["plan"]);
         assert!(eligible("quick").is_empty());
     }
 
@@ -725,6 +751,7 @@ mod tests {
         assert_eq!(p.flow("feature").unwrap().tasks_file(), "tasks.md");
         assert_eq!(p.flow("bugfix").unwrap().tasks_file(), "tasks.md");
         assert_eq!(p.flow("quick").unwrap().tasks_file(), "tasks.md");
+        assert_eq!(p.flow("plan").unwrap().tasks_file(), "plan.md");
 
         let mut flow = p.flow("feature").unwrap().clone();
         let stage = flow.stages.iter_mut().find(|s| s.id == "tasks").unwrap();

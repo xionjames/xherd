@@ -2551,7 +2551,7 @@ async fn flow_assignment_routes() {
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(v["flows"].as_array().unwrap().len(), 4);
+    assert_eq!(v["flows"].as_array().unwrap().len(), 5);
     let flow_of = |name: &str| {
         v["flows"]
             .as_array()

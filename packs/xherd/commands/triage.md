@@ -25,9 +25,10 @@ chooses the flow: change no file of the repository and write no `spec.md`,
    touches (no more than needed to tell the flows apart).
 4. Decide which candidate fits. Pick one only when it clearly fits and no other
    does; a bug with a known symptom is `bugfix`, a small local change with one
-   obvious approach is `quick`, anything that needs a design decision, a data
-   model or API change, or many files is `feature`. Never invent a flow and
-   never pick `none` or `auto`. A flow listed with `--pack` comes from a plugin:
+   obvious approach is `quick`, work of several commits or a few files with one
+   approach and no data model, API or dependency decision is `plan`, anything
+   that needs a design decision, a data model or API change, or many files is
+   `feature`. Never invent a flow and never pick `none` or `auto`. A flow listed with `--pack` comes from a plugin:
    pick it when its description fits the work better than the others.
 5. Write `.xherd/spec/memory.md` (state: triage done and which flow, what you
    learned about the work, a short code map of the files you looked at, how to
