@@ -77,7 +77,7 @@ export function fixMessage(findings: Finding[], choices: Choices, text: string):
   const skip = chosen(findings, choices, 'skip');
   return [
     ...(text.trim() ? [text.trim(), ''] : []),
-    'Fix these review findings. For each, add a task with `source: review` to tasks.md, run `xherd tasks sync`, implement them one by one, then run `xherd stage enter review` again and update review.md:',
+    'Fix these review findings. For each, add a task with `source: review` to the task list (tasks.md, or plan.md in a plan job), run `xherd tasks sync`, implement them one by one, then run `xherd stage enter review` again and update review.md:',
     ...chosen(findings, choices, 'fix').map(line),
     ...(skip.length ? ['', 'Do not fix these; leave them in review.md as left, with the reason:', ...skip.map(line)] : []),
   ].join('\n');

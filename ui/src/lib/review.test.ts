@@ -90,6 +90,7 @@ describe('fixMessage', () => {
   it('lists what to fix and what to leave', () => {
     const m = fixMessage(findings, {}, '');
     expect(m).toMatch(/^Fix these review findings\./);
+    expect(m).toContain('(tasks.md, or plan.md in a plan job)');
     expect(m).toContain('\n- F01 (major) Title F01 at a.rs:3\n');
     expect(m).toContain('Do not fix these; leave them in review.md as left, with the reason:\n- F02 (minor) Title F02');
     expect(m).not.toContain('F03');
