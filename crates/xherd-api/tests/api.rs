@@ -3462,6 +3462,16 @@ async fn permission_and_question_routes() {
     )
     .await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    // The CLI is a source too: past the `from` check.
+    let (s, v) = call(
+        app.clone(),
+        post(
+            "/api/v1/jobs/SC-1/questions/q9".into(),
+            json!({"answers": [[0]], "from": "cli"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
     let (s, v) = call(
         app.clone(),
         post(

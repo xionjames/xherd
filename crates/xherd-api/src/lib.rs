@@ -3383,10 +3383,11 @@ fn answered_from(from: &str) -> ApiResult<AnsweredFrom> {
         "chat" => Ok(AnsweredFrom::Chat),
         "inbox" => Ok(AnsweredFrom::Inbox),
         "terminal" => Ok(AnsweredFrom::Terminal),
+        "cli" => Ok(AnsweredFrom::Cli),
         other => Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "bad_answer",
-            format!("from must be chat, inbox or terminal, not {other:?}"),
+            format!("from must be chat, inbox, terminal or cli, not {other:?}"),
         )),
     }
 }

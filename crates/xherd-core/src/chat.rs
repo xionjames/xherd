@@ -148,6 +148,8 @@ pub enum AnsweredFrom {
     Chat,
     Inbox,
     Terminal,
+    /// `xherd allow` or `xherd deny` (R8).
+    Cli,
 }
 
 /// How a permission or question card ended.

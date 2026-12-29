@@ -2,7 +2,7 @@
 // draws, the Chat / Terminal choice, the slash menu and path links.
 
 import { pathUnder } from './termLinks';
-import type { ChatEvent, ChatQuestion, JobView, PermOption, PlanItem, Resolution, Waiting } from './types';
+import type { AnsweredFrom, ChatEvent, ChatQuestion, JobView, PermOption, PlanItem, Resolution, Waiting } from './types';
 
 /** An event the list shows; `xherd` marks a message the flow typed, not the person. */
 export type Item = ChatEvent & { xherd?: boolean };
@@ -68,11 +68,15 @@ export function runningTool(items: Item[]): string | null {
   return null;
 }
 
+const ANSWERED_FROM: Record<AnsweredFrom, string> = {
+  chat: 'in the chat', inbox: 'in the Inbox', terminal: 'in the terminal', cli: 'from the CLI',
+};
+
 /** What a resolved card says; null while it waits. */
 export function resolutionText(r: Resolution): string | null {
   switch (r.state) {
     case 'waiting': return null;
-    case 'answered': return `${r.answer} · ${r.from === 'chat' ? 'in the chat' : r.from === 'inbox' ? 'in the Inbox' : 'in the terminal'}`;
+    case 'answered': return `${r.answer} · ${ANSWERED_FROM[r.from]}`;
     case 'in-terminal': return 'Answered in the terminal';
     case 'timed-out': return 'No answer in time: answer in the terminal';
     case 'lost': return 'Lost when xherd restarted: answer in the terminal';
