@@ -31,7 +31,7 @@ video { margin-top: -32px; aspect-ratio: 16 / 9; background: #0a0f1c; }
 ul.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; list-style: none; padding: 0; margin: 0; }
 ul.facts li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; color: var(--ink-2); }
 ul.facts strong { display: block; color: var(--ink); }
-.install { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
+.install { display: grid; gap: 16px; }
 .install > div { min-width: 0; }
 pre { background: #0a0f1c; color: #d5dceb; border-radius: 12px; padding: 18px; overflow-x: auto; font: 13px/1.7 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace; }
 .note { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 18px; }
