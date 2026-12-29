@@ -206,10 +206,11 @@ pub enum UserAction {
     /// A job that stopped without a remote has one now (R9): a new session
     /// with the ship command. `Daemon::set_origin` added and pushed it first.
     ShipAgain,
-    /// Move a quick job to the feature flow (R6, R7): `Daemon::promote`
-    /// resolved the feature stages' agents and fresh checks first (they need
-    /// the store); the actor re-checks the job and applies them.
+    /// Promote the job to `flow` (#365, R6-R7): `Daemon::promote` resolved
+    /// that flow's agents and fresh checks first (they need the store); the
+    /// actor re-checks the job and applies them.
     Promote {
+        flow: String,
         stage_agents: BTreeMap<String, xherd_core::agent_def::StageAgent>,
         fresh_checks: BTreeSet<String>,
         agents: BTreeMap<String, xherd_core::agent_def::JobAgent>,
@@ -421,7 +422,6 @@ pub struct ActionError {
 
 /// Lines of scrollback an action's pane keeps for its log (R13).
 const ACTION_HISTORY_LINES: u32 = 20_000;
-/// The feature start command's prompt for a promoted job (R7).
 /// What the flow chosen by triage starts with (R4).
 fn triage_note(reason: &str) -> String {
     format!(
@@ -429,7 +429,27 @@ fn triage_note(reason: &str) -> String {
     )
 }
 
-const PROMOTE_NOTE: &str = "This job was promoted from the quick flow: .xherd/spec/ticket.md holds what was asked, the commits on the branch are already made and memory.md says what was done. Run git status: uncommitted changes left by a dropped proposal belong in the tasks' files. Delete the stale .xherd/spec/pr.md if there is one.";
+/// The start command's prompt for a job promoted from the `from` flow (R7).
+fn promote_note(from: &str) -> String {
+    let (read, stale) = if from == xherd_core::new::FLOW_PLAN {
+        (
+            " .xherd/spec/plan.md holds the plan so far: read it.",
+            ".xherd/spec/pr.md and .xherd/spec/review.md if there are any",
+        )
+    } else {
+        ("", ".xherd/spec/pr.md if there is one")
+    };
+    format!(
+        "This job was promoted from the {from} flow: .xherd/spec/ticket.md holds what was asked, the commits on the branch are already made and memory.md says what was done.{read} Run git status: uncommitted changes left by a dropped proposal belong in the tasks' files. Delete the stale {stale}."
+    )
+}
+
+/// The refusal for a promotion `promote_targets` does not list (#365, R6).
+pub(crate) fn not_promotable(job: &str, flow: &str) -> String {
+    format!(
+        "{job} cannot be promoted to {flow}: a quick job can be promoted to plan or feature, a plan job to feature"
+    )
+}
 
 /// How long Stop waits after Ctrl-C before killing the session (R11).
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -3415,7 +3435,7 @@ impl Actor {
             }
             // A quick job's hold also says what to do about it (R4).
             let size_hint = if self.job.flow.as_deref() == Some(xherd_core::new::FLOW_QUICK) {
-                "; a change this size may need the feature flow: promote the job"
+                "; a change this size may need the plan or feature flow: promote the job"
             } else {
                 ""
             };
@@ -4236,11 +4256,13 @@ impl Actor {
                 "user.ship-again"
             }
             UserAction::Promote {
+                flow,
                 stage_agents,
                 fresh_checks,
                 agents,
             } => {
-                self.promote(stage_agents, fresh_checks, agents).await?;
+                self.promote(flow, stage_agents, fresh_checks, agents)
+                    .await?;
                 "user.promote"
             }
             UserAction::SwitchFlow {
@@ -4959,29 +4981,27 @@ impl Actor {
         Ok(())
     }
 
-    /// Promote a quick job to the feature flow (R6, R7): its worktree, branch,
-    /// done commits and `memory.md` stay; it restarts at the spec stage in a
-    /// new session. Checked again here: the job may have moved since
-    /// `Daemon::promote` read it.
+    /// Promote the job to the `to` flow (#365, R6-R7): its worktree, branch,
+    /// done commits and `memory.md` stay; it restarts at that flow's first
+    /// stage in a new session. Checked again here: the job may have moved
+    /// since `Daemon::promote` read it.
     async fn promote(
         &mut self,
+        to: &str,
         stage_agents: &BTreeMap<String, xherd_core::agent_def::StageAgent>,
         fresh_checks: &BTreeSet<String>,
         agents: &BTreeMap<String, xherd_core::agent_def::JobAgent>,
     ) -> Result<(), ActionError> {
-        use xherd_core::new::{FLOW_FEATURE, FLOW_QUICK};
         let name = self.job.name.clone();
         let builtin = self.job.pack.as_deref() == Some(xherd_flow::BUILTIN);
-        if !builtin || self.job.flow.as_deref() != Some(FLOW_QUICK) {
-            return Err(refuse(
-                "not_allowed",
-                format!("{name} does not run the quick flow"),
-            ));
+        let from = self.job.flow.clone().unwrap_or_default();
+        if !builtin || !xherd_core::new::promote_targets(&from).contains(&to) {
+            return Err(refuse("not_allowed", not_promotable(&name, to)));
         }
         if self.job.pr_url.is_some() {
             return Err(refuse(
                 "has_pr",
-                format!("{name} has a pull request: it stays on the quick flow"),
+                format!("{name} has a pull request: it stays on the {from} flow"),
             ));
         }
         if next_status(self.job.status, Trigger::Promote).is_none() {
@@ -5008,27 +5028,29 @@ impl Actor {
         let Some(pack) = self.env.packs.get(xherd_flow::BUILTIN) else {
             return Err(refuse("not_allowed", "the built-in pack is not installed"));
         };
-        let Some(flow) = pack.flow(FLOW_FEATURE) else {
-            return Err(refuse("not_allowed", "the pack has no feature flow"));
+        let flow = pack.flow(to);
+        let Some((flow, stage)) = flow.and_then(|f| Some((f, f.stages.first()?.id.clone()))) else {
+            return Err(refuse("not_allowed", format!("the pack has no {to} flow")));
         };
         let key = self.job.ticket_ref().to_string();
+        let note = promote_note(&from);
         let command = pack
             .command(
                 self.runtime_name(),
                 &flow.start,
-                &[("key", &key), ("prompt", PROMOTE_NOTE), ("commit", "")],
+                &[("key", &key), ("prompt", &note), ("commit", "")],
             )
             .map_err(|e| refuse("flow", e))?
             .trim_end()
             .to_string();
         self.switch_flow(
-            FLOW_FEATURE,
-            "spec",
+            to,
+            &stage,
             command,
             stage_agents,
             fresh_checks,
             agents,
-            "promoted to feature",
+            &format!("promoted to {to}"),
         )
         .await;
         Ok(())

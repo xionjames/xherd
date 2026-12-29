@@ -1025,26 +1025,27 @@ impl Daemon {
         })
     }
 
-    /// Move a quick job to the feature flow (R6, R7, R8). The feature stages'
-    /// agents and fresh-context checks are resolved here as at creation (they
-    /// need the store); the actor checks the job again and applies them.
-    pub async fn promote(&self, who: &str) -> Result<Job, ActionError> {
-        use xherd_core::new::{FLOW_FEATURE, FLOW_QUICK};
+    /// Promote a quick job to the plan or feature flow, or a plan job to the
+    /// feature flow (#365, R6-R7). The target stages' agents and fresh-context
+    /// checks are resolved here as at creation (they need the store); the
+    /// actor checks the job again and applies them.
+    pub async fn promote(&self, who: &str, flow: &str) -> Result<Job, ActionError> {
         let job = self.action(who, UserAction::Get).await?;
+        let from = job.flow.as_deref().unwrap_or_default();
         if job.pack.as_deref() != Some(xherd_flow::BUILTIN)
-            || job.flow.as_deref() != Some(FLOW_QUICK)
+            || !xherd_core::new::promote_targets(from).contains(&flow)
         {
             return Err(action_error(
                 "not_allowed",
-                format!("{} does not run the quick flow", job.name),
+                actor::not_promotable(&job.name, flow),
             ));
         }
-        let (stage_agents, fresh_checks, agents) = self
-            .flow_plan(&job, xherd_flow::BUILTIN, FLOW_FEATURE)
-            .await?;
+        let (stage_agents, fresh_checks, agents) =
+            self.flow_plan(&job, xherd_flow::BUILTIN, flow).await?;
         self.action(
             who,
             UserAction::Promote {
+                flow: flow.to_string(),
                 stage_agents,
                 fresh_checks,
                 agents,

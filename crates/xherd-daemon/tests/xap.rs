@@ -2530,7 +2530,10 @@ async fn a_quick_jobs_large_commit_hold_suggests_promoting() {
         why.contains("large diff: 1100 changed lines, limit 1000"),
         "{why}"
     );
-    assert!(why.contains("promote the job"), "{why}");
+    assert!(
+        why.contains("plan or feature flow: promote the job"),
+        "{why}"
+    );
 
     let t = setup().await;
     std::fs::write(t.wt.path().join("b.txt"), "b\n".repeat(1100)).unwrap();
@@ -2644,7 +2647,7 @@ async fn promote_moves_a_quick_job_to_the_feature_flow() {
     stop(&t, 3).await;
     assert_eq!(get(&t).await.status, Status::WaitingInput);
 
-    let a = t.d.promote("SC-1").await.unwrap();
+    let a = t.d.promote("SC-1", "feature").await.unwrap();
     assert_eq!(a.flow.as_deref(), Some("feature"));
     assert_eq!(a.stage.as_deref(), Some("spec"));
     assert!(a.gate.is_none());
@@ -2660,18 +2663,57 @@ async fn promote_moves_a_quick_job_to_the_feature_flow() {
     assert!(t.wt.path().join("b.txt").exists());
 }
 
-/// R6: only a quick job that waits, without a pull request, can be promoted.
+/// #365, R6, R7: a quick job can also go to the plan flow, and starts at its
+/// plan stage.
+#[tokio::test]
+async fn promote_moves_a_quick_job_to_the_plan_flow() {
+    let t = setup_flow("quick").await;
+    stop(&t, 1).await;
+    let a = t.d.promote("SC-1", "plan").await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("plan"));
+    assert_eq!(a.stage.as_deref(), Some("plan"));
+    let prompt = a.next_prompt.unwrap();
+    assert!(prompt.starts_with("/xherd:plan"), "{prompt}");
+    assert!(prompt.contains("promoted from the quick flow"), "{prompt}");
+    assert!(!prompt.contains("plan.md"), "{prompt}");
+}
+
+/// #365, R6, R7: a plan job goes to the feature flow, told to read its plan.
+#[tokio::test]
+async fn promote_moves_a_plan_job_to_the_feature_flow() {
+    let t = setup_flow("plan").await;
+    stop(&t, 1).await;
+    let a = t.d.promote("SC-1", "feature").await.unwrap();
+    assert_eq!(a.flow.as_deref(), Some("feature"));
+    assert_eq!(a.stage.as_deref(), Some("spec"));
+    let prompt = a.next_prompt.unwrap();
+    assert!(prompt.starts_with("/xherd:feature"), "{prompt}");
+    assert!(prompt.contains("promoted from the plan flow"), "{prompt}");
+    assert!(prompt.contains(".xherd/spec/plan.md"), "{prompt}");
+    assert!(prompt.contains(".xherd/spec/review.md"), "{prompt}");
+}
+
+/// R6: only a quick or plan job that waits, without a pull request, can be
+/// promoted, and only upwards.
 #[tokio::test]
 async fn promote_is_refused_outside_its_cases() {
     let t = setup().await;
     stop(&t, 1).await;
-    let e = t.d.promote("SC-1").await.unwrap_err();
+    let e = t.d.promote("SC-1", "feature").await.unwrap_err();
     assert_eq!(e.code, "not_allowed", "{e}");
-    assert!(e.message.contains("quick flow"), "{e}");
+    assert!(e.message.contains("cannot be promoted"), "{e}");
+
+    for (flow, to) in [("plan", "plan"), ("feature", "plan"), ("quick", "bugfix")] {
+        let t = setup_flow(flow).await;
+        stop(&t, 1).await;
+        let e = t.d.promote("SC-1", to).await.unwrap_err();
+        assert_eq!(e.code, "not_allowed", "{flow} to {to}: {e}");
+        assert_eq!(get(&t).await.flow.as_deref(), Some(flow));
+    }
 
     let t = setup_flow("quick").await;
     assert_eq!(get(&t).await.status, Status::Running);
-    let e = t.d.promote("SC-1").await.unwrap_err();
+    let e = t.d.promote("SC-1", "feature").await.unwrap_err();
     assert_eq!(e.code, "not_allowed", "{e}");
 
     let t = setup_tweaked(json!({"freshSessions": true}), None, None, "quick", |a| {
@@ -2679,7 +2721,7 @@ async fn promote_is_refused_outside_its_cases() {
     })
     .await;
     stop(&t, 1).await;
-    let e = t.d.promote("SC-1").await.unwrap_err();
+    let e = t.d.promote("SC-1", "feature").await.unwrap_err();
     assert_eq!(e.code, "has_pr", "{e}");
     assert_eq!(get(&t).await.flow.as_deref(), Some("quick"));
 }

@@ -132,10 +132,22 @@ pub fn continue_name(old: &str, taken: impl Fn(&str) -> bool) -> String {
 pub const FLOW_NONE: &str = "none";
 pub const FLOW_QUICK: &str = "quick";
 pub const FLOW_FEATURE: &str = "feature";
+/// One plan with its tasks at one gate, then as `feature`.
+pub const FLOW_PLAN: &str = "plan";
 /// The built-in triage flow: one stage that picks the real flow.
 pub const FLOW_AUTO: &str = "auto";
 pub const DEFAULT_FLOW: &str = FLOW_FEATURE;
 const BUILTIN_PACK: &str = "xherd";
+
+/// The flows the user can promote a job of the built-in pack's `flow` to
+/// (#365, R6). Empty: it cannot be promoted.
+pub fn promote_targets(flow: &str) -> &'static [&'static str] {
+    match flow {
+        FLOW_QUICK => &[FLOW_PLAN, FLOW_FEATURE],
+        FLOW_PLAN => &[FLOW_FEATURE],
+        _ => &[],
+    }
+}
 
 static KEY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^#?[A-Z0-9][A-Z0-9_-]{0,39}$").unwrap());
@@ -594,6 +606,15 @@ mod tests {
             by_device: None,
             files: Vec::new(),
             continues: None,
+        }
+    }
+
+    #[test]
+    fn jobs_are_promoted_only_upwards() {
+        assert_eq!(promote_targets(FLOW_QUICK), [FLOW_PLAN, FLOW_FEATURE]);
+        assert_eq!(promote_targets(FLOW_PLAN), [FLOW_FEATURE]);
+        for flow in [FLOW_FEATURE, FLOW_AUTO, FLOW_NONE, "bugfix"] {
+            assert!(promote_targets(flow).is_empty(), "{flow}");
         }
     }
 

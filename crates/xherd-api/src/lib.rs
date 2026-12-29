@@ -3235,7 +3235,7 @@ async fn agent_action(
         return Ok(Json(json!({"job": job})));
     }
     if action == "promote" {
-        let job = d.promote(&id).await?;
+        let job = d.promote(&id, xherd_core::new::FLOW_FEATURE).await?;
         return Ok(Json(json!({"job": job})));
     }
     if action == "pick-flow" {
