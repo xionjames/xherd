@@ -130,6 +130,8 @@ First set the version on main: `version` under `[workspace.package]` in `Cargo.t
 
 Then push a tag `vX.Y.Z` on that commit (`git tag v0.2.0 && git push origin v0.2.0`). `.github/workflows/release.yml` refuses a tag not on main or different from the version in `Cargo.toml`, runs CI, then publishes the Linux binaries (static musl, x86_64 and arm64, as `.tar.gz`, `.deb` and `.rpm`, the packages from `deploy/nfpm/nfpm.yaml`), the macOS binaries (Intel and Apple silicon, `.tar.gz`, built natively, not signed or notarized) on a GitHub release and the image `ghcr.io/xionjames/xherd` (amd64 + arm64) as `X.Y.Z`, `X.Y`, `X` (not for 0.x) and `latest`. A tag with a suffix (`v0.2.0-rc.1`) is a prerelease and only gets `X.Y.Z-suffix`. A tag without a suffix also pushes the Homebrew formula (`deploy/homebrew/formula.sh`) to `xionjames/homebrew-tap` with the repository secret `HOMEBREW_TAP_TOKEN` (a fine-grained token with Contents read/write on that repo). Nothing is published from main.
 
+The release also carries `install.sh`, the one-line installer for Linux and macOS: the workflow writes the tag's version into `deploy/install/install.sh` (its `version='@VERSION@'` line) and fails if that line was not replaced. `cargo test -p xherd-daemon --test install_script` runs the script against a fake release, without the network.
+
 ## Git workflow
 
 One commit per working piece, on a branch per piece of work; tests and clippy pass at each commit. Do not commit `target/`, `ui/dist` or local `.env` files.
