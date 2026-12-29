@@ -18,7 +18,7 @@
   import Dialog from '../components/Dialog.svelte';
   import Callout from '../components/Callout.svelte';
   import { MODE_HINT, deviceModes, modes, type PermissionMode } from '../lib/modes';
-  import { runtimes, runtimeLabel } from '../lib/runtimes';
+  import { runtimes, runtimeLabel, experimentalMark } from '../lib/runtimes';
   import ModelInput from '../components/ModelInput.svelte';
   import { canChooseModel, validModel } from '../lib/models';
   import { FORM_DEFAULTS, fillFromAgent, pickable, resolveStages, stageOverrides, unmark, type FormField } from '../lib/agents';
@@ -251,7 +251,7 @@
   const runtimeText = $derived.by(() => {
     const rt = runtimes(app.state?.plugins).find((r) => r.name === runtime);
     const model = f.model.trim() || profileModel || (cfg.runtimeModels as Record<string, string> | undefined)?.[runtime] || '';
-    return [rt ? runtimeLabel(rt) : runtime, ...(canModel && model ? [model] : [])].join(' · ');
+    return [rt ? runtimeLabel(rt) : runtime + experimentalMark(app.state?.plugins, runtime), ...(canModel && model ? [model] : [])].join(' · ');
   });
   const modeText = $derived(f.mode || prof?.permissionMode || String(cfg.permissionMode ?? 'edits'));
   const summary = $derived(`${runtimeText} · ${modeText}`);
@@ -499,7 +499,7 @@
       {#if own}
       <label class="f">Runtime {#if from('runtime')}<span class="frm">from agent</span>{/if}
         <select bind:value={f.runtime} onchange={() => edited('runtime')}>
-          <option value="">{prof?.runtime ? `${prof.runtime} (profile)` : 'Default (Settings)'}</option>
+          <option value="">{prof?.runtime ? `${prof.runtime}${experimentalMark(app.state?.plugins, prof.runtime)} (profile)` : 'Default (Settings)'}</option>
           {#each runtimes(app.state?.plugins) as r (r.name)}<option value={r.name}>{runtimeLabel(r)}</option>{/each}
         </select>
         <span class="hint">The agent runtime that runs in the terminal. Set the default in Settings → Gates &amp; autonomy.</span></label>

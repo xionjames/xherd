@@ -3,6 +3,8 @@
   // (an installed provider plugin). Secrets are write-only: a stored one shows as "stored".
   import { providers, providerPresets, providerCreate, providerUpdate, providerDelete, providerTest, providerModels, ApiError } from '../lib/api';
   import { showError } from '../lib/errors.svelte';
+  import { experimentalMark } from '../lib/runtimes';
+  import { app } from '../lib/store.svelte';
   import type { ProviderConnection, ProviderPreset, ProviderStatus } from '../lib/types';
   import Panel from './Panel.svelte';
   import Callout from './Callout.svelte';
@@ -129,7 +131,7 @@
     <ul class="list">
       {#each list as c (c.name)}
         <li><div class="row">
-          <span class="grow wrap-any"><b style="font-weight:500">{c.name}</b> <span class="hint">{c.provider}{presets.find((p) => p.name === c.provider)?.experimental ? ' · experimental' : ''}</span></span>
+          <span class="grow wrap-any"><b style="font-weight:500">{c.name}</b> <span class="hint">{c.provider}{experimentalMark(app.state?.plugins, c.provider)}</span></span>
           <span class="hint" class:warn={c.status !== 'ok'}>{c.status === 'ok' ? '✓ ' : '! '}{STATUS[c.status]}</span>
           <button class="btn sm" disabled={tests[c.name]?.busy} onclick={() => test(c.name)} aria-label={`Test connection ${c.name}`}>Test connection</button>
           <button class="btn sm" onclick={() => startEdit(c)} aria-label={`Edit ${c.name}`}>Edit</button>
