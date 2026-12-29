@@ -4735,7 +4735,7 @@ impl Actor {
                     .collect()
             }
             ReportEvent::Stop | ReportEvent::Idle
-                if xherd_core::report::background_running(&r.payload) == 0 =>
+                if !xherd_core::report::background_may_ask(&r.payload) =>
             {
                 self.permission_replies.keys().cloned().collect()
             }

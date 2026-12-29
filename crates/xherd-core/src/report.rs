@@ -127,15 +127,28 @@ pub fn asks_question(message: &str) -> bool {
 /// payload. Such a stop ends a turn, not the work: the task's result starts
 /// another turn. Runtimes that send no such list never have any.
 pub fn background_running(payload: &Value) -> usize {
+    running_tasks(payload).count()
+}
+
+/// Whether a running background task could still be asking for permission
+/// (R-517): a background shell or monitor never does; a sub-agent, and any
+/// type this does not know, may.
+pub fn background_may_ask(payload: &Value) -> bool {
+    running_tasks(payload).any(|t| {
+        !matches!(
+            t.get("type").and_then(Value::as_str),
+            Some("shell" | "monitor")
+        )
+    })
+}
+
+fn running_tasks(payload: &Value) -> impl Iterator<Item = &Value> {
     payload
         .get("background_tasks")
         .and_then(Value::as_array)
-        .map_or(0, |tasks| {
-            tasks
-                .iter()
-                .filter(|t| t.get("status").and_then(Value::as_str) == Some("running"))
-                .count()
-        })
+        .into_iter()
+        .flatten()
+        .filter(|t| t.get("status").and_then(Value::as_str) == Some("running"))
 }
 
 /// Apply one report to the agent. Pure: the caller persists and runs effects.
@@ -238,13 +251,12 @@ pub fn apply_report(agent: &mut Job, r: &Report, origin: Origin, now: Millis) ->
             } else {
                 Trigger::StoppedIdle
             };
-            let background = background_running(&r.payload);
             // A background sub-agent's request can outlive the turn: the job
             // stays blocked, so it is not parked or approved past it.
-            if !(agent.permission_waiting() && background > 0) {
+            if !(agent.permission_waiting() && background_may_ask(&r.payload)) {
                 agent.fire(trigger, now);
             }
-            agent.background_tasks = background;
+            agent.background_tasks = background_running(&r.payload);
             agent.generation += 1;
             effects.push(Effect::AfterStop);
         }
@@ -273,6 +285,15 @@ mod tests {
         assert_eq!(background_running(&json!({"background_tasks": []})), 0);
         assert_eq!(background_running(&json!({})), 0);
         assert_eq!(background_running(&json!({"background_tasks": "odd"})), 0);
+
+        assert!(background_may_ask(&p));
+        for (kind, may) in [("shell", false), ("monitor", false), ("workflow", true)] {
+            let p = json!({"background_tasks": [{"status": "running", "type": kind}]});
+            assert_eq!(background_may_ask(&p), may, "{kind}");
+        }
+        assert!(background_may_ask(
+            &json!({"background_tasks": [{"status": "running"}]})
+        ));
     }
 
     #[test]

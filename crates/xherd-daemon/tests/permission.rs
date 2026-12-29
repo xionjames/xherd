@@ -585,7 +585,9 @@ async fn a_stop_ends_the_cards_only_with_no_background_task() {
         t.d.report(report(&t.job, "r2", event, 2, busy)).await;
         assert_eq!(cards(&t, 1).await, ids);
 
-        t.d.report(report(&t.job, "r3", event, 3, json!({}))).await;
+        // A background shell never asks: it does not keep the card.
+        let shell = json!({"background_tasks": [{"status": "running", "type": "shell"}]});
+        t.d.report(report(&t.job, "r3", event, 3, shell)).await;
         assert_eq!(hook.await.unwrap(), None);
         cards(&t, 0).await;
         assert_eq!(
