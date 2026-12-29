@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xherd: run coding agents in parallel, stay in control</title>
+<meta name="description" content="Run a herd of coding agents on parallel jobs, each in its own git worktree, with approval gates that keep you in control. Open source, self-hosted.">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="28" height="28">xherd</a>
+      <a href="plugins.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>Plugins</a>
+      <a href="https://github.com/xionjames/xherd/blob/main/doc/README.md"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2zM4 20a2 2 0 0 0 2 1h14v-3"/></svg>Docs</a>
+      <a href="https://github.com/xionjames/xherd/blob/main/ROADMAP.md"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg>Roadmap</a>
+      <a href="https://github.com/xionjames/xherd"><svg class="i" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+    </nav>
+    <h1>Run a herd of coding agents. Stay in control.</h1>
+    <p>Each job gets its own git worktree, branch and tmux session. Your agents take it through a flow and stop at gates for you to approve. All the jobs are on one screen.</p>
+    <a class="btn" href="#install">Install</a>
+    <a class="btn alt" href="https://github.com/xionjames/xherd/blob/main/doc/user/getting-started.md">Getting started</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <video controls preload="none" poster="assets/poster.jpg" aria-label="A tour of xherd with mocked data">
+    <source src="assets/xherd-tour.mp4" type="video/mp4">
+    <a href="assets/xherd-tour.mp4">Download the tour video</a>
+  </video>
+
+  <section aria-labelledby="how">
+    <h2 id="how">You decide at the gates</h2>
+    <p class="lead">Give xherd a sentence or a ticket. The agent works until it needs a decision, then it waits for you.</p>
+    <div class="step">
+      <div><h3>See what needs you</h3><p>The Inbox lists every job <span class="gate">waiting for you</span>, and what xherd approved on your behalf.</p></div>
+      <a href="assets/inbox.jpg"><img class="shot" src="assets/inbox.jpg" alt="Inbox: jobs waiting for a decision, and the approvals xherd made" width="1372" height="892" loading="lazy"></a>
+    </div>
+    <div class="step">
+      <div><h3>Read the plan</h3><p>Comment on any block of a spec or design and send it back as one change request.</p></div>
+      <a href="assets/spec.jpg"><img class="shot" src="assets/spec.jpg" alt="A job's spec waiting for approval" width="1372" height="892" loading="lazy"></a>
+    </div>
+    <div class="step">
+      <div><h3>Approve what you read</h3><p>Approvals are tied to the content's hash, and xherd makes the approved commit itself.</p></div>
+      <a href="assets/review-commit.jpg"><img class="shot" src="assets/review-commit.jpg" alt="Reviewing a commit's diff before approving it" width="1372" height="892" loading="lazy"></a>
+    </div>
+  </section>
+
+  <section aria-labelledby="what">
+    <h2 id="what">Features</h2>
+    <div class="tabs" role="tablist" aria-label="Features" hidden><button type="button" role="tab" id="tab-jobs" aria-controls="p-jobs">Jobs</button><button type="button" role="tab" id="tab-review" aria-controls="p-review">Review</button><button type="button" role="tab" id="tab-prs" aria-controls="p-prs">Pull requests</button><button type="button" role="tab" id="tab-team" aria-controls="p-team">Agents and skills</button><button type="button" role="tab" id="tab-view" aria-controls="p-view">Your view</button><button type="button" role="tab" id="tab-setup" aria-controls="p-setup">Setup</button></div>
+    <div class="panel" id="p-jobs"><h3>Jobs</h3><ul><li>One git worktree, branch and tmux session per job, with a cap on how many run at once</li><li>A live terminal in the browser, or a chat view with permission and question cards</li><li>A runtime, model and tool-permission mode per job</li><li>Drop files and screenshots on a job to hand them to the agent</li><li>At a usage limit a job waits and resumes, or moves to a fallback runtime</li><li>Pause with a handoff note, resume later, and Pause all as a kill switch</li></ul></div>
+    <div class="panel" id="p-review"><h3>Review</h3><ul><li>Gates for the spec, design, tasks, commits and pull request</li><li>Markdown with Mermaid diagrams; comment on any block or diff line</li><li>Approvals are tied to the content's hash</li><li>Adjustable autonomy: routine steps can be approved for you, and are listed</li><li>Holds for secrets, sensitive paths, large diffs and failing tests</li></ul></div>
+    <div class="panel" id="p-prs"><h3>Pull requests</h3><ul><li>A draft pull request once you approve it</li><li>Checks, conflicts and reviewers are polled</li><li>Review comments become a round: you decide fix, reply or skip</li><li>Resolve conflicts merges the base branch, never rebases</li></ul></div>
+    <div class="panel" id="p-team"><h3>Agents and skills</h3><ul><li>Save an agent with its runtime, model, instructions and guardrails</li><li>Give each stage of a flow to a different agent</li><li>A library of reusable skills</li><li>Shared memory in AGENTS.md, changed only when you accept it</li></ul></div>
+    <div class="panel" id="p-view"><h3>Your view</h3><ul><li>An Inbox with everything waiting for you</li><li>Jobs and Board pages, and view plugins of your own</li><li>Notifications in the browser, on the desktop and on your phone</li><li>Token usage, time per ticket and TODOs</li><li>A CLI for most actions</li></ul></div>
+    <div class="panel" id="p-setup"><h3>Setup</h3><ul><li>Docker or native, one binary with the web UI built in</li><li>Git access from the UI, with a doctor that says what is wrong</li><li>Repo profiles with defaults per repository</li><li>Backups, and remote access from your phone behind a private network</li></ul></div>
+  </section>
+
+  <section aria-labelledby="flows">
+    <h2 id="flows">Built-in flows</h2>
+    <p class="lead">A flow is the list of stages a job goes through. The prompts are yours to edit, and a plugin can bring its own flow.</p>
+    <ul class="flows">
+      <li><strong>feature</strong>A new capability or a design decision.<span class="path">spec → design → tasks → implement → review → ship → PR review</span></li>
+      <li><strong>plan</strong>Several commits or a few files, one approach: one plan to approve.<span class="path">plan → implement → review → ship → PR review</span></li>
+      <li><strong>bugfix</strong>Something is broken.<span class="path">analysis → failing test → fix → review → ship → PR review</span></li>
+      <li><strong>quick</strong>A small, local change. It can be promoted to plan or feature.<span class="path">change → one commit → ship → PR review</span></li>
+      <li><strong>auto</strong>A triage step reads the work and picks one of the others, or asks you.<span class="path">triage → chosen flow</span></li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="runtimes">
+    <h2 id="runtimes">Supported runtimes</h2>
+    <p class="lead">The coding agent is a plugin, chosen per job.</p>
+    <ul class="facts">
+      <li><strong>Claude Code</strong>In a live terminal, with a chat view.</li>
+      <li><strong>opencode</strong>In a terminal, or as a chat over ACP.</li>
+      <li><strong>Codex <span class="tag">experimental</span></strong>Not yet run end to end with a real model.</li>
+      <li><strong>Pi <span class="tag">experimental</span></strong>Not yet run end to end with a real model.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="plugins">
+    <h2 id="plugins">Plugins</h2>
+    <p class="lead">Built in: GitHub, GitLab and Bitbucket; Jira, GitHub and GitLab issues; Java, Node, Go, Rust and Python toolchains; OpenRouter, Amazon Bedrock, Ollama and custom model endpoints. You can add your own, in any language.</p>
+    <p><a href="plugins.html">See all plugins</a></p>
+  </section>
+
+  <section id="install" aria-labelledby="install-h">
+    <h2 id="install-h">Install</h2>
+    <p class="lead">Open <code>http://127.0.0.1:4740/</code> after any of these. The <a href="https://github.com/xionjames/xherd/blob/main/doc/user/getting-started.md">getting started guide</a> covers Linux packages and what each choice means.</p>
+    <div class="tabs" role="tablist" aria-label="Install method" hidden><button type="button" role="tab" id="tab-docker" aria-controls="p-docker">Docker</button><button type="button" role="tab" id="tab-script" aria-controls="p-script">Install script</button><button type="button" role="tab" id="tab-brew" aria-controls="p-brew">Homebrew</button></div>
+    <div class="install">
+      <div class="panel" id="p-docker">
+        <h3>Docker</h3>
+<pre><code>mkdir -p ~/xherd-docker ~/xherd
+cd ~/xherd-docker
+curl -fLO https://github.com/xionjames/xherd/releases/latest/download/compose.yaml
+printf 'XHERD_WORKSPACE=%s/xherd\nXHERD_UID=%s\nXHERD_GID=%s\n' "$HOME" "$(id -u)" "$(id -g)" &gt; .env
+docker compose up -d</code></pre>
+      </div>
+      <div class="panel" id="p-script">
+        <h3>Linux or macOS, with the install script</h3>
+<pre><code>curl -fsSL https://github.com/xionjames/xherd/releases/latest/download/install.sh | sh
+xherd daemon</code></pre>
+        <p>Puts <code>xherd</code> in <code>~/.local/bin</code> after checking its sha256, without <code>sudo</code>. Install <code>git</code> and <code>tmux</code> 3.3 or newer yourself.</p>
+      </div>
+      <div class="panel" id="p-brew">
+        <h3>macOS with Homebrew</h3>
+<pre><code>brew install xionjames/tap/xherd
+xherd daemon</code></pre>
+      </div>
+    </div>
+    <p>Without Docker you also need a logged-in coding agent, and <code>gh</code> or <code>glab</code> for pull requests.</p>
+  </section>
+
+  <section aria-labelledby="early">
+    <div class="note">
+      <h2 id="early">Early releases (0.x)</h2>
+      <p>Expect breaking changes and rough edges, and run <code>xherd backup create</code> before updating. xherd is for one user. <a href="https://github.com/xionjames/xherd/issues/new/choose">Tell me where it gets in your way</a>.</p>
+    </div>
+  </section>
+
+  <footer>Open source under <a href="https://github.com/xionjames/xherd/blob/main/LICENSE">GPL-3.0-or-later</a>. Screenshots and video use mocked data.</footer>
+</main>
+<script src="assets/tabs.js"></script>
+</body>
+</html>

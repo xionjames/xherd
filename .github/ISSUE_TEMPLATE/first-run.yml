@@ -1,0 +1,35 @@
+name: Trouble installing or finishing a first job
+description: Worth reporting even if you solved it
+body:
+  - type: textarea
+    id: stuck
+    attributes:
+      label: Where you got stuck
+      description: What you were trying to do, what stopped you, and how you got past it if you did. Remove tokens and private code.
+    validations:
+      required: true
+  - type: input
+    id: time
+    attributes:
+      label: How long it took
+      placeholder: From install to the first approved commit, or to giving up
+  - type: dropdown
+    id: install
+    attributes:
+      label: Docker or native
+      options: [Docker, Native]
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Runtime
+      options: [Claude Code, opencode, Codex, Pi, Did not get that far]
+    validations:
+      required: true

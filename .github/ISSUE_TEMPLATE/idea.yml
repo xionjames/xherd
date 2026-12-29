@@ -1,0 +1,19 @@
+name: Idea
+description: Something xherd should do or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you cannot do, or what gets in your way. The problem before the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today

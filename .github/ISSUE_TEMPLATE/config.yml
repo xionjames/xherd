@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/xionjames/xherd/security/advisories/new
+    about: Privately, never as a public issue (SECURITY.md).
+  - name: Roadmap
+    url: https://github.com/xionjames/xherd/blob/main/ROADMAP.md
+    about: What is already planned.
