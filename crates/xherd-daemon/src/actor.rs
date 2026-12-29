@@ -48,6 +48,8 @@ pub enum Msg {
     /// goes back on the channel, `None` when xherd does not decide (the
     /// runtime then asks in its own prompt).
     Permission(PermRequest, oneshot::Sender<Option<PermOption>>),
+    /// The user reads a waiting request's whole input (R10).
+    PermissionInput(String, oneshot::Sender<Result<Value, ActionError>>),
     /// What the ACP driver got from the agent for the chat (R6): ignored for
     /// a job that is not an ACP job.
     Acp(AcpEvent),
@@ -1207,6 +1209,9 @@ impl Actor {
                 }
                 Msg::Tick(t) => self.on_tick(t).await,
                 Msg::Permission(req, reply) => self.on_permission(req, reply).await,
+                Msg::PermissionInput(pid, reply) => {
+                    let _ = reply.send(self.permission_input(&pid));
+                }
                 Msg::Acp(ev) => self.on_acp(ev),
                 Msg::Sessions(alive) => self.kill_unknown_actions(&alive),
                 Msg::WorkDone { generation, result } => {
@@ -4556,6 +4561,15 @@ impl Actor {
             );
         }
         self.commit(before).await;
+    }
+
+    /// A waiting request's tool and whole input (R10). The input stays in
+    /// memory: never stored, logged or put in events.
+    fn permission_input(&self, pid: &str) -> Result<Value, ActionError> {
+        let Some(p) = self.permission_replies.get(pid) else {
+            return Err(refuse("already_answered", "that permission is not waiting"));
+        };
+        Ok(json!({"id": pid, "tool": p.tool, "input": p.input}))
     }
 
     /// A waiting permission ends with no answer from the user (R19): the hook

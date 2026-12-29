@@ -144,7 +144,7 @@ pub fn router(d: Daemon) -> Router {
         )
         .route(
             "/api/v1/jobs/{id}/permissions/{pid}",
-            post(permission_answer),
+            get(permission_input).post(permission_answer),
         )
         .route("/api/v1/jobs/{id}/questions/{qid}", post(question_answer))
         .route("/api/v1/jobs/{id}/continue", post(continue_job))
@@ -3396,6 +3396,16 @@ fn answered_from(from: &str) -> ApiResult<AnsweredFrom> {
 struct PermissionAnswerBody {
     answer: String,
     from: String,
+}
+
+/// `GET /api/v1/jobs/{id}/permissions/{pid}` (R10): `{id, tool, input}` of a
+/// waiting request. The user only: not a job, not a paired device.
+async fn permission_input(
+    _: User,
+    State(d): State<Daemon>,
+    Path((id, pid)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(d.permission_input(&id, &pid).await?))
 }
 
 /// `POST /api/v1/jobs/{id}/permissions/{pid}` (R20).
