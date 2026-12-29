@@ -34,7 +34,7 @@ Cite requirement ids (`R-009`) in doc comments where code implements one.
 | `crates/xherd-flow` | Flow packs: manifest, `template::render`, `frontmatter`, `tasks::parse`, `questions`, `review`, `pr_review`, `approve` (next command, `infer_gate`, `doc_sha256`), `xap::apply` (pure XAP validation), `install`, `memory`, `progress`. |
 | `crates/xherd-term` | `Tmux`, `ScreenRules`, `pty::PtyBridge` (browser terminals). |
 | `crates/xherd-git` | `Git`: worktrees (`--no-track`), diffs, commits, bundles, `info/exclude`, untracked-file copy (`copy.rs`). |
-| `crates/xherd-cli` | Binary `xherd`: `daemon`, `init`, `new`, `ls`, `install`, job actions, `hook`/`report`, XAP calls, `docker`, `open`/`attach`/`shell`, `credential`, `git doctor`, `toolchain exec`, `backup`, `agent`, `flow`, `terminal-handler`. |
+| `crates/xherd-cli` | Binary `xherd`: `daemon`, `init`, `new`, `ls`, `install`, job actions, `hook`/`report`, XAP calls, `docker`, `open`/`attach`/`shell`, `inbox`/`show`/`wait`/`allow`/`deny` (`review.rs`), `credential`, `git doctor`, `toolchain exec`, `backup`, `agent`, `flow`, `terminal-handler`. |
 | `packs/xherd` | Built-in flow pack: `xherd-flow.yaml`, `FORMAT.md` (document formats), `commands/*.md` (the prompts). |
 | `plugins/*` | Built-in plugins: runtimes (`claude-code`, `opencode`, `codex`, `pi`), model providers (`openrouter`, `bedrock`, `ollama`, `custom-provider`), toolchains (`sdkman`, `nvm`, `uv`, `go`, `rustup`), hosts (`github`, `gitlab`, `bitbucket`), trackers (`jira`, `github-issues`, `gitlab-issues`), view (`herd-tiles`). |
 | `ui` | Svelte 5 + Vite + TypeScript, pnpm. `src/app.css` has tokens and component classes; `lib/` (state, router, api, pure helpers), `components/`, `pages/`, `panels/`. |
@@ -78,7 +78,7 @@ Docker tests (rebuild the image first, a local `xherd:dev` may be stale): `docke
 
 If `cargo` is missing, add rustup's bin directory to `PATH` (Homebrew's is keg-only: `/opt/homebrew/opt/rustup/bin`). Integration tests need `git` and `tmux` ≥ 3.3; tmux tests use a private socket (`-L xherd-test-…`). `[profile.dev] debug = "line-tables-only"` and `incremental = false` keep `target/` small; `cargo clean` is always safe. `cargo test --workspace` needs a built UI (`pnpm build` in `ui`), or `root_file_serves_the_app_files_without_credentials` fails with 404.
 
-Test rules: set `workspace` in `config.json` or tests write to the real `~/xherd`; never resolve the real `HOME` (pass your own `env`); never call the real `gh` (set `pluginSettings.github.gh` to a fake script, see `fake_gh` in `crates/xherd-daemon/tests/xap.rs`); point `trust.file` of the built-in `claude-code` manifest at a fixture, never the real `~/.claude.json`; never set `Options::sandbox`; clear `builtin_plugins` to test a missing runtime. `cargo test --workspace` still writes the pack into the real `HOME` (`crates/xherd-cli/tests/cli.rs`): run it with `env HOME=<scratch dir>`, keeping `CARGO_HOME` and `RUSTUP_HOME` on the real ones; if `terminal_websocket_attaches_to_the_session` then fails, rerun it alone with the normal `HOME`.
+Test rules: set `workspace` in `config.json` or tests write to the real `~/xherd`; never resolve the real `HOME` (pass your own `env`); never call the real `gh` (set `pluginSettings.github.gh` to a fake script, see `fake_gh` in `crates/xherd-daemon/tests/xap.rs`); point `trust.file` of the built-in `claude-code` manifest at a fixture, never the real `~/.claude.json`; never set `Options::sandbox`; clear `builtin_plugins` to test a missing runtime. `cargo test --workspace` still writes the pack into the real `HOME` (`crates/xherd-cli/tests/cli.rs`): run it with `env HOME=<scratch dir>`, keeping `CARGO_HOME` and `RUSTUP_HOME` on the real ones; if `terminal_websocket_attaches_to_the_session` then fails, rerun it alone with the normal `HOME`. Inside a job, `XHERD_ENV` and `XHERD_JOB_TOKEN` are set: CLI tests must clear them.
 
 ## Conventions
 
@@ -92,6 +92,8 @@ Test rules: set `workspace` in `config.json` or tests write to the real `~/xherd
 - Clean room: never copy or name proprietary tools, prompts, texts or design tokens from other products.
 - Docs and AGENTS.md: keep them current with behaviour; AGENTS.md only through shared memory.
 - Commits: one per working piece; tests and clippy pass at each.
+- CLI commands that answer for the user (`allow`, `deny`, `approve`, `changes`) refuse inside a job (`review::in_job`); guard a new one the same way. It is not a boundary on a native install, where loopback needs no token.
+- What "needs you" is defined twice, `needs_user` (CLI, `review.rs`) and `needsYou` (UI): change them together.
 
 ## How a job works
 
