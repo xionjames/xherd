@@ -78,14 +78,15 @@ export function startRoute(hash: string, standalone: boolean): string | undefine
 }
 
 /** The tab a job opens on (R6): the one that decides its gate, else the one of
- *  the current stage's role, else the chat or terminal (Chat on a device). */
-export function defaultTab(g: Job['gate'], role?: Role): string {
+ *  the current stage's role, else the chat or terminal (Chat on a device). A
+ *  `tasks` stage with no tasks yet (a plan being written) opens on Spec. */
+export function defaultTab(g: Job['gate'], role?: Role, hasTasks = false): string {
   if (g?.kind === 'commit') return 'changes';
   if (prGate(g)) return 'pr';
   if (g?.kind === 'docs') return 'spec';
   switch (role) {
     case 'spec': case 'design': case 'review': return 'spec';
-    case 'tasks': return 'tasks';
+    case 'tasks': return hasTasks ? 'tasks' : 'spec';
     case 'ship': case 'pr': return 'pr';
     default: return 'terminal';
   }
