@@ -64,8 +64,9 @@
     <p class="lead">A flow is the list of stages a job goes through. The prompts are yours to edit, and a plugin can bring its own flow.</p>
     <ul class="flows">
       <li><strong>feature</strong>A new capability or a design decision.<span class="path">spec → design → tasks → implement → review → ship → PR review</span></li>
+      <li><strong>plan</strong>Several commits or a few files, one approach: one plan to approve.<span class="path">plan → implement → review → ship → PR review</span></li>
       <li><strong>bugfix</strong>Something is broken.<span class="path">analysis → failing test → fix → review → ship → PR review</span></li>
-      <li><strong>quick</strong>A small, local change. It can be promoted to feature.<span class="path">change → one commit → ship → PR review</span></li>
+      <li><strong>quick</strong>A small, local change. It can be promoted to plan or feature.<span class="path">change → one commit → ship → PR review</span></li>
       <li><strong>auto</strong>A triage step reads the work and picks one of the others, or asks you.<span class="path">triage → chosen flow</span></li>
     </ul>
   </section>
