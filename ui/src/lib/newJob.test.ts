@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changes, nameFromTicket, nextName, toolsAll, waits } from './newJob';
+import { changes, nameFromTicket, nextName, toolsAll, unsentAutonomy, waits } from './newJob';
 
 describe('changes', () => {
   const base = { pack: 'xherd', flow: 'auto', agent: '', base: '', own: true, runtime: '', driver: '', model: '', mode: '', stageAgents: 0, override: false };
@@ -141,6 +141,18 @@ describe('nextName without a ticket', () => {
     expect(fill('¿¡ … !?')).toBe('');
     expect(fill('修复重试')).toBe('');
   });
+});
+
+describe('unsentAutonomy', () => {
+  it('is the configured value', () => {
+    expect(unsentAutonomy('important')).toBe('important');
+    expect(unsentAutonomy('ask')).toBe('ask');
+  });
+  it('is capped by the profile, which never raises it', () => {
+    expect(unsentAutonomy('important', 'ask')).toBe('ask');
+    expect(unsentAutonomy('ask', 'important')).toBe('ask');
+  });
+  it('is the default while the settings are not loaded', () => expect(unsentAutonomy(undefined)).toBe('important'));
 });
 
 describe('waits', () => {

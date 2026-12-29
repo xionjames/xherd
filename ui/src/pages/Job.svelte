@@ -418,7 +418,6 @@
 {/if}
 
 <style>
-  .anchor { position: relative; }
   .hagent { font-size: 12px; color: var(--ink-3); }
   .hchev { display: inline-flex; transition: transform .15s var(--ease); }
   .hchev.shut { transform: rotate(-90deg); }

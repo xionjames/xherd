@@ -8,6 +8,7 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
+use xherd_core::autonomy::Autonomy;
 use xherd_core::paths::Paths;
 use xherd_core::{Job, Status};
 use xherd_daemon::support::{
@@ -4953,7 +4954,8 @@ async fn a_device_sees_a_reduced_state() {
             "runtimeModels",
             "uploadMaxBytes",
             "uploadMaxJobBytes",
-            "uploadMaxFiles"
+            "uploadMaxFiles",
+            "autonomy"
         ]
         .contains(&k.as_str())),
         "{keys:?}"
@@ -4966,6 +4968,27 @@ async fn a_device_sees_a_reduced_state() {
     let session = format!("xherd_session={}", r.session);
     let (_, v) = status_of(&r.app, with_cookie("GET", "/api/v1/state", &session)).await;
     assert!(v["config"].get("port").is_some());
+}
+
+#[tokio::test]
+async fn the_state_shows_the_saved_autonomy() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    let device = mint_device(&r, BOX).await;
+    let session = format!("xherd_session={}", r.session);
+    for level in [Autonomy::Ask, Autonomy::Important] {
+        r.d.save_config(xherd_daemon::settings::ConfigPatch {
+            autonomy: Some(level),
+            ..Default::default()
+        })
+        .unwrap();
+        for req in [
+            device_req("GET", "/api/v1/state", &device),
+            with_cookie("GET", "/api/v1/state", &session),
+        ] {
+            let (_, v) = status_of(&r.app, req).await;
+            assert_eq!(v["config"]["autonomy"], json!(level));
+        }
+    }
 }
 
 // ---- pairing routes (#230 part 2, T07) ------------------------------------------

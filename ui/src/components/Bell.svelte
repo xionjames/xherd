@@ -30,7 +30,7 @@
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape' && shown) toggle(); }} onpointerdown={outside} />
 
-<div class="bell" bind:this={root}>
+<div class="bell anchor" bind:this={root}>
   <button class="bb" class:on={shown} aria-label={label} title={label} aria-expanded={shown} onclick={toggle}>
     <Icon name="bell" />{#if count}<span class="badge">{count}</span>{/if}
   </button>
@@ -69,8 +69,7 @@
 </div>
 
 <style>
-  .bell { position: relative; }
-  /* Placement comes from the global .pop (a sheet at the bottom on a phone). */
+  /* Placement comes from the global .pop and .anchor. */
   .pop { width: min(380px, 92vw); max-height: 70vh; overflow: auto; padding: 0; }
   @media (max-width: 560px) { .pop { width: auto; } }
   ul { list-style: none; margin: 0; padding: 4px; }

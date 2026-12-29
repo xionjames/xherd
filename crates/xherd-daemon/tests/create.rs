@@ -61,6 +61,7 @@ async fn setup_seeded(seed: impl FnOnce(&Path), f: impl FnOnce(&mut Options)) ->
     paths.ensure().unwrap();
     let cfg = xherd_core::config::Config {
         workspace: Some(ws.path().to_string_lossy().into_owned()),
+        autonomy: xherd_core::autonomy::Autonomy::Ask,
         ..Default::default()
     };
     cfg.save(&paths.config()).unwrap();

@@ -96,6 +96,8 @@
     try {
       setup.config = await put<ConfigView>('/config', body);
       fill(setup.config);
+      // The daemon does not announce config changes, and New job and Welcome read the state.
+      await reload();
     } catch (e) {
       showError('Could not save settings', e);
     } finally {
@@ -239,7 +241,7 @@
       <Panel title="Autonomy" hint="What xherd may approve without you.">
         <label class="f">Autonomy of new jobs
           <select bind:value={form.autonomy}><option value="ask">ask</option><option value="important">important</option></select>
-          <span class="hint">important: xherd approves design, tasks, review and commit gates when no tripwire holds them. Spec and ship always wait. Each job can change it.</span></label>
+          <span class="hint">important: xherd approves tasks, review and commit gates when no tripwire holds them. Spec, design and ship always wait. Each job can change it.</span></label>
         <label class="f">Stop auto-approving after
           <span class="unit"><input type="number" min="0" bind:value={form.maxAutoApprovalsInRow} /><span>in a row</span></span>
           <span class="hint">The next gate waits for you. 0 = no limit.</span></label>

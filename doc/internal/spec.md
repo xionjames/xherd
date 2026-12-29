@@ -265,12 +265,12 @@ Each stage has an **autonomy class**. The level decides which classes xherd may 
 
 | Class | `ask` | `important` | `never` | xherd stages |
 |---|---|---|---|---|
-| `critical` | wait | wait | approve | spec, ship |
-| `routine` | wait | approve | approve | design, tasks, review |
+| `critical` | wait | wait | approve | spec, design, ship |
+| `routine` | wait | approve | approve | tasks, review |
 | `code` | wait | approve | approve | commit |
 | `human-only` | wait | wait | wait | PR triage, PR replies |
 
-Planned for v1.0 (#361), not built: `important` becomes the default level, and design moves from `routine` to `critical`.
+The default level is `important`.
 
 | ID | Requirement |
 |---|---|

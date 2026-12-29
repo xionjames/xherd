@@ -16,7 +16,7 @@ flows:
   feature:
     start: "{prefix}feature {key} {prompt}"
     stages:
-      - { id: design, role: design, class: routine, gate: { docs: [design.md] }, next: [{ run: "{prefix}tasks" }] }
+      - { id: design, role: design, class: critical, gate: { docs: [design.md] }, next: [{ run: "{prefix}tasks" }] }
       # …
 ```
 

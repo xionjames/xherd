@@ -76,6 +76,14 @@ export function toolsAll(i: {
 }
 
 /**
+ * The autonomy a job gets when the request names none: the configured one,
+ * which a profile's `ask` lowers (`crates/xherd-core/src/resolve.rs`, R4).
+ */
+export function unsentAutonomy(configured: unknown, ceiling?: string): 'ask' | 'important' {
+  return configured === 'ask' || ceiling === 'ask' ? 'ask' : 'important';
+}
+
+/**
  * Why a stage waits for you, or null when it does not. Mirrors
  * `may_auto_approve` in `crates/xherd-core/src/autonomy.rs`: a gate waits when
  * a human is required or the autonomy level does not let it pass.

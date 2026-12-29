@@ -231,7 +231,7 @@ impl Default for Config {
             max_session_minutes: 0,
             pr_poll_minutes: 5,
             max_review_loops: 3,
-            autonomy: crate::autonomy::Autonomy::Ask,
+            autonomy: crate::autonomy::Autonomy::Important,
             permission_mode: Default::default(),
             default_runtime: DEFAULT_RUNTIME.into(),
             runtime_models: Default::default(),
@@ -937,7 +937,19 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (c, migrated) = Config::load(&d.path().join("config.json")).unwrap();
         assert_eq!(c.port, 4740);
+        assert_eq!(c.autonomy, crate::autonomy::Autonomy::Important);
         assert!(!migrated);
+    }
+
+    #[test]
+    fn autonomy_is_kept_and_defaults_to_important_when_absent() {
+        use crate::autonomy::Autonomy;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("config.json");
+        std::fs::write(&f, r#"{"port": 5000}"#).unwrap();
+        assert_eq!(Config::load(&f).unwrap().0.autonomy, Autonomy::Important);
+        std::fs::write(&f, r#"{"autonomy": "ask"}"#).unwrap();
+        assert_eq!(Config::load(&f).unwrap().0.autonomy, Autonomy::Ask);
     }
 
     #[test]

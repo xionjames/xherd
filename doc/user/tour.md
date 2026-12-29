@@ -17,7 +17,7 @@ The screens and the CLI, all with mocked data. A short video of the same tour is
 | ![A job waiting at the design gate: the your-call band with its one decision button, and the design document](../assets/review-design.jpg) | ![A design document with a flowchart of the coupon check](../assets/design.jpg) |
 | **Review a document.** The band's button approves it, or sends your comments. | **Design.** Diagrams in the documents are drawn ([Mermaid](https://mermaid.js.org)). |
 | ![A commit waiting for approval: its message, the tasks it closes, and its diff](../assets/review-commit.jpg) | ![A comment on a line of the diff, and the band's Send 1 comment button to send it to the job](../assets/review-comments.jpg) |
-| **Review a commit.** xherd commits it when you approve. | **Comment on lines.** Comments go back to the job as one change request. |
+| **Review a commit.** xherd commits it once you, or your autonomy setting, approve. | **Comment on lines.** Comments go back to the job as one change request. |
 | ![The pull request of a job watching it: state, passing checks, no conflicts, and its reviewers](../assets/pull-request.jpg) | ![A pull request with a merge conflict: a Resolve conflicts button beside Check now](../assets/resolve-conflicts.jpg) |
 | **Pull request.** Checks, conflicts and reviewers, polled while the job watches it. | **Resolve conflicts.** The job merges the base branch; the merge commit always waits for you. |
 

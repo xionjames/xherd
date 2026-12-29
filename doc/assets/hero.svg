@@ -41,9 +41,9 @@
     <rect x="913" y="58" width="32" height="24" rx="12" fill="#3a2314"/><text x="929" y="75" font-size="12" font-weight="700" fill="#ff8a4c" text-anchor="middle">02</text>
     <text x="1142" y="75" font-size="11" font-weight="700" fill="#ff8a4c" text-anchor="end" letter-spacing="1.5">GATES</text>
     <text x="913" y="126" font-size="22" font-weight="700" fill="#eef2fb">You approve by hash</text>
-    <text x="913" y="158" font-size="14" fill="#a8b3cb">Spec, design, tasks, commits, PR.</text>
+    <text x="913" y="158" font-size="14" fill="#a8b3cb">Spec, design and PR wait for you.</text>
     <text x="913" y="180" font-size="14" fill="#a8b3cb">You approve exactly what you</text>
-    <text x="913" y="202" font-size="14" fill="#a8b3cb">read; xherd makes the commit.</text>
+    <text x="913" y="202" font-size="14" fill="#a8b3cb">read; xherd makes commits.</text>
 
     <rect x="590" y="290" width="285" height="230" rx="20" fill="url(#card)" stroke="#2a3860"/>
     <rect x="608" y="308" width="32" height="24" rx="12" fill="#1c2f66"/><text x="624" y="325" font-size="12" font-weight="700" fill="#7a9cff" text-anchor="middle">03</text>
