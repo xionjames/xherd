@@ -1690,3 +1690,109 @@ async fn answer_deny_picks_the_only_request_and_lists_several() {
     assert!(out.contains(&two) && out.contains("cargo test"), "{out}");
     assert_eq!(second.await.unwrap(), Some(PermOption::Deny));
 }
+
+/// Runs `args` against a canned daemon; the exit code, stdout and request lines.
+fn listing(args: &[&str], replies: &[(&str, &str)]) -> (Option<i32>, String, Vec<String>) {
+    let home = tempfile::tempdir().unwrap();
+    let (url, h) = canned_replies(replies);
+    let env = [("XHERD_URL", url.as_str())];
+    let o = xherd(home.path(), home.path(), args, &env, "");
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.code() != Some(64), "{err}");
+    let requests = h
+        .join()
+        .unwrap()
+        .iter()
+        .map(|r| r.lines().next().unwrap_or("").to_string())
+        .collect();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    (o.status.code(), out, requests)
+}
+
+fn inbox_replies() -> (String, String) {
+    let job = |name: &str, fields: serde_json::Value| {
+        let mut j = serde_json::json!({"name": name, "status": "waiting-input", "statusSince": 50});
+        for (k, v) in fields.as_object().unwrap() {
+            j[k] = v.clone();
+        }
+        j
+    };
+    let commit =
+        serde_json::json!({"kind": "commit", "id": "C02", "subject": "Add it", "files": ["a.rs"]});
+    let jobs = serde_json::json!({"jobs": [
+        job("asks", serde_json::json!({"statusSince": 40, "lastMessage": "Which \u{1b}[2J one?"})),
+        job("card", serde_json::json!({"status": "running", "statusSince": 1, "waiting": [
+            {"id": "p1", "kind": "permission", "since": 10, "summary": "Bash: rm x"}]})),
+        job("gated", serde_json::json!({"status": "paused", "statusSince": 30, "gate": commit})),
+        job("stuck", serde_json::json!({"status": "blocked", "statusSince": 60,
+            "blockReason": "no API key"})),
+        job("busy", serde_json::json!({"status": "running", "gate": commit})),
+        job("auto", serde_json::json!({"status": "paused", "gate": commit,
+            "autoApprovePending": true})),
+        job("over", serde_json::json!({"status": "done", "gate": commit})),
+    ]});
+    let todo = |id: &str, status: &str, due: u64| serde_json::json!({"id": id, "title": format!("title {id}"), "status": status, "due": due});
+    let mut failed = todo("t2", "error", 55);
+    failed["lastCheck"] = serde_json::json!({"at": 1, "outcome": "error", "summary": "no network"});
+    let todos = serde_json::json!({"todos": [
+        failed, todo("t1", "due", 20), todo("t3", "scheduled", 1), todo("t4", "done", 1),
+    ]});
+    (jobs.to_string(), todos.to_string())
+}
+
+#[test]
+fn inbox_lists_only_what_waits_oldest_first() {
+    let (jobs, todos) = inbox_replies();
+    let (code, out, requests) = listing(&["inbox"], &[("200 OK", &jobs), ("200 OK", &todos)]);
+    assert_eq!(code, Some(0));
+    assert!(requests[0].starts_with("GET /api/v1/jobs "), "{requests:?}");
+    assert!(
+        requests[1].starts_with("GET /api/v1/todos "),
+        "{requests:?}"
+    );
+    assert_eq!(
+        out,
+        "job card (running): Bash: rm x\n\
+         todo t1 (due): title t1\n\
+         job gated (paused): commit C02: a.rs\n\
+         job asks (waiting-input): Which \\u{1b}[2J one?\n\
+         todo t2 (error): title t2: no network\n\
+         job stuck (blocked): no API key\n"
+    );
+}
+
+#[test]
+fn inbox_json_and_empty() {
+    let (jobs, todos) = inbox_replies();
+    let replies = [("200 OK", jobs.as_str()), ("200 OK", todos.as_str())];
+    let (code, out, _) = listing(&["inbox", "--json"], &replies);
+    assert_eq!(code, Some(0));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        v["items"][0],
+        serde_json::json!({"kind": "job", "name": "card", "title": "card",
+            "status": "running", "since": 10, "text": "Bash: rm x"})
+    );
+    assert_eq!(
+        v["items"][1],
+        serde_json::json!({"kind": "todo", "id": "t1", "title": "title t1",
+            "status": "due", "since": 20, "text": ""})
+    );
+    assert_eq!(v["items"].as_array().unwrap().len(), 6);
+
+    let empty = [("200 OK", r#"{"jobs":[]}"#), ("200 OK", r#"{"todos":[]}"#)];
+    let (code, out, _) = listing(&["inbox"], &empty);
+    assert_eq!((code, out.as_str()), (Some(0), "nothing needs you\n"));
+
+    let (code, _, _) = listing(&["inbox"], &[("500 Oops", r#"{"error":"boom"}"#)]);
+    assert_eq!(code, Some(2));
+}
+
+#[test]
+fn inbox_ls_json_prints_the_jobs() {
+    let (jobs, _) = inbox_replies();
+    let (code, out, _) = listing(&["ls", "--json"], &[("200 OK", &jobs)]);
+    assert_eq!(code, Some(0));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v, serde_json::from_str::<serde_json::Value>(&jobs).unwrap());
+}

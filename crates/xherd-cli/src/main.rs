@@ -148,6 +148,8 @@ enum Cmd {
     Plugin(plugin::PluginCmd),
     /// List jobs.
     Ls,
+    /// List what waits for you: jobs and due TODOs, oldest first.
+    Inbox,
     /// Show what a job waits on: the gate's documents, commit or question, and each waiting card.
     Show { job: String },
     /// Allow a job's waiting permission request (`xherd show` prints its id and whole input).
@@ -579,7 +581,8 @@ fn main() -> ExitCode {
         Cmd::Doctor => doctor::run(json),
         Cmd::UserToken { rotate } => user_token(rotate),
         Cmd::Pair { host } => pair(host),
-        Cmd::Ls => ls(),
+        Cmd::Ls => ls(json),
+        Cmd::Inbox => with_client(|c| review::inbox(c, json)),
         Cmd::Show { job } => with_client(|c| review::show(c, &job, json)),
         Cmd::Allow { job, id, always } => with_client(|c| {
             let answer = if always { "allow-always" } else { "allow" };
@@ -1286,7 +1289,7 @@ fn pair(host: Option<String>) -> i32 {
     0
 }
 
-fn ls() -> i32 {
+fn ls(json: bool) -> i32 {
     let v = match Client::new().and_then(|c| c.call("GET", "/jobs", None)) {
         Ok(v) => v,
         Err(e) => {
@@ -1294,6 +1297,10 @@ fn ls() -> i32 {
             return 1;
         }
     };
+    if json {
+        println!("{v}");
+        return 0;
+    }
     let agents = v["jobs"].as_array().cloned().unwrap_or_default();
     if agents.is_empty() {
         println!("no jobs");

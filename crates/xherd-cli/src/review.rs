@@ -1,9 +1,9 @@
-//! Reading and answering a job from the terminal (issue #379): `xherd show`,
-//! `allow` and `deny`.
+//! Reading and answering jobs from the terminal (issue #379): `xherd show`,
+//! `inbox`, `allow` and `deny`.
 
 use serde_json::{Value, json};
 
-use crate::Client;
+use crate::{Client, gate_summary};
 
 /// `text` safe for a terminal (R14): newlines and tabs stay, the `\r` of
 /// `\r\n` goes, and every other control character or bidirectional override
@@ -129,6 +129,102 @@ pub fn show(c: &Client, job: &str, json: bool) -> i32 {
         print!("{}", render(j, error.as_deref(), &documents, &cards));
     }
     code
+}
+
+/// Whether a job waits for the user (R11): the web Inbox's rule, `needsYou` in
+/// `ui/src/lib/format.ts`, plus a waiting card (`waitingAgents` in
+/// `attention.svelte.ts`). Change them together.
+fn needs_user(j: &Value) -> bool {
+    let status = j["status"].as_str().unwrap_or("");
+    let at_gate = j["gate"].is_object()
+        && j["autoApprovePending"] != true
+        && !matches!(status, "running" | "cancelled" | "done");
+    matches!(status, "waiting-input" | "blocked") || at_gate || list(&j["waiting"]).next().is_some()
+}
+
+/// A job that needs the user, as an inbox item: its cards' summaries, else
+/// the gate, else what it last said or why it is blocked.
+fn job_item(j: &Value) -> Value {
+    let cards: Vec<&Value> = list(&j["waiting"]).collect();
+    let summaries: Vec<&str> = cards.iter().filter_map(|w| w["summary"].as_str()).collect();
+    let text = if !cards.is_empty() {
+        summaries.join("; ")
+    } else if j["gate"].is_object() {
+        gate_summary(&j["gate"])
+    } else {
+        let key = if j["status"] == "blocked" {
+            "blockReason"
+        } else {
+            "lastMessage"
+        };
+        j[key].as_str().unwrap_or("").into()
+    };
+    let since = cards
+        .iter()
+        .filter_map(|w| w["since"].as_u64())
+        .min()
+        .or_else(|| j["statusSince"].as_u64());
+    json!({"kind": "job", "name": j["name"], "title": j["name"], "status": j["status"],
+        "since": since, "text": text})
+}
+
+/// `xherd inbox` (R11): jobs that need the user and TODOs that are due or
+/// whose check failed, oldest first. Exit 0, or 2 when they cannot be read.
+pub fn inbox(c: &Client, json: bool) -> i32 {
+    let read = || -> Result<(Value, Value), String> {
+        Ok((
+            c.call("GET", "/jobs", None)?,
+            c.call("GET", "/todos", None)?,
+        ))
+    };
+    let (jobs, todos) = match read() {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("xherd inbox: {}", clean(&e));
+            return 2;
+        }
+    };
+    let todos = list(&todos["todos"])
+        .filter(|t| t["status"] == "due" || t["status"] == "error")
+        .map(|t| {
+            let failed = if t["status"] == "error" {
+                t["lastCheck"]["summary"].as_str()
+            } else {
+                None
+            };
+            json!({"kind": "todo", "id": t["id"], "title": t["title"], "status": t["status"],
+                "since": t["due"], "text": failed.unwrap_or("")})
+        });
+    let mut items: Vec<Value> = list(&jobs["jobs"])
+        .filter(|j| needs_user(j))
+        .map(job_item)
+        .chain(todos)
+        .collect();
+    items.sort_by_key(|i| i["since"].as_u64());
+    if json {
+        println!("{}", json!({"items": items}));
+    } else if items.is_empty() {
+        println!("nothing needs you");
+    } else {
+        for i in &items {
+            println!("{}", item_line(i));
+        }
+    }
+    0
+}
+
+fn item_line(i: &Value) -> String {
+    let status = inline(&i["status"]);
+    let text = inline(&i["text"]);
+    if i["kind"] == "job" {
+        return format!("job {} ({status}): {text}", inline(&i["name"]));
+    }
+    let sep = if text.is_empty() { "" } else { ": " };
+    format!(
+        "todo {} ({status}): {}{sep}{text}",
+        inline(&i["id"]),
+        inline(&i["title"])
+    )
 }
 
 /// Whether this runs inside a job, where only the user's commands that answer
