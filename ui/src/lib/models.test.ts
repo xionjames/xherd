@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { providerModels } from './api';
-import { canChooseModel, connectionModels, modelText, validModel } from './models';
+import { canChooseModel, connectionModels, modelText, tierModel, validModel } from './models';
 import type { PluginInfo, ProviderConnection, ProviderModels } from './types';
 
 vi.mock('./api', () => ({ get: vi.fn(), providerModels: vi.fn() }));
@@ -20,9 +20,17 @@ describe('models', () => {
     expect(canChooseModel(plugins, 'missing')).toBe(false);
   });
   it('shows the label, else the id, with the tier', () => {
-    expect(modelText({ id: 'opus', label: 'Opus (latest)', tier: 'strong' })).toBe('Opus (latest) · strong');
+    expect(modelText({ id: 'opus', label: 'Opus (latest)', tier: 'high' })).toBe('Opus (latest) · high');
     expect(modelText({ id: 'opencode/big-pickle' })).toBe('opencode/big-pickle');
-    expect(modelText({ id: 'x', tier: 'fast' })).toBe('x · fast');
+    expect(modelText({ id: 'x', tier: 'low' })).toBe('x · low');
+  });
+  it("gives a tier's model: Settings' over the runtime's own", () => {
+    const plugins = [{ name: 'claude-code', kind: 'runtime', tierModels: { high: 'opus', low: 'haiku' } } as unknown as PluginInfo];
+    const config = { runtimeTierModels: { 'claude-code': { high: 'mine' } } };
+    expect(tierModel(plugins, config, 'claude-code', 'high')).toBe('mine');
+    expect(tierModel(plugins, config, 'claude-code', 'low')).toBe('haiku');
+    expect(tierModel(plugins, undefined, 'claude-code', 'medium')).toBe('');
+    expect(tierModel(plugins, config, 'codex', 'high')).toBe('');
   });
   it("suggests a connection's models, asked once per runtime", async () => {
     const ask = vi.mocked(providerModels).mockReset();

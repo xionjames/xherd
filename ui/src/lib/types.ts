@@ -147,6 +147,9 @@ export interface SkillCopy { name: string; sha256: string; installed: boolean; s
 /** A value a repo profile's ceiling lowered at creation or since (R12a). */
 export interface Lowered { field: 'autonomy' | 'permissionMode' | string; from: string; to: string; profile: string }
 
+/** How capable an agent's model should be; each runtime says which model that is. */
+export type Tier = 'high' | 'medium' | 'low';
+
 /** A saved agent (R10): a named, versioned setup that jobs start from. */
 export interface AgentDef {
   id: string;
@@ -157,6 +160,7 @@ export interface AgentDef {
   source?: string;
   /** Empty = the default runtime (the repo profile's, else Settings'). */
   runtime: string;
+  tier: Tier;
   models?: Record<string, string>;
   /** Used once, at job creation, when `runtime` is switched off (R36). */
   fallbackRuntime?: string;
@@ -358,6 +362,8 @@ export interface PluginInfo {
   login: boolean;
   /** A runtime plugin that takes a model; its suggestions come from `GET /runtimes/{name}/models`. */
   chooseModel?: boolean;
+  /** A runtime's own model for each agent tier (its manifest); Settings' `runtimeTierModels` override it. */
+  tierModels?: Partial<Record<Tier, string>>;
   /** A runtime with a chat view (#202), and its slash commands by pack name. */
   chat?: boolean;
   /** A runtime that can be driven over ACP (`data.acp`): the job has a chat and no terminal. */

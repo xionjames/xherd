@@ -7,7 +7,7 @@ import {
 import type { AgentDef, AgentView, Job } from './types';
 
 const def = (over: Partial<AgentDef> = {}): AgentDef => ({
-  id: 'ag1', name: 'reviewer', description: '', version: 1, runtime: 'claude-code',
+  id: 'ag1', name: 'reviewer', description: '', version: 1, runtime: 'claude-code', tier: 'medium',
   maxLiveJobs: 1, createdAt: 0, updatedAt: 0, ...over,
 });
 const view = (over: Partial<AgentView> = {}): AgentView => ({ ...def(), status: 'idle', liveJobs: 0, lastJob: null, tokensToday: 0, ...over });
@@ -98,6 +98,10 @@ describe('versionDiff', () => {
     expect(versionDiff(def(), def({ version: 5, updatedAt: 99, archivedAt: 3 }))).toEqual([]);
   });
 
+  it('shows the model tier', () => {
+    expect(versionDiff(def(), def({ tier: 'high' }))).toEqual([{ field: 'tier', label: 'Model tier', from: 'medium', to: 'high' }]);
+  });
+
   it('shows the fallback runtime', () => {
     const d = versionDiff(def(), def({ fallbackRuntime: 'opencode' }));
     expect(d).toEqual([{ field: 'fallbackRuntime', label: 'Fallback runtime', from: '', to: 'opencode' }]);
@@ -161,6 +165,11 @@ describe('the edit form', () => {
     expect(toForm(a, 'codex').model).toBe('gpt');
     expect(fromForm({ ...toForm(a, 'codex'), model: 'gpt-2' }, a, 'codex')).toMatchObject({ runtime: '', models: { codex: 'gpt-2', opencode: 'big' } });
     expect(fromForm({ ...toForm(), model: 'x' }).models).toEqual({});
+  });
+
+  it('the tier is medium on a new agent and round-trips', () => {
+    expect(fromForm(toForm()).tier).toBe('medium');
+    expect(fromForm(toForm(def({ tier: 'low' }))).tier).toBe('low');
   });
 
   it('setsNothing: only an agent that leaves every job setting open', () => {

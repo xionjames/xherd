@@ -2,10 +2,17 @@
 // `/state`; its suggestions (a fixed list, or what its list command prints)
 // come from `GET /runtimes/{name}/models`. Names stay free text.
 import { get, providerModels } from './api';
-import type { ModelSuggestion, PluginInfo, ProviderConnection, ProviderPreset } from './types';
+import type { ModelSuggestion, PluginInfo, ProviderConnection, ProviderPreset, Tier } from './types';
 
 export const canChooseModel = (plugins: PluginInfo[] | undefined, runtime: string): boolean =>
   !!plugins?.find((p) => p.name === runtime && p.kind === 'runtime')?.chooseModel;
+
+/** The model an agent's tier gives on `runtime`: Settings' (`runtimeTierModels`),
+ *  else the runtime's own; empty when neither names one. Mirrors the daemon. */
+export function tierModel(plugins: PluginInfo[] | undefined, config: Record<string, unknown> | undefined, runtime: string, tier: Tier): string {
+  const set = config?.runtimeTierModels as Record<string, Partial<Record<Tier, string>>> | undefined;
+  return set?.[runtime]?.[tier] || plugins?.find((p) => p.name === runtime && p.kind === 'runtime')?.tierModels?.[tier] || '';
+}
 
 /** Same rule as the daemon (`xherd_core::model::clean`): it goes on a command line. */
 export const validModel = (m: string): boolean => {
