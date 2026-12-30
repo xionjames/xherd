@@ -87,6 +87,9 @@ pub struct Fields {
     /// Model for the agent's runtime.
     #[arg(long)]
     model: Option<String>,
+    /// How capable a model to use when the agent names none (new: medium).
+    #[arg(long, value_parser = ["high", "medium", "low"])]
+    tier: Option<String>,
     /// What xherd may approve by itself: ask or important.
     #[arg(long)]
     autonomy: Option<xherd_core::autonomy::Autonomy>,
@@ -171,6 +174,9 @@ pub fn apply(def: &mut Map<String, Value>, f: &Fields, instructions: Option<Stri
             def.remove("models");
         }
     }
+    if let Some(v) = &f.tier {
+        def.insert("tier".into(), json!(v));
+    }
     if let Some(v) = f.autonomy {
         def.insert("autonomy".into(), json!(v));
     }
@@ -241,8 +247,12 @@ pub fn describe(agent: &Value, risky: &[String]) -> String {
 
 /// The agents table of `xherd agent ls`.
 pub fn table(agents: &[Value]) -> String {
-    let mut rows =
-        vec![["AGENT", "STATUS", "RUNTIME", "FALLBACK", "LIVE", "LAST JOB"].map(String::from)];
+    let mut rows = vec![
+        [
+            "AGENT", "STATUS", "RUNTIME", "FALLBACK", "TIER", "LIVE", "LAST JOB",
+        ]
+        .map(String::from),
+    ];
     for a in agents {
         rows.push([
             format!(
@@ -256,27 +266,30 @@ pub fn table(agents: &[Value]) -> String {
                 r => r.unwrap_or("?").to_string(),
             },
             a["fallbackRuntime"].as_str().unwrap_or("-").to_string(),
+            a["tier"].as_str().unwrap_or("-").to_string(),
             a["liveJobs"].as_u64().unwrap_or(0).to_string(),
             a["lastJob"].as_str().unwrap_or("-").to_string(),
         ]);
     }
     let width = |i: usize| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0);
-    let w: Vec<usize> = (0..5).map(width).collect();
+    let w: Vec<usize> = (0..6).map(width).collect();
     rows.iter()
         .map(|r| {
             format!(
-                "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  {:<w4$}  {}\n",
+                "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  {:<w4$}  {:<w5$}  {}\n",
                 r[0],
                 r[1],
                 r[2],
                 r[3],
                 r[4],
                 r[5],
+                r[6],
                 w0 = w[0],
                 w1 = w[1],
                 w2 = w[2],
                 w3 = w[3],
-                w4 = w[4]
+                w4 = w[4],
+                w5 = w[5]
             )
         })
         .collect()
@@ -760,14 +773,14 @@ mod tests {
     fn the_table_aligns_its_columns() {
         let a = [
             json!({"name": "reviewer", "version": 2, "status": "running", "runtime": "claude-code",
-                "fallbackRuntime": "opencode", "liveJobs": 1, "lastJob": "reviewer-3"}),
+                "fallbackRuntime": "opencode", "tier": "high", "liveJobs": 1, "lastJob": "reviewer-3"}),
             json!({"name": "b", "status": "idle", "runtime": "codex"}),
         ];
         assert_eq!(
             table(&a),
-            "AGENT        STATUS   RUNTIME      FALLBACK  LIVE  LAST JOB\n\
-             reviewer v2  running  claude-code  opencode  1     reviewer-3\n\
-             b v1         idle     codex        -         0     -\n"
+            "AGENT        STATUS   RUNTIME      FALLBACK  TIER  LIVE  LAST JOB\n\
+             reviewer v2  running  claude-code  opencode  high  1     reviewer-3\n\
+             b v1         idle     codex        -         -     0     -\n"
         );
     }
 }
