@@ -62,8 +62,6 @@
   const canModel = $derived(canChooseModel(app.state?.plugins, runtime));
   const modelOk = $derived(validModel(form.model));
   const TIERS: { value: Tier; label: string }[] = [{ value: 'high', label: 'High' }, { value: 'medium', label: 'Medium' }, { value: 'low', label: 'Low' }];
-  // What the tier gives on this runtime; a provider connection ignores tiers.
-  const fromTier = $derived(form.provider ? '' : tierModel(app.state?.plugins, app.state?.config, runtime, form.tier));
 
   // ---- model provider (R9, R11) -----------------------------------------------
   // Only connections whose plugin supports the runtime are offered; a failed
@@ -77,6 +75,10 @@
   const chosen = $derived(form.provider ? providerRuntime(conns, presets, form.provider, runtime) : undefined);
   // A saved provider that cannot serve the runtime now is kept visible, not silently dropped.
   const providerGone = $derived(!!form.provider && !chosen);
+  // What the tier gives on this runtime. A provider connection ignores tiers; with none chosen
+  // that includes Settings' default one when it serves the runtime, as in the daemon.
+  const tierSkippedBy = $derived(form.provider || compat.find((c) => c.name === app.state?.config.defaultProvider)?.name);
+  const fromTier = $derived(tierSkippedBy ? '' : tierModel(app.state?.plugins, app.state?.config, runtime, form.tier));
   // The chosen connection's own model names (R-1524); null while asking, or with none chosen.
   const chosenConn = $derived(chosen ? conns.find((c) => c.name === form.provider) : undefined);
   let listed = $state<ConnectionModels | null>(null);
@@ -259,7 +261,7 @@
       </div>
       <div class="f">Model tier
         <Seg label="Model tier" options={TIERS} value={form.tier} onchange={(v) => (form.tier = v)} />
-        <span class="hint">{form.provider ? 'Not used with a model provider connection.' : 'How capable the model should be; each runtime says which model that is.'}</span></div>
+        <span class="hint">{form.provider ? 'Not used with a model provider connection.' : tierSkippedBy ? `Not used: the default model provider connection, ${tierSkippedBy}, applies.` : 'How capable the model should be; each runtime says which model that is.'}</span></div>
       {#if canModel}
         <label class="f">Model
           <ModelInput {runtime} bind:value={form.model} placeholder={fromTier ? `Tier's model: ${fromTier}` : undefined}
