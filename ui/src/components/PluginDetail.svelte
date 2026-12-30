@@ -90,6 +90,8 @@
         secretNew = {};
       }
       await loadConfig();
+      // The agent and New job forms read the models from the state.
+      await reload();
       await loadChecks();
     } catch (e) {
       showError('Could not save the plugin settings', e);

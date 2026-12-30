@@ -5192,6 +5192,30 @@ async fn the_state_shows_the_saved_autonomy() {
     }
 }
 
+/// R5, R8: the forms read the model each tier gives from the state, so a saved
+/// change shows without a restart.
+#[tokio::test]
+async fn the_state_shows_the_saved_model_settings() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    r.d.save_config(
+        serde_json::from_value(json!({
+            "runtimeModels": {"claude-code": "x1"},
+            "runtimeTierModels": {"claude-code": {"medium": "my-model"}},
+            "defaultRuntime": "opencode",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let session = format!("xherd_session={}", r.session);
+    let (_, v) = status_of(&r.app, with_cookie("GET", "/api/v1/state", &session)).await;
+    assert_eq!(v["config"]["runtimeModels"]["claude-code"], "x1");
+    assert_eq!(
+        v["config"]["runtimeTierModels"]["claude-code"]["medium"],
+        "my-model"
+    );
+    assert_eq!(v["config"]["defaultRuntime"], "opencode");
+}
+
 // ---- pairing routes (#230 part 2, T07) ------------------------------------------
 
 fn pair_req(code: &str, name: &str, origin: Option<&str>) -> Request<Body> {

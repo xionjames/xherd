@@ -900,8 +900,13 @@ async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
         // `d.config` is the config at daemon start; `ui` applies live, so show
         // the saved value or the job page keeps the old view until a restart.
         // The upload limits and `autonomy` apply live too (the New job page
-        // checks the limits and starts from the level).
+        // checks the limits and starts from the level), and so do the runtime
+        // and model defaults the agent and New job forms read.
         if let Ok(saved) = d.saved_config() {
+            c.insert("defaultRuntime".into(), json!(saved.default_runtime));
+            c.insert("defaultProvider".into(), json!(saved.default_provider));
+            c.insert("runtimeModels".into(), json!(saved.runtime_models));
+            c.insert("runtimeTierModels".into(), json!(saved.runtime_tier_models));
             c.insert("ui".into(), json!(saved.ui));
             c.insert("uploadMaxBytes".into(), json!(saved.upload_max_bytes));
             c.insert(
