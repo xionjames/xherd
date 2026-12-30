@@ -3304,6 +3304,7 @@ async fn runtime_view_has_chat_and_slash_commands() {
     assert_eq!(oc["acp"], true);
     assert_eq!(cc["acp"], false);
     assert!(oc.get("slashCommands").is_none());
+    assert_eq!(cc["tierModels"]["high"], "opus");
 }
 
 /// The plugin list and the provider presets say what is experimental (#363).
@@ -5151,6 +5152,7 @@ async fn a_device_sees_a_reduced_state() {
             "defaultRuntime",
             "permissionMode",
             "runtimeModels",
+            "runtimeTierModels",
             "uploadMaxBytes",
             "uploadMaxJobBytes",
             "uploadMaxFiles",

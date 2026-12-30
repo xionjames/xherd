@@ -758,6 +758,30 @@ async fn an_agents_tier_picks_the_model_on_the_launch_line() {
     let j = t.d.action(&jobs[0].name, UserAction::Get).await.unwrap();
     assert_eq!(j.model.as_deref(), Some("opus"));
     assert_eq!(j.launch, jobs[0].launch);
+
+    // R5: a Settings override applies to the next job without a restart; an
+    // empty name leaves that tier on the manifest's model.
+    let patch = |v: serde_json::Value| {
+        serde_json::from_value(serde_json::json!({ "runtimeTierModels": v })).unwrap()
+    };
+    t.d.save_config(patch(
+        serde_json::json!({"claude-code": {"low": " mine ", "high": ""}}),
+    ))
+    .unwrap();
+    for (agent, model) in [("low", "mine"), ("medium", "sonnet")] {
+        let j =
+            t.d.new_agent_job(agent, from_agent(&t, "ignored"))
+                .await
+                .unwrap();
+        assert_eq!(j.model.as_deref(), Some(model), "{agent}");
+    }
+    for bad in [
+        serde_json::json!({"claude-code": {"low": "-x"}}),
+        serde_json::json!({"github": {"low": "x"}}),
+    ] {
+        let e = t.d.save_config(patch(bad)).unwrap_err();
+        assert!(e.message.contains("runtimeTierModels"), "{}", e.message);
+    }
 }
 
 /// Model suggestions (issue #112): a runtime's fixed list, or what its list

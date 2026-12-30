@@ -728,13 +728,14 @@ const DEVICE_ACTIONS: [&str; 15] = [
 
 /// What the UI needs of the config to show jobs and fill the New job form; a
 /// device sees nothing more (R5, R-672).
-const DEVICE_CONFIG_KEYS: [&str; 10] = [
+const DEVICE_CONFIG_KEYS: [&str; 11] = [
     "ui",
     "maxConcurrentJobs",
     "freshSessions",
     "defaultRuntime",
     "permissionMode",
     "runtimeModels",
+    "runtimeTierModels",
     "uploadMaxBytes",
     "uploadMaxJobBytes",
     "uploadMaxFiles",
@@ -930,8 +931,8 @@ async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
                 .collect();
             // A runtime that takes a model (issue #112); the models it
             // suggests come from `GET /runtimes/{name}/models`.
-            let models = xherd_plugin::runtime::Terminal::of(&p.manifest)
-                .is_ok_and(|t| !t.model_args.is_empty());
+            let terminal = xherd_plugin::runtime::Terminal::of(&p.manifest);
+            let models = terminal.as_ref().is_ok_and(|t| !t.model_args.is_empty());
             let mut info = json!({"name": p.name(), "kind": p.manifest.kind,
                    "version": p.manifest.version,
                    "label": p.manifest.label, "description": p.manifest.description,
@@ -950,9 +951,12 @@ async fn state(steer: Steer, State(d): State<Daemon>) -> ApiResult<Json<Value>> 
                 info["view"] = json!({"entry": entry});
             }
             if p.manifest.kind == xherd_plugin::Kind::Runtime {
-                let chat = xherd_plugin::runtime::Terminal::of(&p.manifest)
-                    .is_ok_and(|t| t.chat.is_some());
+                let chat = terminal.as_ref().is_ok_and(|t| t.chat.is_some());
                 info["chat"] = json!(chat);
+                // The manifest's own tier models: Settings shows them as the default.
+                if let Ok(t) = &terminal {
+                    info["tierModels"] = json!(t.tier_models);
+                }
                 // The runtime can be driven over ACP (`data.acp`): New job offers the driver.
                 info["acp"] =
                     json!(xherd_plugin::runtime::Acp::of(&p.manifest).is_ok_and(|a| a.is_some()));
