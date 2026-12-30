@@ -1857,6 +1857,7 @@ mod tests {
             description: String::new(),
             version,
             runtime: "claude-code".into(),
+            tier: Default::default(),
             models: Default::default(),
             fallback_runtime: None,
             autonomy: None,

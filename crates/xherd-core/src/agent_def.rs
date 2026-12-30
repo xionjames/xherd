@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::autonomy::Autonomy;
 use crate::job::Millis;
+use crate::model::Tier;
 use crate::permission::PermissionMode;
 use crate::xap::{Refusal, refuse};
 use crate::{Job, new};
@@ -41,6 +42,9 @@ pub struct AgentDef {
     /// Empty = the default runtime: the repo profile's, else Settings'.
     #[serde(default)]
     pub runtime: String,
+    /// Which of the runtime's models the agent wants when `models` names none.
+    #[serde(default)]
+    pub tier: Tier,
     /// Runtime plugin → model.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, String>,
@@ -120,6 +124,10 @@ pub struct JobAgent {
     /// moves when `runtime` hits its usage limit (R4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_runtime: Option<String>,
+    /// The agent's `tier` when the job was created. `None` in older snapshots,
+    /// which then use no tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<Tier>,
     /// The agent's `models` when the job was created: the model for the
     /// fallback runtime comes from here (R4).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -194,6 +202,7 @@ impl AgentDef {
             runtime: self.runtime.clone(),
             fell_back: false,
             fallback_runtime: self.fallback_runtime.clone(),
+            tier: Some(self.tier),
             models: self.models.clone(),
             autonomy: None,
             permission_mode: None,
@@ -360,6 +369,7 @@ mod tests {
             description: "Reviews branches".into(),
             version: 1,
             runtime: "claude-code".into(),
+            tier: Tier::default(),
             models: BTreeMap::new(),
             fallback_runtime: None,
             autonomy: None,
@@ -475,6 +485,30 @@ mod tests {
         d.fallback_runtime = Some("  ".into());
         check(&mut d).unwrap();
         assert_eq!(d.fallback_runtime, None);
+    }
+
+    #[test]
+    fn the_tier_defaults_to_medium_and_only_three_values_parse() {
+        let parse = |tier: &str| {
+            serde_json::from_str::<AgentDef>(&format!(r#"{{"name":"a","tier":{tier}}}"#))
+        };
+        let none: AgentDef = serde_json::from_str(r#"{"name":"a"}"#).unwrap();
+        assert_eq!(none.tier, Tier::Medium);
+        for (word, tier) in [
+            ("high", Tier::High),
+            ("medium", Tier::Medium),
+            ("low", Tier::Low),
+        ] {
+            let d = parse(&format!("\"{word}\"")).unwrap();
+            assert_eq!(d.tier, tier);
+            assert_eq!(serde_json::to_value(&d).unwrap()["tier"], word);
+            assert_eq!(d.snapshot().tier, Some(tier));
+        }
+        for bad in [r#""strong""#, r#""""#, "1", "null"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        let old: JobAgent = serde_json::from_str(r#"{"id":"a","name":"a","version":1}"#).unwrap();
+        assert_eq!(old.tier, None);
     }
 
     #[test]

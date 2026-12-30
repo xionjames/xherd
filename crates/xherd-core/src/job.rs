@@ -822,6 +822,7 @@ mod tests {
             runtime: String::new(),
             fell_back: false,
             fallback_runtime: None,
+            tier: None,
             models: BTreeMap::new(),
             autonomy: None,
             permission_mode: None,

@@ -305,6 +305,7 @@ mod tests {
             description: String::new(),
             version: 1,
             runtime: "claude-code".into(),
+            tier: Default::default(),
             models: BTreeMap::new(),
             fallback_runtime: None,
             autonomy: None,

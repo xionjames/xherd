@@ -93,6 +93,7 @@ async fn backup_and_restore_on_another_machine() {
         description: String::new(),
         version: 1,
         runtime: "claude-code".into(),
+        tier: Default::default(),
         models: Default::default(),
         fallback_runtime: None,
         autonomy: None,

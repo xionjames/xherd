@@ -3,7 +3,20 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 pub const MAX_MODEL: usize = 100;
+
+/// How capable an agent's model should be; each runtime says which model that
+/// is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tier {
+    High,
+    #[default]
+    Medium,
+    Low,
+}
 
 /// Trim a model name and check it: it goes on a command line, so letters,
 /// digits and `. _ : / @ - [ ]` only, not starting with `-`. `None` = empty
