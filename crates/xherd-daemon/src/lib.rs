@@ -982,9 +982,10 @@ impl Daemon {
     }
 
     /// Ready the fallback runtime `to` for a job that hit its limit (#280 R4):
-    /// the launch line with `models[to]` under the job's mode (the profile's
-    /// ceiling is already in it), the runtime's hook file and the agent's
-    /// skills. Refused when `to` is not a usable terminal runtime or any write
+    /// every agent's model and launch line resolved again for it (a tier means
+    /// another model there; the model asked for was the old runtime's), under
+    /// the mode already capped by the profile, the runtime's hook file and the
+    /// running agent's skills. Refused when `to` is not a usable terminal runtime or any write
     /// fails; the job then waits. Runs here, not in the actor, like `set_origin`.
     pub(crate) async fn limit_switch(
         &self,
@@ -1007,13 +1008,26 @@ impl Daemon {
                 .as_deref()
                 .ok_or_else(|| not_allowed("the job has no worktree"))?,
         );
-        let model = create::clean_model(agent.and_then(|a| a.models.get(to)).map(String::as_str))?;
-        let launch = create::mode_launch(
-            &rt,
-            job.permission_mode.unwrap_or_default(),
-            model.as_deref(),
-            self.sandbox,
-        )?;
+        let defaults = self.defaults(&self.live_config());
+        let profile = self.profile_of(job).await;
+        let ready = |a: Option<&xherd_core::agent_def::JobAgent>, mode| {
+            // A connection serves its own models, not the login's tiers (R9).
+            let tier = a.filter(|a| a.provider.is_none()).and_then(|a| a.tier);
+            let models = a.map(|a| &a.models);
+            let model = create::clean_model(
+                xherd_core::resolve::model_for(&defaults, profile.as_ref(), models, tier, to)
+                    .as_deref(),
+            )?;
+            let launch = create::mode_launch(&rt, mode, model.as_deref(), self.sandbox)?;
+            Ok::<_, ActionError>((model, launch))
+        };
+        let job_mode = job.permission_mode.unwrap_or_default();
+        let (model, launch) = ready(agent, job_mode)?;
+        let mut agents = std::collections::BTreeMap::new();
+        for (id, a) in &job.agents {
+            let mode = a.permission_mode.unwrap_or(job_mode);
+            agents.insert(id.clone(), ready(Some(a), mode)?);
+        }
         let mut moved = job.clone();
         moved.runtime = Some(to.to_string());
         let pack = job.pack.as_deref().and_then(|p| self.packs.get(p));
@@ -1037,6 +1051,7 @@ impl Daemon {
             launch,
             model,
             skills,
+            agents,
         })
     }
 
