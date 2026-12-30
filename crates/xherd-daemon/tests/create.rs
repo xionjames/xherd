@@ -1913,6 +1913,7 @@ async fn an_agent_on_its_fallback_runtime_is_recorded_once() {
     let mut d = saved("flaky");
     d.runtime = "opencode".into();
     d.fallback_runtime = Some("claude-code".into());
+    d.tier = serde_json::from_value("low".into()).unwrap();
     t.d.create_agent(d).await.unwrap();
     // the preferred runtime works: no fallback
     let mut r = from_agent(&t, "flaky");
@@ -1931,6 +1932,8 @@ async fn an_agent_on_its_fallback_runtime_is_recorded_once() {
     assert_eq!(b.runtime.as_deref(), Some("claude-code"));
     let g = b.agent().unwrap();
     assert!(g.fell_back && g.runtime == "claude-code");
+    // R7: the tier is that of the runtime the job uses
+    assert_eq!(b.model.as_deref(), Some("haiku"));
     let ev = t.d.store.events(&b.id, 20).await.unwrap();
     assert_eq!(ev.iter().filter(|e| e.kind == "agent-fallback").count(), 1);
     assert!(
