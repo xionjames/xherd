@@ -137,7 +137,7 @@ Before the worktree of a job with a profile that has `teardown` commands is remo
 | Method and path | Does |
 |---|---|
 | `GET /repos` | Repositories used before and cloned ones, newest first |
-| `POST /repos/resolve` | A path or URL → branches, default base, matching profile (or `suggestedMatch`; the profile includes its `provider`) |
+| `POST /repos/resolve` | A path or URL → branches, default base, matching profile (or `suggestedMatch`; the profile includes its `provider` and `drivers`) |
 | `GET /profiles`, `POST /profiles`, `PUT /profiles/{id}`, `DELETE /profiles/{id}` | Repo profiles (`mcpTools` as for agents; `copy`, `setup` and `teardown` are lists of strings, left out when empty, with the limits in [Configuration](configuration.md#repo-profiles)) |
 | `GET /profiles/export`, `POST /profiles/import` | All profiles as JSON; import is all or nothing and replaces profiles with the same name |
 

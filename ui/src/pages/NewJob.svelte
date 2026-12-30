@@ -192,7 +192,7 @@
 
   // Repository: a local path or a remote URL, which the daemon clones into
   // the workspace once and fetches later (POST /repos/resolve).
-  type Resolved = { path: string; cloned: boolean; warning: string | null; branches: string[]; base: string | null; profile: { id: string; name: string; autonomy?: string; permissionMode?: PermissionMode; runtime?: string; models?: Record<string, string>; provider?: string } | null; suggestedMatch: string };
+  type Resolved = { path: string; cloned: boolean; warning: string | null; branches: string[]; base: string | null; profile: { id: string; name: string; autonomy?: string; permissionMode?: PermissionMode; runtime?: string; models?: Record<string, string>; provider?: string; drivers?: Record<string, 'terminal' | 'acp'> } | null; suggestedMatch: string };
   let known = $state<{ path: string }[]>([]);
   let repo = $state<{ input: string; busy: boolean; data: Resolved | null; error: string | null }>(
     { input: '', busy: false, data: null, error: null });
@@ -256,7 +256,8 @@
   const cfg = $derived(app.state?.config ?? {});
   const runtimeText = $derived.by(() => {
     const rt = runtimes(app.state?.plugins).find((r) => r.name === runtime);
-    const model = jobModel({ plugins: app.state?.plugins, config: cfg, runtime, typed: f.model, agent: firstAgent, profile: prof ?? undefined });
+    const drv = (canAcp && driver) || prof?.drivers?.[runtime] || (cfg.defaultDrivers as Record<string, string> | undefined)?.[runtime];
+    const model = jobModel({ plugins: app.state?.plugins, config: cfg, runtime, typed: f.model, driver: drv, agent: firstAgent, profile: prof ?? undefined });
     return [rt ? runtimeLabel(rt) : runtime + experimentalMark(app.state?.plugins, runtime), ...(canModel && model ? [model] : [])].join(' · ');
   });
   const modeText = $derived(f.mode || prof?.permissionMode || String(cfg.permissionMode ?? 'edits'));

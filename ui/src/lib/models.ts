@@ -18,13 +18,15 @@ export function tierModel(plugins: PluginInfo[] | undefined, config: Record<stri
  *  runtime's own, or one the form cannot tell. Mirrors the daemon's order:
  *  typed, the agent's, its tier's, the profile's, Settings'. A provider
  *  connection skips the tier; whether Settings' default connection serves
- *  `runtime` is not known here, so it skips the tier too. */
+ *  `runtime` is not known here, so it skips the tier too. An ACP job runs
+ *  without the built-in agents. */
 export function jobModel(o: {
-  plugins: PluginInfo[] | undefined; config: Record<string, unknown> | undefined; runtime: string; typed: string;
-  agent?: { models?: Record<string, string>; tier?: Tier; provider?: string };
+  plugins: PluginInfo[] | undefined; config: Record<string, unknown> | undefined; runtime: string; typed: string; driver?: string;
+  agent?: { models?: Record<string, string>; tier?: Tier; provider?: string; source?: string };
   profile?: { models?: Record<string, string>; provider?: string };
 }): string {
-  const { agent, profile, config, runtime } = o;
+  const { profile, config, runtime } = o;
+  const agent = o.driver === 'acp' && o.agent?.source === 'xherd' ? undefined : o.agent;
   const tiered = agent && !agent.provider && !profile?.provider && !config?.defaultProvider;
   return o.typed.trim() || agent?.models?.[runtime]
     || (tiered ? tierModel(o.plugins, config, runtime, agent.tier ?? 'medium') : '')

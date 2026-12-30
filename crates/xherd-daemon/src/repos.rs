@@ -111,7 +111,7 @@ impl Daemon {
             "profile": profile.as_ref().map(|p| json!({
                 "id": p.id, "name": p.name, "autonomy": p.autonomy,
                 "permissionMode": p.permission_mode, "runtime": p.runtime,
-                "models": p.models, "provider": p.provider,
+                "models": p.models, "provider": p.provider, "drivers": p.drivers,
             })),
         }))
     }

@@ -46,6 +46,10 @@ describe('models', () => {
     expect(jobModel({ ...base, agent: { ...agent, provider: 'or' } })).toBe('set');
     expect(jobModel({ ...base, agent, profile: { provider: 'or' } })).toBe('set');
     expect(jobModel({ ...base, agent, config: { defaultProvider: 'or' } })).toBe('');
+    const builtin = { ...agent, source: 'xherd' };
+    expect(jobModel({ ...base, agent: builtin })).toBe('haiku');
+    expect(jobModel({ ...base, agent: builtin, driver: 'acp' })).toBe('set');
+    expect(jobModel({ ...base, agent, driver: 'acp' })).toBe('haiku');
   });
   it("suggests a connection's models, asked once per runtime", async () => {
     const ask = vi.mocked(providerModels).mockReset();
