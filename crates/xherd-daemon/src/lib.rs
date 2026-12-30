@@ -1293,12 +1293,7 @@ impl Daemon {
         // Agents the job does not hold yet, resolved on the job's runtime
         // (one runtime per job).
         let cfg = self.live_config();
-        let defaults = xherd_core::resolve::Defaults {
-            runtime: cfg.default_runtime.clone(),
-            autonomy: cfg.autonomy,
-            mode: cfg.permission_mode,
-            models: cfg.runtime_models.clone(),
-        };
+        let defaults = self.defaults(&cfg);
         let profile = match job.repo.as_deref() {
             Some(repo) => self.profile_for_repo(std::path::Path::new(repo)).await,
             None => None,

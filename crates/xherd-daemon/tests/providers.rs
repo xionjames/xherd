@@ -524,6 +524,9 @@ async fn an_agents_provider_goes_into_its_snapshot() {
     let j = t.d.new_agent_job("writer", r).await.unwrap();
     assert_eq!(j.agent().unwrap().provider.as_deref(), Some("work"));
     assert_eq!(j.provider, None);
+    // the agent's tier is for the runtime's own login, not the connection (R9)
+    assert_eq!(j.agent().unwrap().model, None);
+    assert_eq!(j.model, None);
     assert!(!serde_json::to_string(&j).unwrap().contains(SENTINEL));
 }
 

@@ -722,6 +722,38 @@ async fn the_model_comes_from_the_request_then_the_profile_then_settings() {
     assert!(bad.unwrap_err().message.contains("runtimeModels"));
 }
 
+/// R6, R7: an agent without a model of its own runs its tier's, over
+/// Settings' default; editing the agent leaves its jobs alone.
+#[tokio::test]
+async fn an_agents_tier_picks_the_model_on_the_launch_line() {
+    let t = setup().await;
+    t.d.save_config(
+        serde_json::from_value(serde_json::json!({"runtimeModels": {"claude-code": "other"}}))
+            .unwrap(),
+    )
+    .unwrap();
+    let mut jobs = Vec::new();
+    for (tier, model) in [("high", "opus"), ("medium", "sonnet"), ("low", "haiku")] {
+        let mut def = saved(tier);
+        def.tier = serde_json::from_value(tier.into()).unwrap();
+        t.d.create_agent(def).await.unwrap();
+        let j =
+            t.d.new_agent_job(tier, from_agent(&t, "ignored"))
+                .await
+                .unwrap();
+        assert_eq!(j.model.as_deref(), Some(model), "{tier}");
+        let line = j.launch.clone().unwrap().join(" ");
+        assert!(line.ends_with(&format!("--model {model}")), "{line}");
+        jobs.push(j);
+    }
+    let mut def = saved("high");
+    def.tier = Default::default();
+    t.d.update_agent("high", def).await.unwrap();
+    let j = t.d.action(&jobs[0].name, UserAction::Get).await.unwrap();
+    assert_eq!(j.model.as_deref(), Some("opus"));
+    assert_eq!(j.launch, jobs[0].launch);
+}
+
 /// Model suggestions (issue #112): a runtime's fixed list, or what its list
 /// command prints; a failing command gives none and says why.
 #[tokio::test]

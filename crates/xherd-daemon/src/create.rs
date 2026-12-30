@@ -236,6 +236,31 @@ impl Daemon {
         Ok(())
     }
 
+    /// What Settings and the runtime manifests say a new agent runs with.
+    pub(crate) fn defaults(
+        &self,
+        cfg: &xherd_core::config::Config,
+    ) -> xherd_core::resolve::Defaults {
+        let tier_models = self
+            .plugins
+            .all()
+            .filter_map(|p| {
+                let mut tiers = Terminal::of(&p.manifest).ok()?.tier_models;
+                if let Some(own) = cfg.runtime_tier_models.get(p.name()) {
+                    tiers.extend(own.clone());
+                }
+                Some((p.name().to_string(), tiers))
+            })
+            .collect();
+        xherd_core::resolve::Defaults {
+            runtime: cfg.default_runtime.clone(),
+            autonomy: cfg.autonomy,
+            mode: cfg.permission_mode,
+            models: cfg.runtime_models.clone(),
+            tier_models,
+        }
+    }
+
     /// One agent of a job, resolved once and kept (R37, R40): the runtime
     /// (the request's, else its own, else its fallback), autonomy, mode,
     /// model and the launch line. `new_job` and promote share it.
@@ -273,8 +298,12 @@ impl Daemon {
                 )
             })?,
         };
-        let eff =
-            xherd_core::resolve::effective(defaults, profile, Some(def), &requested(Some(runtime)));
+        let mut eff = xherd_core::resolve::effective(
+            defaults,
+            profile,
+            Some(def),
+            &requested(Some(runtime.clone())),
+        );
         if !eff.autonomy.selectable() {
             return Err(refuse(
                 "autonomy_unavailable",
@@ -287,8 +316,23 @@ impl Daemon {
         snap.fell_back = fell_back;
         snap.autonomy = Some(eff.autonomy);
         snap.permission_mode = Some(eff.mode);
-        snap.model = eff.model.clone();
         snap.provider = self.resolve_provider(eff.provider.as_deref(), &eff.runtime)?;
+        // A connection serves its own models, not the runtime login's tiers
+        // (R9).
+        if snap.provider.is_some() {
+            let untiered = xherd_core::resolve::Defaults {
+                tier_models: Default::default(),
+                ..defaults.clone()
+            };
+            eff.model = xherd_core::resolve::effective(
+                &untiered,
+                profile,
+                Some(def),
+                &requested(Some(runtime)),
+            )
+            .model;
+        }
+        snap.model = eff.model.clone();
         self.require_model(snap.provider.as_deref(), &eff.runtime, eff.model.as_deref())?;
         snap.launch = mode_launch(&term, eff.mode, eff.model.as_deref(), self.sandbox)?;
         // The skills it lists, not copied yet: the first stage's agent gets
@@ -466,12 +510,7 @@ impl Daemon {
         let profile = self.profile_for_repo(&repo).await;
         let cfg = self.live_config();
         let model_req = clean_model(req.model.as_deref())?;
-        let defaults = xherd_core::resolve::Defaults {
-            runtime: cfg.default_runtime.clone(),
-            autonomy: cfg.autonomy,
-            mode: cfg.permission_mode,
-            models: cfg.runtime_models.clone(),
-        };
+        let defaults = self.defaults(&cfg);
         let requested = |runtime: Option<String>| xherd_core::resolve::Requested {
             runtime,
             model: model_req.clone(),
