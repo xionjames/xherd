@@ -45,6 +45,11 @@
         "--model",
         "{model}"
       ],
+      "tierModels": {
+        "high": "gpt-6.2-sol",
+        "medium": "gpt-6.1-terra",
+        "low": "gpt-6-luna"
+      },
       "models": {
         "command": "codex debug models | jq -r '.models[] | select(.visibility != \"hide\") | [.slug, .display_name] | @tsv'"
       },

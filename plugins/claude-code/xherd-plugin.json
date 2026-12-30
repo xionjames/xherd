@@ -37,21 +37,26 @@
         "--model",
         "{model}"
       ],
+      "tierModels": {
+        "high": "opus",
+        "medium": "sonnet",
+        "low": "haiku"
+      },
       "models": [
         {
           "id": "opus",
           "label": "Opus (latest)",
-          "tier": "strong"
+          "tier": "high"
         },
         {
           "id": "sonnet",
           "label": "Sonnet (latest)",
-          "tier": "balanced"
+          "tier": "medium"
         },
         {
           "id": "haiku",
           "label": "Haiku (latest)",
-          "tier": "fast"
+          "tier": "low"
         }
       ],
       "hooks": {

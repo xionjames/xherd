@@ -54,6 +54,18 @@ pub fn clean_map(map: BTreeMap<String, String>) -> Result<BTreeMap<String, Strin
     Ok(out)
 }
 
+/// A tier → model map (manifest `tierModels`, config `runtimeTierModels`):
+/// names trimmed and checked, empty models dropped.
+pub fn clean_tiers(map: BTreeMap<Tier, String>) -> Result<BTreeMap<Tier, String>, String> {
+    let mut out = BTreeMap::new();
+    for (tier, m) in map {
+        if let Some(m) = clean(&m).map_err(|e| format!("{tier:?}: {e}"))? {
+            out.insert(tier, m);
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +97,13 @@ mod tests {
         assert_eq!(out, BTreeMap::from([("claude-code".into(), "opus".into())]));
         let bad = BTreeMap::from([("codex".to_string(), "-x".to_string())]);
         assert!(clean_map(bad).is_err());
+    }
+
+    #[test]
+    fn tier_maps_drop_empty_models() {
+        let m = BTreeMap::from([(Tier::High, " opus ".to_string()), (Tier::Low, "".into())]);
+        let out = clean_tiers(m).unwrap();
+        assert_eq!(out, BTreeMap::from([(Tier::High, "opus".into())]));
+        assert!(clean_tiers(BTreeMap::from([(Tier::Low, "-x".to_string())])).is_err());
     }
 }
