@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { providerModels } from './api';
-import { canChooseModel, connectionModels, modelText, tierModel, validModel } from './models';
+import { canChooseModel, connectionModels, jobModel, modelText, tierModel, validModel } from './models';
 import type { PluginInfo, ProviderConnection, ProviderModels } from './types';
 
 vi.mock('./api', () => ({ get: vi.fn(), providerModels: vi.fn() }));
@@ -31,6 +31,21 @@ describe('models', () => {
     expect(tierModel(plugins, config, 'claude-code', 'low')).toBe('haiku');
     expect(tierModel(plugins, undefined, 'claude-code', 'medium')).toBe('');
     expect(tierModel(plugins, config, 'codex', 'high')).toBe('');
+  });
+  it("gives a new job's model: typed, agent's, tier's, profile's, Settings'; no tier under a provider", () => {
+    const plugins = [{ name: 'claude-code', kind: 'runtime', tierModels: { medium: 'sonnet', low: 'haiku' } } as unknown as PluginInfo];
+    const base = { plugins, config: { runtimeModels: { 'claude-code': 'set' } }, runtime: 'claude-code', typed: '' };
+    const profile = { models: { 'claude-code': 'prof' } };
+    const agent = { tier: 'low' as const };
+    expect(jobModel({ ...base, typed: ' mine ', agent })).toBe('mine');
+    expect(jobModel({ ...base, agent: { ...agent, models: { 'claude-code': 'own' } } })).toBe('own');
+    expect(jobModel({ ...base, agent, profile })).toBe('haiku');
+    expect(jobModel({ ...base, agent: {} })).toBe('sonnet');
+    expect(jobModel({ ...base, profile })).toBe('prof');
+    expect(jobModel({ ...base })).toBe('set');
+    expect(jobModel({ ...base, agent: { ...agent, provider: 'or' } })).toBe('set');
+    expect(jobModel({ ...base, agent, profile: { provider: 'or' } })).toBe('set');
+    expect(jobModel({ ...base, agent, config: { defaultProvider: 'or' } })).toBe('');
   });
   it("suggests a connection's models, asked once per runtime", async () => {
     const ask = vi.mocked(providerModels).mockReset();

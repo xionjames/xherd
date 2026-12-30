@@ -35,7 +35,7 @@ const AG = [
   ['triager', 'Reproduces a bug and finds the root cause before any fix', 'claude-code', 'sonnet', 'working', 1, 1, 'BIL-77', 96000],
   ['docs-writer', 'Keeps the docs and the changelog in step with the code', 'opencode', '', 'working', 1, 1, 'WS-160', 33000],
 ].map(([name, description, runtime, model, status, liveJobs, maxLiveJobs, lastJob, tokensToday], i) => ({
-  id: `ag${i + 1}`, name, description, version: 2 + (i % 3), runtime, models: model ? { [runtime]: model } : {}, provider: name === 'builder' ? 'openrouter' : undefined, status, liveJobs, maxLiveJobs, lastJob, tokensToday, skills: [],
+  id: `ag${i + 1}`, name, description, version: 2 + (i % 3), runtime, models: model ? { [runtime]: model } : {}, provider: name === 'builder' ? 'openrouter' : undefined, tier: ['high', 'medium', 'high', 'low', 'medium', 'low'][i], status, liveJobs, maxLiveJobs, lastJob, tokensToday, skills: [],
 }));
 const byName = Object.fromEntries(AG.map((a) => [a.name, a]));
 const ASSIGN = {
@@ -131,9 +131,9 @@ jobById['profile-settings'].waiting = [{ id: 'q1', kind: 'question', since: ago(
 const actionsView = (n) => { const a = ACTIONS[n] ?? []; return { actions: a, portBase: n === 'search-filters' ? 4400 : undefined, saveOffer: a.filter((x) => x.succeeded && x.source === 'job').map((x) => x.def.id), hasProfile: true }; };
 
 const plugins = [
-  { name: 'claude-code', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true, chat: true, chooseModel: true, slashCommands: ['/xherd:next', '/xherd:status', '/xherd:ask'] },
-  { name: 'opencode', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: false },
-  { name: 'codex', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true, experimental: true },
+  { name: 'claude-code', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true, chat: true, chooseModel: true, tierModels: { high: 'opus', medium: 'sonnet', low: 'haiku' }, slashCommands: ['/xherd:next', '/xherd:status', '/xherd:ask'] },
+  { name: 'opencode', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: false, chooseModel: true, tierModels: { high: 'opencode/big-pickle', medium: 'opencode/deepseek-v4.1-flash-free', low: 'opencode/mimo-v2.6-flash-free' } },
+  { name: 'codex', kind: 'runtime', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true, experimental: true, chooseModel: true, tierModels: { high: 'gpt-6.2-sol', medium: 'gpt-6.1-terra', low: 'gpt-6-luna' } },
   { name: 'github', kind: 'host', version: '1.0.0', builtin: true, settings: [], enabled: true, login: true },
   { name: 'gitea', kind: 'host', version: '0.2.0', builtin: false, settings: [], enabled: true, login: false, source: { url: 'https://github.com/acme/xherd-gitea', ref: null, path: null, sha: '3f2a9c1d0b7e4a5c8d9e1f2a3b4c5d6e7f8a9b0c', digest: 'a'.repeat(64), installedAt: '2026-11-01T10:00:00Z' } },
 ];

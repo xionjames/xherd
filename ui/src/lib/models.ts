@@ -14,6 +14,23 @@ export function tierModel(plugins: PluginInfo[] | undefined, config: Record<stri
   return set?.[runtime]?.[tier] || plugins?.find((p) => p.name === runtime && p.kind === 'runtime')?.tierModels?.[tier] || '';
 }
 
+/** The model a new job will start with, for the form's summary; empty = the
+ *  runtime's own, or one the form cannot tell. Mirrors the daemon's order:
+ *  typed, the agent's, its tier's, the profile's, Settings'. A provider
+ *  connection skips the tier; whether Settings' default connection serves
+ *  `runtime` is not known here, so it skips the tier too. */
+export function jobModel(o: {
+  plugins: PluginInfo[] | undefined; config: Record<string, unknown> | undefined; runtime: string; typed: string;
+  agent?: { models?: Record<string, string>; tier?: Tier; provider?: string };
+  profile?: { models?: Record<string, string>; provider?: string };
+}): string {
+  const { agent, profile, config, runtime } = o;
+  const tiered = agent && !agent.provider && !profile?.provider && !config?.defaultProvider;
+  return o.typed.trim() || agent?.models?.[runtime]
+    || (tiered ? tierModel(o.plugins, config, runtime, agent.tier ?? 'medium') : '')
+    || profile?.models?.[runtime] || (config?.runtimeModels as Record<string, string> | undefined)?.[runtime] || '';
+}
+
 /** Same rule as the daemon (`xherd_core::model::clean`): it goes on a command line. */
 export const validModel = (m: string): boolean => {
   const t = m.trim();

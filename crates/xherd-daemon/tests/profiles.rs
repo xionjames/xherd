@@ -227,6 +227,8 @@ async fn a_matching_profile_sets_base_autonomy_and_instructions() {
     // the repo picker shows what would apply
     let v = t.d.resolve_repo(&real(&t)).await.unwrap();
     assert_eq!(v["profile"]["name"], "Local");
+    // the New job form needs it: a provider ignores agent tiers
+    assert!(v["profile"].get("provider").is_some());
     assert_eq!(v["base"], "develop");
     // no remote: the suggestion is the folder
     assert_eq!(v["suggestedMatch"], real(&t));
