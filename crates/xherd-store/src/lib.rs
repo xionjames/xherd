@@ -2112,6 +2112,49 @@ mod tests {
         }
     }
 
+    /// Migration 11: stored built-in agents get their tier, row and versions;
+    /// a user's agent, whatever its name, stays `medium`.
+    #[tokio::test]
+    async fn migration_11_sets_the_tiers_of_built_in_agents() {
+        use xherd_core::model::Tier;
+
+        let d = tempfile::tempdir().unwrap();
+        let (db, backups) = (d.path().join("x.db"), d.path().join("backups"));
+        let cases = [
+            ("a1", "xherd-architect", Some("xherd"), Tier::High),
+            ("a2", "xherd-coder", Some("xherd"), Tier::Medium),
+            ("a3", "xherd-reviewer", Some("xherd"), Tier::High),
+            ("a4", "xherd-helper", Some("xherd"), Tier::Low),
+            ("a5", "mine", None, Tier::Medium),
+        ];
+        {
+            let mut c = Connection::open(&db).unwrap();
+            let v10 = Migrations::new(schema::MIGRATIONS[..10].iter().map(|s| M::up(s)).collect());
+            v10.to_latest(&mut c).unwrap();
+            for (id, name, source, _) in cases {
+                let source = source.map_or(String::new(), |s| format!(r#","source":"{s}""#));
+                let old = format!(r#"{{"id":"{id}","name":"{name}","version":1{source}}}"#);
+                c.execute(
+                    "INSERT INTO agents VALUES (?1,?2,NULL,?3)",
+                    [id, name, old.as_str()],
+                )
+                .unwrap();
+                c.execute(
+                    "INSERT INTO agent_versions VALUES (?1,1,5,?2)",
+                    [id, old.as_str()],
+                )
+                .unwrap();
+            }
+        }
+        let s = Store::open(&db, &backups).unwrap();
+        for (id, name, _, tier) in cases {
+            let got = s.get_agent_def(id).await.unwrap().unwrap();
+            assert_eq!(got.tier, tier, "{name}");
+            let versions = s.agent_versions(id).await.unwrap();
+            assert_eq!(versions[0].tier, tier, "{name} version");
+        }
+    }
+
     /// Migration 3: the row and its version are written together; delete
     /// removes the agent, its versions and its memory, and nothing else.
     #[tokio::test]
