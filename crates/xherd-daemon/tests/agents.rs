@@ -209,6 +209,7 @@ async fn export_and_import() {
     let mut a = agent("reviewer");
     a.instructions = Some("be brief".into());
     a.permission_mode = Some(xherd_core::permission::PermissionMode::Auto);
+    a.tier = xherd_core::model::Tier::High;
     t.d.create_agent(a).await.unwrap();
     t.d.create_agent(agent("plain")).await.unwrap();
     t.d.update_agent("plain", agent("plain")).await.unwrap();
@@ -244,6 +245,9 @@ async fn export_and_import() {
     assert_eq!(u.d.import_agents(import, false).await.unwrap()["added"], 2);
     let got = u.d.agents().await.unwrap();
     assert_eq!(got.len(), 2);
+    let tier = |name: &str| got.iter().find(|a| a.def.name == name).unwrap().def.tier;
+    assert_eq!(tier("reviewer"), xherd_core::model::Tier::High);
+    assert_eq!(tier("plain"), xherd_core::model::Tier::Medium);
     assert!(
         got.iter()
             .all(|a| a.def.version == 1 && !a.def.id.is_empty())

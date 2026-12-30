@@ -1960,3 +1960,30 @@ fn wait_gives_up_on_an_unreachable_daemon() {
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v["result"], "unreachable");
 }
+
+#[test]
+fn agent_tier_is_sent_listed_and_checked() {
+    let home = tempfile::tempdir().unwrap();
+    let (url, h) = canned_replies(&[
+        ("200 OK", r#"{"name":"dev","version":1,"status":"idle"}"#),
+        ("200 OK", r#"{"agents":[{"name":"dev","tier":"low"}]}"#),
+    ]);
+    let env = [("XHERD_URL", url.as_str())];
+    let run = |args: &[&str]| xherd(home.path(), home.path(), args, &env, "");
+    assert!(
+        run(&["agent", "new", "dev", "--tier", "low"])
+            .status
+            .success()
+    );
+    let ls = run(&["agent", "ls"]);
+    let out = String::from_utf8_lossy(&ls.stdout);
+    assert!(out.contains("TIER") && out.contains(" low "), "{out}");
+    let requests = h.join().unwrap();
+    let body = requests[0].split_once("\r\n\r\n").unwrap().1;
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["tier"], "low");
+
+    let bad = run(&["agent", "new", "dev", "--tier", "huge"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("possible values"));
+}

@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use xherd_core::agent_def::{AgentDef, MAX_LIVE_JOBS, StageAgent};
+use xherd_core::model::Tier;
 use xherd_core::resolve::Assignment;
 
 use crate::agents::store;
@@ -12,12 +13,13 @@ use crate::{ActionError, Daemon};
 
 const SOURCE: &str = xherd_flow::BUILTIN;
 
-/// Label (saved as `xherd-<label>`), description, instructions.
+/// Label (saved as `xherd-<label>`), model tier, description, instructions.
 /// The "smallest complete change" ideas are inspired by
 /// <https://github.com/DietrichGebert/ponytail> (MIT), in our own words.
-const AGENTS: [(&str, &str, &str); 4] = [
+const AGENTS: [(&str, Tier, &str, &str); 4] = [
     (
         "architect",
+        Tier::High,
         "Writes the spec, the design, the plan or the bug analysis.",
         "\
 You are the architect. Aim for the smallest design that fully solves the problem.
@@ -31,6 +33,7 @@ You are the architect. Aim for the smallest design that fully solves the problem
     ),
     (
         "coder",
+        Tier::Medium,
         "Breaks the work into tasks, writes the code and its tests, and answers PR comments.",
         "\
 You are the coder. Write the least code that completely does the task.
@@ -46,6 +49,7 @@ it done.",
     ),
     (
         "reviewer",
+        Tier::High,
         "Reviews the whole branch.",
         "\
 You are the reviewer. Judge the branch as someone who did not write it.
@@ -59,6 +63,7 @@ to remove. Read the lines again before you report it.
     ),
     (
         "helper",
+        Tier::Low,
         "Picks the flow, writes the pull request and follows it.",
         "\
 You are the helper. Keep to the step you were given, be brief, and report only what you checked. \
@@ -167,9 +172,9 @@ impl Daemon {
 }
 
 fn definition(label: &str, now: i64) -> AgentDef {
-    let (_, description, instructions) = AGENTS
+    let (_, tier, description, instructions) = AGENTS
         .iter()
-        .find(|(l, _, _)| *l == label)
+        .find(|(l, ..)| *l == label)
         .expect("label_of names an agent of AGENTS");
     AgentDef {
         id: xherd_core::new_id(),
@@ -177,6 +182,7 @@ fn definition(label: &str, now: i64) -> AgentDef {
         description: description.to_string(),
         version: 1,
         runtime: String::new(),
+        tier: *tier,
         models: BTreeMap::new(),
         fallback_runtime: None,
         autonomy: None,
@@ -200,6 +206,18 @@ fn definition(label: &str, now: i64) -> AgentDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn built_in_agents_have_their_tiers() {
+        for (label, tier) in [
+            ("architect", Tier::High),
+            ("coder", Tier::Medium),
+            ("reviewer", Tier::High),
+            ("helper", Tier::Low),
+        ] {
+            assert_eq!(definition(label, 0).tier, tier, "{label}");
+        }
+    }
 
     #[test]
     fn every_stage_of_every_built_in_flow_has_a_valid_agent() {

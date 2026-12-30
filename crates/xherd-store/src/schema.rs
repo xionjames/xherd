@@ -84,4 +84,17 @@ CREATE TABLE push_subscriptions (endpoint TEXT PRIMARY KEY, token_id TEXT, p256d
     r#"
 CREATE TABLE flow_seeds (pack TEXT NOT NULL, flow TEXT NOT NULL, PRIMARY KEY (pack, flow));
 "#,
+    // 11: the model tier of the built-in agents already stored, row and
+    // versions. An agent with no `tier` reads as `medium`, so the others
+    // need nothing.
+    r#"
+UPDATE agents SET data = json_set(data, '$.tier',
+    iif(json_extract(data, '$.name') = 'xherd-helper', 'low', 'high'))
+WHERE json_extract(data, '$.source') = 'xherd'
+  AND json_extract(data, '$.name') IN ('xherd-architect', 'xherd-reviewer', 'xherd-helper');
+UPDATE agent_versions SET data = json_set(data, '$.tier',
+    iif(json_extract(data, '$.name') = 'xherd-helper', 'low', 'high'))
+WHERE json_extract(data, '$.source') = 'xherd'
+  AND json_extract(data, '$.name') IN ('xherd-architect', 'xherd-reviewer', 'xherd-helper');
+"#,
 ];

@@ -694,6 +694,12 @@ async fn the_model_comes_from_the_request_then_the_profile_then_settings() {
         .unwrap();
     let a = t.d.set_model("SC-34", Some("haiku")).await.unwrap();
     assert_eq!(a.model.as_deref(), Some("haiku"));
+    assert_eq!(a.requested_model.as_deref(), Some("haiku"));
+    // R7: a continued job is asked for that model too, not for one that the
+    // profile or a tier gave.
+    let profiled = t.d.store.list_jobs().await.unwrap();
+    let profiled = profiled.iter().find(|j| j.name == "sc-33").unwrap();
+    assert_eq!(profiled.requested_model, None);
     assert_eq!(
         line(&a),
         "claude --permission-mode manual --model haiku",
@@ -720,6 +726,62 @@ async fn the_model_comes_from_the_request_then_the_profile_then_settings() {
         serde_json::from_value(serde_json::json!({"runtimeModels": {"github": "x"}})).unwrap(),
     );
     assert!(bad.unwrap_err().message.contains("runtimeModels"));
+}
+
+/// R6, R7: an agent without a model of its own runs its tier's, over
+/// Settings' default; editing the agent leaves its jobs alone.
+#[tokio::test]
+async fn an_agents_tier_picks_the_model_on_the_launch_line() {
+    let t = setup().await;
+    t.d.save_config(
+        serde_json::from_value(serde_json::json!({"runtimeModels": {"claude-code": "other"}}))
+            .unwrap(),
+    )
+    .unwrap();
+    let mut jobs = Vec::new();
+    for (tier, model) in [("high", "opus"), ("medium", "sonnet"), ("low", "haiku")] {
+        let mut def = saved(tier);
+        def.tier = serde_json::from_value(tier.into()).unwrap();
+        t.d.create_agent(def).await.unwrap();
+        let j =
+            t.d.new_agent_job(tier, from_agent(&t, "ignored"))
+                .await
+                .unwrap();
+        assert_eq!(j.model.as_deref(), Some(model), "{tier}");
+        let line = j.launch.clone().unwrap().join(" ");
+        assert!(line.ends_with(&format!("--model {model}")), "{line}");
+        jobs.push(j);
+    }
+    let mut def = saved("high");
+    def.tier = Default::default();
+    t.d.update_agent("high", def).await.unwrap();
+    let j = t.d.action(&jobs[0].name, UserAction::Get).await.unwrap();
+    assert_eq!(j.model.as_deref(), Some("opus"));
+    assert_eq!(j.launch, jobs[0].launch);
+
+    // R5: a Settings override applies to the next job without a restart; an
+    // empty name leaves that tier on the manifest's model.
+    let patch = |v: serde_json::Value| {
+        serde_json::from_value(serde_json::json!({ "runtimeTierModels": v })).unwrap()
+    };
+    t.d.save_config(patch(
+        serde_json::json!({"claude-code": {"low": " mine ", "high": ""}}),
+    ))
+    .unwrap();
+    for (agent, model) in [("low", "mine"), ("medium", "sonnet")] {
+        let j =
+            t.d.new_agent_job(agent, from_agent(&t, "ignored"))
+                .await
+                .unwrap();
+        assert_eq!(j.model.as_deref(), Some(model), "{agent}");
+    }
+    for bad in [
+        serde_json::json!({"claude-code": {"low": "-x"}}),
+        serde_json::json!({"github": {"low": "x"}}),
+    ] {
+        let e = t.d.save_config(patch(bad)).unwrap_err();
+        assert!(e.message.contains("runtimeTierModels"), "{}", e.message);
+    }
 }
 
 /// Model suggestions (issue #112): a runtime's fixed list, or what its list
@@ -1851,6 +1913,7 @@ async fn an_agent_on_its_fallback_runtime_is_recorded_once() {
     let mut d = saved("flaky");
     d.runtime = "opencode".into();
     d.fallback_runtime = Some("claude-code".into());
+    d.tier = serde_json::from_value("low".into()).unwrap();
     t.d.create_agent(d).await.unwrap();
     // the preferred runtime works: no fallback
     let mut r = from_agent(&t, "flaky");
@@ -1869,6 +1932,8 @@ async fn an_agent_on_its_fallback_runtime_is_recorded_once() {
     assert_eq!(b.runtime.as_deref(), Some("claude-code"));
     let g = b.agent().unwrap();
     assert!(g.fell_back && g.runtime == "claude-code");
+    // R7: the tier is that of the runtime the job uses
+    assert_eq!(b.model.as_deref(), Some("haiku"));
     let ev = t.d.store.events(&b.id, 20).await.unwrap();
     assert_eq!(ev.iter().filter(|e| e.kind == "agent-fallback").count(), 1);
     assert!(

@@ -2,10 +2,36 @@
 // `/state`; its suggestions (a fixed list, or what its list command prints)
 // come from `GET /runtimes/{name}/models`. Names stay free text.
 import { get, providerModels } from './api';
-import type { ModelSuggestion, PluginInfo, ProviderConnection, ProviderPreset } from './types';
+import type { ModelSuggestion, PluginInfo, ProviderConnection, ProviderPreset, Tier } from './types';
 
 export const canChooseModel = (plugins: PluginInfo[] | undefined, runtime: string): boolean =>
   !!plugins?.find((p) => p.name === runtime && p.kind === 'runtime')?.chooseModel;
+
+/** The model an agent's tier gives on `runtime`: Settings' (`runtimeTierModels`),
+ *  else the runtime's own; empty when neither names one. Mirrors the daemon. */
+export function tierModel(plugins: PluginInfo[] | undefined, config: Record<string, unknown> | undefined, runtime: string, tier: Tier): string {
+  const set = config?.runtimeTierModels as Record<string, Partial<Record<Tier, string>>> | undefined;
+  return set?.[runtime]?.[tier] || plugins?.find((p) => p.name === runtime && p.kind === 'runtime')?.tierModels?.[tier] || '';
+}
+
+/** The model a new job will start with, for the form's summary; empty = the
+ *  runtime's own, or one the form cannot tell. Mirrors the daemon's order:
+ *  typed, the agent's, its tier's, the profile's, Settings'. A provider
+ *  connection skips the tier; whether Settings' default connection serves
+ *  `runtime` is not known here, so it skips the tier too. An ACP job runs
+ *  without the built-in agents. */
+export function jobModel(o: {
+  plugins: PluginInfo[] | undefined; config: Record<string, unknown> | undefined; runtime: string; typed: string; driver?: string;
+  agent?: { models?: Record<string, string>; tier?: Tier; provider?: string; source?: string };
+  profile?: { models?: Record<string, string>; provider?: string };
+}): string {
+  const { profile, config, runtime } = o;
+  const agent = o.driver === 'acp' && o.agent?.source === 'xherd' ? undefined : o.agent;
+  const tiered = agent && !agent.provider && !profile?.provider && !config?.defaultProvider;
+  return o.typed.trim() || agent?.models?.[runtime]
+    || (tiered ? tierModel(o.plugins, config, runtime, agent.tier ?? 'medium') : '')
+    || profile?.models?.[runtime] || (config?.runtimeModels as Record<string, string> | undefined)?.[runtime] || '';
+}
 
 /** Same rule as the daemon (`xherd_core::model::clean`): it goes on a command line. */
 export const validModel = (m: string): boolean => {

@@ -982,9 +982,10 @@ impl Daemon {
     }
 
     /// Ready the fallback runtime `to` for a job that hit its limit (#280 R4):
-    /// the launch line with `models[to]` under the job's mode (the profile's
-    /// ceiling is already in it), the runtime's hook file and the agent's
-    /// skills. Refused when `to` is not a usable terminal runtime or any write
+    /// every agent's model and launch line resolved again for it (a tier means
+    /// another model there; the model asked for was the old runtime's), under
+    /// the mode already capped by the profile, the runtime's hook file and the
+    /// running agent's skills. Refused when `to` is not a usable terminal runtime or any write
     /// fails; the job then waits. Runs here, not in the actor, like `set_origin`.
     pub(crate) async fn limit_switch(
         &self,
@@ -1007,13 +1008,26 @@ impl Daemon {
                 .as_deref()
                 .ok_or_else(|| not_allowed("the job has no worktree"))?,
         );
-        let model = create::clean_model(agent.and_then(|a| a.models.get(to)).map(String::as_str))?;
-        let launch = create::mode_launch(
-            &rt,
-            job.permission_mode.unwrap_or_default(),
-            model.as_deref(),
-            self.sandbox,
-        )?;
+        let defaults = self.defaults(&self.live_config());
+        let profile = self.profile_of(job).await;
+        let ready = |a: Option<&xherd_core::agent_def::JobAgent>, mode| {
+            // A connection serves its own models, not the login's tiers (R9).
+            let tier = a.filter(|a| a.provider.is_none()).and_then(|a| a.tier);
+            let models = a.map(|a| &a.models);
+            let model = create::clean_model(
+                xherd_core::resolve::model_for(&defaults, profile.as_ref(), models, tier, to)
+                    .as_deref(),
+            )?;
+            let launch = create::mode_launch(&rt, mode, model.as_deref(), self.sandbox)?;
+            Ok::<_, ActionError>((model, launch))
+        };
+        let job_mode = job.permission_mode.unwrap_or_default();
+        let (model, launch) = ready(agent, job_mode)?;
+        let mut agents = std::collections::BTreeMap::new();
+        for (id, a) in &job.agents {
+            let mode = a.permission_mode.unwrap_or(job_mode);
+            agents.insert(id.clone(), ready(Some(a), mode)?);
+        }
         let mut moved = job.clone();
         moved.runtime = Some(to.to_string());
         let pack = job.pack.as_deref().and_then(|p| self.packs.get(p));
@@ -1037,6 +1051,7 @@ impl Daemon {
             launch,
             model,
             skills,
+            agents,
         })
     }
 
@@ -1154,7 +1169,7 @@ impl Daemon {
             permission_mode: old.permission_mode,
             runtime: old.runtime.clone(),
             driver: Some(old.driver),
-            model: old.model.clone(),
+            model: old.requested_model.clone(),
             provider: old.provider.clone(),
             new_project: None,
             by_device: None,
@@ -1293,12 +1308,7 @@ impl Daemon {
         // Agents the job does not hold yet, resolved on the job's runtime
         // (one runtime per job).
         let cfg = self.live_config();
-        let defaults = xherd_core::resolve::Defaults {
-            runtime: cfg.default_runtime.clone(),
-            autonomy: cfg.autonomy,
-            mode: cfg.permission_mode,
-            models: cfg.runtime_models.clone(),
-        };
+        let defaults = self.defaults(&cfg);
         let profile = match job.repo.as_deref() {
             Some(repo) => self.profile_for_repo(std::path::Path::new(repo)).await,
             None => None,
@@ -1315,10 +1325,8 @@ impl Daemon {
             None => true,
             Some(def) => def.as_ref().is_some_and(unset),
         };
-        let runtime = job.runtime.as_deref().unwrap_or(&cfg.default_runtime);
         let keep_mode = left(|d| d.permission_mode.is_none());
         let keep_autonomy = left(|d| d.autonomy.is_none());
-        let keep_model = left(|d| d.models.is_empty());
         let keep_provider = left(|d| d.provider.is_none());
         let job_provider = job
             .agent()
@@ -1333,10 +1341,7 @@ impl Daemon {
             let def = self.usable_agent(id).await?;
             let requested = |runtime_req: Option<String>| xherd_core::resolve::Requested {
                 runtime: runtime_req,
-                model: job
-                    .model
-                    .clone()
-                    .filter(|_| keep_model && !def.models.contains_key(runtime)),
+                model: job.requested_model.clone(),
                 autonomy: (keep_autonomy && def.autonomy.is_none()).then_some(job.autonomy),
                 mode: job
                     .permission_mode

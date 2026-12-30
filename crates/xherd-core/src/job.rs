@@ -352,6 +352,11 @@ pub struct Job {
     /// runtime's own default. `launch` already carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The model the user asked for, at creation or later; `model` may instead
+    /// come from a tier, a profile or Settings. Only this one is passed on to
+    /// agents added later (R6, R7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
     /// The provider connection a job without a current agent runs on (R6):
     /// its name only, resolved at creation; values are read at each spawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -532,6 +537,7 @@ impl Job {
             autonomy: Autonomy::Ask,
             permission_mode: None,
             model: None,
+            requested_model: None,
             provider: None,
             agents: BTreeMap::new(),
             stage_agents: BTreeMap::new(),
@@ -822,6 +828,7 @@ mod tests {
             runtime: String::new(),
             fell_back: false,
             fallback_runtime: None,
+            tier: None,
             models: BTreeMap::new(),
             autonomy: None,
             permission_mode: None,

@@ -46,6 +46,11 @@
         "--model",
         "{model}"
       ],
+      "tierModels": {
+        "high": "opencode/big-pickle",
+        "medium": "opencode/deepseek-v4.1-flash-free",
+        "low": "opencode/mimo-v2.6-flash-free"
+      },
       "models": {
         "command": "opencode models"
       },

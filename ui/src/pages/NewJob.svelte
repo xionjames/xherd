@@ -20,7 +20,7 @@
   import { MODE_HINT, deviceModes, modes, type PermissionMode } from '../lib/modes';
   import { runtimes, runtimeLabel, experimentalMark } from '../lib/runtimes';
   import ModelInput from '../components/ModelInput.svelte';
-  import { canChooseModel, validModel } from '../lib/models';
+  import { canChooseModel, jobModel, validModel } from '../lib/models';
   import { FORM_DEFAULTS, fillFromAgent, pickable, resolveStages, setsNothing, stageOverrides, unmark, type FormField } from '../lib/agents';
   import { nextRepo } from '../lib/repoFromTicket';
   import { changes, nextName, toolsAll, unsentAutonomy, waits } from '../lib/newJob';
@@ -192,7 +192,7 @@
 
   // Repository: a local path or a remote URL, which the daemon clones into
   // the workspace once and fetches later (POST /repos/resolve).
-  type Resolved = { path: string; cloned: boolean; warning: string | null; branches: string[]; base: string | null; profile: { id: string; name: string; autonomy?: string; permissionMode?: PermissionMode; runtime?: string; models?: Record<string, string> } | null; suggestedMatch: string };
+  type Resolved = { path: string; cloned: boolean; warning: string | null; branches: string[]; base: string | null; profile: { id: string; name: string; autonomy?: string; permissionMode?: PermissionMode; runtime?: string; models?: Record<string, string>; provider?: string; drivers?: Record<string, 'terminal' | 'acp'> } | null; suggestedMatch: string };
   let known = $state<{ path: string }[]>([]);
   let repo = $state<{ input: string; busy: boolean; data: Resolved | null; error: string | null }>(
     { input: '', busy: false, data: null, error: null });
@@ -245,6 +245,8 @@
   const runtime = $derived(f.runtime || prof?.runtime || String(app.state?.config.defaultRuntime ?? 'claude-code'));
   const canModel = $derived(canChooseModel(app.state?.plugins, runtime));
   const profileModel = $derived(prof?.models?.[runtime]);
+  // The agent the job starts with: the first stage's, else the one picked.
+  const firstAgent = $derived(f.flow === 'none' ? agent : agents.find((a) => a.name === picks[0]?.agent));
   const modelOk = $derived(!own || validModel(f.model)); // not sent, and hidden, without `own`
   // ACP driver (opt-in): the job has a chat and no terminal. '' = the profile's or Settings' default.
   let driver = $state<'' | 'terminal' | 'acp'>('');
@@ -254,7 +256,8 @@
   const cfg = $derived(app.state?.config ?? {});
   const runtimeText = $derived.by(() => {
     const rt = runtimes(app.state?.plugins).find((r) => r.name === runtime);
-    const model = f.model.trim() || profileModel || (cfg.runtimeModels as Record<string, string> | undefined)?.[runtime] || '';
+    const drv = (canAcp && driver) || prof?.drivers?.[runtime] || (cfg.defaultDrivers as Record<string, string> | undefined)?.[runtime];
+    const model = jobModel({ plugins: app.state?.plugins, config: cfg, runtime, typed: f.model, driver: drv, agent: firstAgent, profile: prof ?? undefined });
     return [rt ? runtimeLabel(rt) : runtime + experimentalMark(app.state?.plugins, runtime), ...(canModel && model ? [model] : [])].join(' · ');
   });
   const modeText = $derived(f.mode || prof?.permissionMode || String(cfg.permissionMode ?? 'edits'));

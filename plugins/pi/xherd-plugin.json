@@ -41,6 +41,11 @@
         "--model",
         "{model}"
       ],
+      "tierModels": {
+        "high": "anthropic/claude-opus-5-5",
+        "medium": "anthropic/claude-sonnet-5-5",
+        "low": "anthropic/claude-haiku-5-5"
+      },
       "models": {
         "command": "pi --list-models | awk 'NR > 1 && NF >= 6 { print $1 \"/\" $2 }'"
       },

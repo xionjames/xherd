@@ -842,6 +842,72 @@ async fn limit_switch_launches_the_fallback() {
     assert!(!notes[0].1.contains("5-hour"), "{notes:?}");
 }
 
+/// R7: the move resolves every agent again, so the agent of a later stage
+/// starts on the new runtime with its tier's model there, and the model asked
+/// for on the old runtime is forgotten.
+#[tokio::test]
+async fn limit_switch_resolves_every_agent_for_the_new_runtime() {
+    let t = limit_daemon(true).await;
+    let repo = tempfile::tempdir().unwrap();
+    let mut job = switch_job("LS-6", "opencode", json!({}), repo.path());
+    job.pack = Some("xherd".into());
+    job.flow = Some("feature".into());
+    job.stage = Some("spec".into());
+    job.model = Some("opus".into());
+    job.requested_model = Some("opus".into());
+    let later: xherd_core::agent_def::JobAgent = serde_json::from_value(json!({
+        "id": "a2", "name": "a2", "version": 1, "runtime": "claude-code",
+        "tier": "low", "model": "haiku", "launch": ["claude", "--model", "haiku"],
+    }))
+    .unwrap();
+    job.agents.insert("a2".into(), later);
+    for (stage, agent) in [("spec", "a1"), ("design", "a2")] {
+        job.stage_agents.insert(
+            stage.into(),
+            xherd_core::agent_def::StageAgent {
+                agent: agent.into(),
+                human: false,
+            },
+        );
+    }
+    let a = t.d.create_job(job).await.unwrap();
+    wait_status(&t.d, "LS-6", Status::Running).await;
+
+    *t.drv.screen.lock().unwrap() = "5-hour limit reached ∙ resets 3pm".into();
+    t.d.sup.tick(TickKind::ScreenScan);
+    for _ in 0..200 {
+        if start_calls(&t).len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    wait_status(&t.d, "LS-6", Status::Running).await;
+    *t.drv.screen.lock().unwrap() = String::new();
+    let moved = t.d.action("LS-6", UserAction::Get).await.unwrap();
+    assert_eq!(moved.requested_model, None);
+    assert_eq!(moved.agents["a2"].runtime, "opencode");
+
+    // The job reaches the next stage; its next session is that agent's.
+    let enter = serde_json::from_value(json!({
+        "id": "c1", "jobId": a.id, "cmd": "stage.enter",
+        "args": {"stage": "design"}, "at": 1,
+    }))
+    .unwrap();
+    t.d.xap(enter).await.unwrap();
+    t.d.action("LS-6", UserAction::PauseNow).await.unwrap();
+    wait_status(&t.d, "LS-6", Status::Paused).await;
+    t.d.action("LS-6", UserAction::Resume).await.unwrap();
+    wait_status(&t.d, "LS-6", Status::Running).await;
+    let calls = start_calls(&t);
+    let last = calls.last().unwrap();
+    assert!(
+        last.contains("--model opencode/mimo-v2.6-flash-free"),
+        "{calls:?}"
+    );
+    let shown = t.d.action("LS-6", UserAction::Get).await.unwrap();
+    assert_eq!(shown.current_agent.as_deref(), Some("a2"));
+}
+
 /// A limit on the fallback runtime pauses and waits: a job moves once (R5).
 #[tokio::test]
 async fn limit_switch_second_limit_waits_without_a_second_switch() {

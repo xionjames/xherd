@@ -44,7 +44,7 @@ All paths are under `/api/v1`. `{id}` is a job id or name.
 | `GET /install/review` | `{files: [{pack, runtime, path, state, edited}]}`: the files waiting for a decision (`pack` is the built-in `xherd` or a workflow plugin's name, including a pack that was removed), `state` `edited` (you changed a file the pack has a new text for) or `obsolete` (the pack no longer ships it; `edited` says you changed it) |
 | `POST /install/resolve` | Body `{choices: [{pack?, runtime, path, choice}]}` (`pack` absent = `xherd`; a path owned by another pack is refused as `path_taken`), `choice` one of `use-new`, `keep-mine` (edited files) or `remove`, `keep` (obsolete files). Answers `{checks}`. 409 `not_pending` when a choice does not match the review; nothing changes then |
 | `GET /security` | The `xherd security check` findings |
-| `GET /config`, `PUT /config` | The saved and running configuration (`restartNeeded`), and a partial update with range checks; unknown keys are refused. See [Configuration](configuration.md) |
+| `GET /config`, `PUT /config` | The saved and running configuration (`restartNeeded`), and a partial update with range checks; unknown keys are refused. `runtimeTierModels` (runtime → tier → model) replaces the whole map, takes only runtimes that take a model and applies at once; each runtime in `GET /state`'s plugin list carries its manifest's `tierModels`. See [Configuration](configuration.md) |
 
 ### Sessions
 
@@ -137,18 +137,18 @@ Before the worktree of a job with a profile that has `teardown` commands is remo
 | Method and path | Does |
 |---|---|
 | `GET /repos` | Repositories used before and cloned ones, newest first |
-| `POST /repos/resolve` | A path or URL → branches, default base, matching profile (or `suggestedMatch`) |
+| `POST /repos/resolve` | A path or URL → branches, default base, matching profile (or `suggestedMatch`; the profile includes its `provider` and `drivers`) |
 | `GET /profiles`, `POST /profiles`, `PUT /profiles/{id}`, `DELETE /profiles/{id}` | Repo profiles (`mcpTools` as for agents; `copy`, `setup` and `teardown` are lists of strings, left out when empty, with the limits in [Configuration](configuration.md#repo-profiles)) |
 | `GET /profiles/export`, `POST /profiles/import` | All profiles as JSON; import is all or nothing and replaces profiles with the same name |
 
 ### Saved agents
 
-A saved agent is a named, versioned setup that jobs start from (runtime, models, autonomy, tool permissions, instructions, guardrails, `maxLiveJobs`; no repository, base branch or workflow, which belong to the job and to stage assignments below). `{id}` is an agent's id or name; a name that no agent has but a job does answers the old job route's `410` (below). A saved agent wins over a job of the same name.
+A saved agent is a named, versioned setup that jobs start from (runtime, tier, models, autonomy, tool permissions, instructions, guardrails, `maxLiveJobs`; no repository, base branch or workflow, which belong to the job and to stage assignments below). `{id}` is an agent's id or name; a name that no agent has but a job does answers the old job route's `410` (below). A saved agent wins over a job of the same name.
 
 | Method and path | Does |
 |---|---|
 | `GET /agents` | `{agents}`: each agent's settings plus the derived `status` (`archived`, `needs-you`, `working`, `idle`), `broken` (why jobs cannot start from it now: its pack, flow or runtime is gone or switched off; absent when fine), `liveJobs`, `lastJob` (the newest job's name) and `tokensToday` (the day's tokens of its jobs, UTC; recorded under the budget scope `agent:<id>`, shown but not enforced). `/state` carries the same list as `agents` |
-| `POST /agents` | Create (body: `name`, and optional `runtime` (empty or absent = the default runtime: the repo profile's, else `defaultRuntime`), `description`, `models` (runtime → model), `fallbackRuntime`, `autonomy`, `permissionMode`, `instructions`, `jobTokenBudget`, `sensitivePaths`, `maxDiffLines`, `skills`, `mcpTools` (exact `mcp__<server>__<tool>` names, at most 100), `maxLiveJobs` (default 1)). `id`, `version` and the dates are assigned. Refusals: `bad_name`, `bad_agent` (also a bad `mcpTools` name, named in the message), `name_taken`, `unknown_runtime`, `runtime_unusable` (the default pack has no commands for it), `bad_fallback`, `mode_unavailable` (`all` outside the container), `autonomy_unavailable`; `PUT` also `mixed_runtime` (the change would mix runtimes in a flow that assigns the agent) |
+| `POST /agents` | Create (body: `name`, and optional `runtime` (empty or absent = the default runtime: the repo profile's, else `defaultRuntime`), `description`, `tier` (`high`, `medium` or `low`; absent = `medium`), `models` (runtime → model), `fallbackRuntime`, `autonomy`, `permissionMode`, `instructions`, `jobTokenBudget`, `sensitivePaths`, `maxDiffLines`, `skills`, `mcpTools` (exact `mcp__<server>__<tool>` names, at most 100), `maxLiveJobs` (default 1)). `id`, `version` and the dates are assigned. Refusals: `bad_name`, `bad_agent` (also a bad `mcpTools` name, named in the message), `name_taken`, `unknown_runtime`, `runtime_unusable` (the default pack has no commands for it), `bad_fallback`, `mode_unavailable` (`all` outside the container), `autonomy_unavailable`; `PUT` also `mixed_runtime` (the change would mix runtimes in a flow that assigns the agent) |
 | `GET /agents/{id}`, `PUT /agents/{id}`, `DELETE /agents/{id}` | One agent; replace its settings (the version goes up by one; the name cannot change: `name_fixed`); delete it with its versions and memory (refused with `agent_busy` while a job started from it is live, `agent_assigned` while a workflow stage names it; jobs keep their snapshot) |
 | `POST /agents/{id}/archive`, `POST /agents/{id}/unarchive` | Hide it from pickers, or bring it back. Not a new version. Archiving is refused with `agent_assigned` while a stage names it |
 | `GET /agents/{id}/versions` | `{versions}`, newest first; every version is kept |

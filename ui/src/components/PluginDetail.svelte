@@ -16,6 +16,7 @@
   import TermView from './TermView.svelte';
   import ModelInput from './ModelInput.svelte';
   import { validModel } from '../lib/models';
+  import type { Tier } from '../lib/types';
   import type { PluginInfo, GitHostsView, PluginUpdatePreview } from '../lib/types';
 
   let { plugin, onclose, autologin = false }: { plugin: PluginInfo; onclose: () => void; autologin?: boolean } = $props();
@@ -46,8 +47,15 @@
   let model = $state('');
   $effect(() => { model = savedModels[plugin.name] ?? ''; });
   const modelDirty = $derived(canModel && model.trim() !== (savedModels[plugin.name] ?? ''));
-  const modelOk = $derived(validModel(model));
-  const dirty = $derived(secretsDirty || fieldsDirty || modelDirty);
+  // The model each agent tier gives here (config `runtimeTierModels`, live);
+  // empty = the plugin's own, shown as the placeholder.
+  const TIERS: [Tier, string][] = [['high', 'High'], ['medium', 'Medium'], ['low', 'Low']];
+  const savedTiers = $derived((setup.config?.config.runtimeTierModels ?? {}) as Record<string, Partial<Record<Tier, string>>>);
+  let tiers = $state<Record<Tier, string>>({ high: '', medium: '', low: '' });
+  $effect(() => { const s = savedTiers[plugin.name]; tiers = { high: s?.high ?? '', medium: s?.medium ?? '', low: s?.low ?? '' }; });
+  const tiersDirty = $derived(canModel && TIERS.some(([t]) => tiers[t].trim() !== (savedTiers[plugin.name]?.[t] ?? '')));
+  const modelOk = $derived(validModel(model) && TIERS.every(([t]) => validModel(tiers[t])));
+  const dirty = $derived(secretsDirty || fieldsDirty || modelDirty || tiersDirty);
   let busy = $state(false);
   const checks = $derived((setup.checks ?? []).filter((c) => c.id.startsWith(`plugin:${plugin.name}:`)));
   const loginFails = $derived(plugin.enabled && plugin.login && checks.some((c) => c.id.endsWith(':login') && !c.ok));
@@ -74,12 +82,16 @@
       if (fieldsDirty) await put('/config', { pluginSettings: { [plugin.name]: mine } });
       // The map is replaced as a whole; an empty model removes the entry.
       if (modelDirty) await put('/config', { runtimeModels: { ...savedModels, [plugin.name]: model.trim() } });
+      // Replaced as a whole too; the daemon drops empty names.
+      if (tiersDirty) await put('/config', { runtimeTierModels: { ...savedTiers, [plugin.name]: tiers } });
       const fresh = Object.fromEntries(Object.entries(secretNew).filter(([, v]) => v !== ''));
       if (Object.keys(fresh).length) {
         secretSet = await put<Record<string, boolean>>(`/plugins/${plugin.name}/secrets`, { values: fresh });
         secretNew = {};
       }
       await loadConfig();
+      // The agent and New job forms read the models from the state.
+      await reload();
       await loadChecks();
     } catch (e) {
       showError('Could not save the plugin settings', e);
@@ -215,8 +227,16 @@
   {#if canModel}
     <label class="f">Default model
       <ModelInput runtime={plugin.name} bind:value={model} />
-      {#if !modelOk}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>
+      {#if !validModel(model)}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>
       {:else}<span class="hint">New jobs of this runtime start with it; empty = the runtime's own default. A repo profile or the New job form can choose another, and each job can change it. Applies at once.</span>{/if}</label>
+    <span class="lbl">Models by agent tier</span>
+    {#each TIERS as [t, name] (t)}
+      <label class="f">{name}
+        <ModelInput runtime={plugin.name} bind:value={tiers[t]} label={`${name} tier model`}
+          placeholder={plugin.tierModels?.[t] ? `Default (${plugin.tierModels[t]})` : 'None'} />
+        {#if !validModel(tiers[t])}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>{/if}</label>
+    {/each}
+    <p class="hint">A job run by an agent takes the model of the agent's tier, unless the job or the agent names one. It comes before a repo profile's model and the default model. A model provider ignores tiers.</p>
   {/if}
   {#if provider}
     <p class="hint">Git provider for {provider.hosts.join(', ')}.

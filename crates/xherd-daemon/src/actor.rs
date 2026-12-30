@@ -925,6 +925,9 @@ pub struct LimitSwitchReady {
     pub launch: Vec<String>,
     pub model: Option<String>,
     pub skills: Vec<xherd_core::agent_def::SkillCopy>,
+    /// Model and launch line of every agent of the job, by id: a later stage's
+    /// agent must start on the new runtime too.
+    pub agents: BTreeMap<String, (Option<String>, Vec<String>)>,
 }
 
 #[derive(Clone)]
@@ -4486,9 +4489,11 @@ impl Actor {
                 "user.mode"
             }
             UserAction::SetModel { model, launch } => {
-                if self.job.model == *model {
+                // The same name may come from a tier: asking for it still counts.
+                if self.job.model == *model && self.job.requested_model == *model {
                     return Ok(());
                 }
+                self.job.requested_model = model.clone();
                 self.job.model = model.clone();
                 self.job.pinned = true;
                 self.job.launch = Some(launch.clone());
@@ -7677,10 +7682,18 @@ impl Actor {
         self.end_session().await;
         self.job.fire(Trigger::Pause, now);
         self.job.runtime = Some(to.to_string());
+        for (id, (model, launch)) in ready.agents {
+            if let Some(a) = self.job.agents.get_mut(&id) {
+                a.runtime = to.to_string();
+                a.model = model;
+                a.launch = launch;
+            }
+        }
         if let Some(a) = self.job.agent_mut() {
-            a.runtime = to.to_string();
             a.skills = ready.skills;
         }
+        // The model asked for was one of the old runtime's.
+        self.job.requested_model = None;
         self.job.model = ready.model;
         self.job.launch = Some(ready.launch);
         // The old runtime's conversation means nothing to the new one.

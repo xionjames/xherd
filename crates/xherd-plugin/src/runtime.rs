@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use xherd_core::model::Tier;
 
 use crate::Manifest;
 
@@ -73,6 +74,10 @@ pub struct Terminal {
     /// prints them; any other name may still be typed.
     #[serde(default)]
     pub models: Models,
+    /// The model each tier means here; a tier left out falls through to the
+    /// next choice (repo profile, Settings, the runtime's own).
+    #[serde(default)]
+    pub tier_models: BTreeMap<Tier, String>,
     /// Where the runtime reads a project's skills, inside the worktree
     /// (R26); without it an agent's skills are skipped for this runtime (R27).
     #[serde(default)]
@@ -249,7 +254,7 @@ pub struct ModelSuggestion {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// A rough cost/strength class (`fast`, `balanced`, `strong`…), shown as is.
+    /// A rough cost/strength class (`high`, `medium`, `low`…), shown as is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<String>,
 }
@@ -1046,6 +1051,18 @@ impl Terminal {
         if t.models != Models::default() && t.model_args.is_empty() {
             return Err(format!(
                 "runtime {}: models needs modelArgs (how to pass the model)",
+                m.name
+            ));
+        }
+        if xherd_core::model::clean_tiers(t.tier_models.clone()).as_ref() != Ok(&t.tier_models) {
+            return Err(format!(
+                "runtime {}: tierModels: each value must be a plain model name",
+                m.name
+            ));
+        }
+        if !t.tier_models.is_empty() && t.model_args.is_empty() {
+            return Err(format!(
+                "runtime {}: tierModels needs modelArgs (how to pass the model)",
                 m.name
             ));
         }
@@ -2177,6 +2194,13 @@ mod check_tests {
         let term = m.data.get_mut("terminal").unwrap();
         term["modelArgs"] = json!([]);
         term["models"] = json!([]);
+        assert!(
+            Terminal::of(&m)
+                .unwrap_err()
+                .contains("tierModels needs modelArgs")
+        );
+        let term = m.data.get_mut("terminal").unwrap();
+        term["tierModels"] = json!({});
         let t = Terminal::of(&m).unwrap();
         assert!(t.model_argv("opus").is_err(), "no modelArgs, no model");
         let term = m.data.get_mut("terminal").unwrap();
@@ -2200,17 +2224,24 @@ mod check_tests {
         let term = m.data.get_mut("terminal").unwrap();
         term["models"] = json!({"command": "x", "other": 1});
         assert!(Terminal::of(&m).is_err(), "unknown fields refused");
+        let term = m.data.get_mut("terminal").unwrap();
+        term["models"] = json!([]);
+        term["tierModels"] = json!({"high": "-x"});
+        assert!(Terminal::of(&m).unwrap_err().contains("tierModels"));
+        let term = m.data.get_mut("terminal").unwrap();
+        term["tierModels"] = json!({"huge": "opus"});
+        assert!(Terminal::of(&m).is_err(), "unknown tiers refused");
     }
 
     #[test]
     fn a_model_list_is_lines_of_id_label_tier() {
         let out =
-            "opencode/big-pickle\ngpt-6\tGPT-6\tstrong\n\n-bad\na b\ngpt-6\tagain\n  sonnet  \t \n";
+            "opencode/big-pickle\ngpt-6\tGPT-6\thigh\n\n-bad\na b\ngpt-6\tagain\n  sonnet  \t \n";
         let got = parse_model_list(out);
         let ids: Vec<&str> = got.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["opencode/big-pickle", "gpt-6", "sonnet"]);
         assert_eq!(got[1].label.as_deref(), Some("GPT-6"));
-        assert_eq!(got[1].tier.as_deref(), Some("strong"));
+        assert_eq!(got[1].tier.as_deref(), Some("high"));
         assert_eq!(got[2].label, None);
         let many: String = (0..600).map(|i| format!("m{i}\n")).collect();
         assert_eq!(parse_model_list(&many).len(), MAX_LISTED_MODELS);
@@ -2224,6 +2255,9 @@ mod check_tests {
         {
             let t = Terminal::of(m).unwrap();
             assert!(!t.model_args.is_empty(), "{}", m.name);
+            for tier in [Tier::High, Tier::Medium, Tier::Low] {
+                assert!(t.tier_models.contains_key(&tier), "{}: {tier:?}", m.name);
+            }
         }
     }
 

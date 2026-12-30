@@ -3304,6 +3304,7 @@ async fn runtime_view_has_chat_and_slash_commands() {
     assert_eq!(oc["acp"], true);
     assert_eq!(cc["acp"], false);
     assert!(oc.get("slashCommands").is_none());
+    assert_eq!(cc["tierModels"]["high"], "opus");
 }
 
 /// The plugin list and the provider presets say what is experimental (#363).
@@ -5151,6 +5152,7 @@ async fn a_device_sees_a_reduced_state() {
             "defaultRuntime",
             "permissionMode",
             "runtimeModels",
+            "runtimeTierModels",
             "uploadMaxBytes",
             "uploadMaxJobBytes",
             "uploadMaxFiles",
@@ -5188,6 +5190,30 @@ async fn the_state_shows_the_saved_autonomy() {
             assert_eq!(v["config"]["autonomy"], json!(level));
         }
     }
+}
+
+/// R5, R8: the forms read the model each tier gives from the state, so a saved
+/// change shows without a restart.
+#[tokio::test]
+async fn the_state_shows_the_saved_model_settings() {
+    let r = remote_setup(Arc::new(SystemClock)).await;
+    r.d.save_config(
+        serde_json::from_value(json!({
+            "runtimeModels": {"claude-code": "x1"},
+            "runtimeTierModels": {"claude-code": {"medium": "my-model"}},
+            "defaultRuntime": "opencode",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let session = format!("xherd_session={}", r.session);
+    let (_, v) = status_of(&r.app, with_cookie("GET", "/api/v1/state", &session)).await;
+    assert_eq!(v["config"]["runtimeModels"]["claude-code"], "x1");
+    assert_eq!(
+        v["config"]["runtimeTierModels"]["claude-code"]["medium"],
+        "my-model"
+    );
+    assert_eq!(v["config"]["defaultRuntime"], "opencode");
 }
 
 // ---- pairing routes (#230 part 2, T07) ------------------------------------------

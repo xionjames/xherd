@@ -47,6 +47,14 @@ pub struct ConfigPatch {
     pub default_runtime: Option<String>,
     /// Runtime → model (replaces the map; an empty model removes the entry).
     pub runtime_models: Option<std::collections::BTreeMap<String, String>>,
+    /// Runtime → tier → model, over the manifest's `tierModels` (R5; replaces
+    /// the map; an empty model removes that tier's entry).
+    pub runtime_tier_models: Option<
+        std::collections::BTreeMap<
+            String,
+            std::collections::BTreeMap<xherd_core::model::Tier, String>,
+        >,
+    >,
     /// Runtime → switch to the fallback runtime at a usage limit (replaces the
     /// map; `false` removes the entry).
     pub limit_fallback: Option<std::collections::BTreeMap<String, bool>>,
@@ -293,6 +301,16 @@ pub fn apply(c: &mut Config, p: ConfigPatch) -> Result<(), ActionError> {
     if let Some(m) = p.runtime_models {
         c.runtime_models =
             xherd_core::model::clean_map(m).map_err(|e| bad(format!("runtimeModels: {e}")))?;
+    }
+    if let Some(m) = p.runtime_tier_models {
+        c.runtime_tier_models.clear();
+        for (rt, tiers) in m {
+            let tiers = xherd_core::model::clean_tiers(tiers)
+                .map_err(|e| bad(format!("runtimeTierModels: {rt}: {e}")))?;
+            if !tiers.is_empty() {
+                c.runtime_tier_models.insert(rt, tiers);
+            }
+        }
     }
     if let Some(m) = p.limit_fallback {
         c.limit_fallback = m.into_iter().filter(|(_, on)| *on).collect();
@@ -618,6 +636,10 @@ impl Daemon {
         for rt in c.runtime_models.keys() {
             self.check_model_runtime(rt)
                 .map_err(|e| bad(format!("runtimeModels: {e}")))?;
+        }
+        for rt in c.runtime_tier_models.keys() {
+            self.check_model_runtime(rt)
+                .map_err(|e| bad(format!("runtimeTierModels: {e}")))?;
         }
         for rt in c.limit_fallback.keys() {
             self.check_model_runtime(rt)

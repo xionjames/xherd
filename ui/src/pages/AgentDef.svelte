@@ -17,12 +17,13 @@
   import { showError } from '../lib/errors.svelte';
   import { MODE_HINT, modes } from '../lib/modes';
   import { runtimes, runtimeLabel, experimentalMark } from '../lib/runtimes';
-  import { canChooseModel, compatibleProviders, connectionModels, providerRuntime, validModel, type ConnectionModels } from '../lib/models';
+  import { canChooseModel, compatibleProviders, connectionModels, providerRuntime, tierModel, validModel, type ConnectionModels } from '../lib/models';
+  import Seg from '../components/Seg.svelte';
   import { providers, providerPresets } from '../lib/api';
   import type { ProviderConnection, ProviderPreset } from '../lib/types';
   import { agoText } from '../lib/format';
   import { STATUS_LABEL, fromForm, profileMarks, toForm, usesAgent, versionDiff, type AgentForm, type ProfileLimits } from '../lib/agents';
-  import type { AgentDef } from '../lib/types';
+  import type { AgentDef, Tier } from '../lib/types';
 
   let { name }: { name: string } = $props();
   const isNew = $derived(name === 'new');
@@ -60,6 +61,7 @@
   const rts = $derived(runtimes(app.state?.plugins));
   const canModel = $derived(canChooseModel(app.state?.plugins, runtime));
   const modelOk = $derived(validModel(form.model));
+  const TIERS: { value: Tier; label: string }[] = [{ value: 'high', label: 'High' }, { value: 'medium', label: 'Medium' }, { value: 'low', label: 'Low' }];
 
   // ---- model provider (R9, R11) -----------------------------------------------
   // Only connections whose plugin supports the runtime are offered; a failed
@@ -73,6 +75,10 @@
   const chosen = $derived(form.provider ? providerRuntime(conns, presets, form.provider, runtime) : undefined);
   // A saved provider that cannot serve the runtime now is kept visible, not silently dropped.
   const providerGone = $derived(!!form.provider && !chosen);
+  // What the tier gives on this runtime. A provider connection ignores tiers; with none chosen
+  // that includes Settings' default one when it serves the runtime, as in the daemon.
+  const tierSkippedBy = $derived(form.provider || compat.find((c) => c.name === app.state?.config.defaultProvider)?.name);
+  const fromTier = $derived(tierSkippedBy ? '' : tierModel(app.state?.plugins, app.state?.config, runtime, form.tier));
   // The chosen connection's own model names (R-1524); null while asking, or with none chosen.
   const chosenConn = $derived(chosen ? conns.find((c) => c.name === form.provider) : undefined);
   let listed = $state<ConnectionModels | null>(null);
@@ -253,12 +259,17 @@
           {#if providerGone}<span class="hint err">{form.provider} is not a connection that supports {runtime}: jobs cannot start with it.</span>
           {:else if chosen?.notes}<span class="hint">{chosen.notes}</span>{/if}</label>
       </div>
+      <div class="f">Model tier
+        <Seg label="Model tier" options={TIERS} value={form.tier} onchange={(v) => (form.tier = v)} />
+        <span class="hint">{form.provider ? 'Not used with a model provider connection.' : tierSkippedBy ? `Not used: the default model provider connection, ${tierSkippedBy}, applies.` : 'How capable the model should be; each runtime says which model that is.'}</span></div>
       {#if canModel}
         <label class="f">Model
-          <ModelInput {runtime} bind:value={form.model} suggestions={listed?.models.length ? listed.models : chosen?.models} />
+          <ModelInput {runtime} bind:value={form.model} placeholder={fromTier ? `Tier's model: ${fromTier}` : undefined}
+            suggestions={listed?.models.length ? listed.models : chosen?.models} />
           {#if !modelOk}<span class="hint err">Letters, digits and . _ : / @ - [ ] only.</span>
           {:else if chosenConn && !listed}<span class="hint">Asking {form.provider} for its models…</span>
-          {:else if listed?.why}<span class="hint">No model list from {form.provider}: {listed.why}. Any name can be typed.</span>{/if}</label>
+          {:else if listed?.why}<span class="hint">No model list from {form.provider}: {listed.why}. Any name can be typed.</span>
+          {:else if fromTier}<span class="hint">{form.model.trim() ? `Overrides the ${form.tier} tier's model (${fromTier}).` : `The ${form.tier} tier on ${runtime} is ${fromTier}. A model chosen here overrides it.`}</span>{/if}</label>
       {/if}
       <label class="f">Fallback runtime
         <select bind:value={form.fallbackRuntime}>

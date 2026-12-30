@@ -1,5 +1,5 @@
 // Saved agents in the UI (#141, R23): pure helpers, tested in agents.test.ts.
-import type { AgentDef, AgentView, AssignmentRow, FlowStageView, Job, JobAgent } from './types';
+import type { AgentDef, AgentView, AssignmentRow, FlowStageView, Job, JobAgent, Tier } from './types';
 import type { PermissionMode } from './modes';
 
 /** The New job form's fields an agent can fill (the names of its state). */
@@ -100,6 +100,7 @@ const FIELDS: [keyof AgentDef, string][] = [
   ['description', 'Description'],
   ['runtime', 'Runtime'],
   ['provider', 'Model provider'],
+  ['tier', 'Model tier'],
   ['models', 'Models'],
   ['fallbackRuntime', 'Fallback runtime'],
   ['autonomy', 'Autonomy'],
@@ -199,6 +200,7 @@ export interface AgentForm {
   description: string;
   runtime: string;
   provider: string;
+  tier: Tier;
   model: string;
   fallbackRuntime: string;
   autonomy: string;
@@ -217,6 +219,7 @@ export function toForm(a?: AgentDef, defaultRuntime = ''): AgentForm {
     description: a?.description ?? '',
     runtime: a?.runtime ?? '',
     provider: a?.provider ?? '',
+    tier: a?.tier ?? 'medium',
     model: a?.models?.[a.runtime || defaultRuntime] ?? '',
     fallbackRuntime: a?.fallbackRuntime ?? '',
     autonomy: a?.autonomy ?? '',
@@ -248,6 +251,7 @@ export function fromForm(f: AgentForm, old?: AgentDef, defaultRuntime = ''): Rec
     description: f.description.trim(),
     runtime: f.runtime,
     provider: text(f.provider),
+    tier: f.tier,
     models,
     fallbackRuntime: text(f.fallbackRuntime),
     autonomy: text(f.autonomy),

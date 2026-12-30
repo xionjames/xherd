@@ -104,6 +104,11 @@ pub struct Config {
     /// default. Live.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub runtime_models: std::collections::BTreeMap<String, String>,
+    /// Runtime plugin → model tier → model, over the manifest's `tierModels`.
+    /// Live.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub runtime_tier_models:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<crate::model::Tier, String>>,
     /// Runtime plugin → switch to the agent's `fallbackRuntime` when that
     /// runtime reports a usage limit (#280). Absent = off. Live.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -235,6 +240,7 @@ impl Default for Config {
             permission_mode: Default::default(),
             default_runtime: DEFAULT_RUNTIME.into(),
             runtime_models: Default::default(),
+            runtime_tier_models: Default::default(),
             limit_fallback: Default::default(),
             limit_retry_minutes: 30,
             default_drivers: Default::default(),
@@ -497,6 +503,7 @@ impl Config {
         self.permission_mode = s.permission_mode;
         self.default_runtime = s.default_runtime;
         self.runtime_models = s.runtime_models;
+        self.runtime_tier_models = s.runtime_tier_models;
         self.limit_fallback = s.limit_fallback;
         self.limit_retry_minutes = s.limit_retry_minutes;
         self.provider_connections = s.provider_connections;

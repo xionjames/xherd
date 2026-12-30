@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_def::{AgentDef, JobAgent};
 use crate::autonomy::Autonomy;
+use crate::model::Tier;
 use crate::new::DEFAULT_FLOW;
 use crate::permission::PermissionMode;
 use crate::profile::Profile;
@@ -24,6 +25,9 @@ pub struct Defaults {
     pub mode: PermissionMode,
     /// `runtimeModels`.
     pub models: BTreeMap<String, String>,
+    /// Runtime → tier → model: the manifest's `tierModels` under Settings'
+    /// `runtimeTierModels`. Empty = no tiers (a provider connection, R9).
+    pub tier_models: BTreeMap<String, BTreeMap<Tier, String>>,
 }
 
 /// The job's own fields (form or flags); none = not given.
@@ -81,6 +85,24 @@ fn non_empty(s: &Option<String>) -> Option<&String> {
     s.as_ref().filter(|s| !s.trim().is_empty())
 }
 
+/// The model of `runtime` when the job asked for none (R6): the agent's own
+/// (`models`), its tier's, the profile's, Settings'; `None` = the runtime's
+/// own.
+pub fn model_for(
+    d: &Defaults,
+    p: Option<&Profile>,
+    models: Option<&BTreeMap<String, String>>,
+    tier: Option<Tier>,
+    runtime: &str,
+) -> Option<String> {
+    models
+        .and_then(|m| m.get(runtime))
+        .or_else(|| d.tier_models.get(runtime)?.get(&tier?))
+        .or_else(|| p?.models.get(runtime))
+        .or_else(|| d.models.get(runtime))
+        .cloned()
+}
+
 pub fn effective(
     d: &Defaults,
     p: Option<&Profile>,
@@ -94,10 +116,8 @@ pub fn effective(
         .clone();
     // The model of the chosen runtime: a model is only meaningful there.
     let model = non_empty(&r.model)
-        .or(a.and_then(|a| a.models.get(&runtime)))
-        .or(p.and_then(|p| p.models.get(&runtime)))
-        .or(d.models.get(&runtime))
-        .cloned();
+        .cloned()
+        .or_else(|| model_for(d, p, a.map(|a| &a.models), a.map(|a| a.tier), &runtime));
     let base = non_empty(&r.base)
         .or(p.and_then(|p| non_empty(&p.base_branch)))
         .cloned();
@@ -288,6 +308,7 @@ mod tests {
             autonomy: Autonomy::Ask,
             mode: PermissionMode::Edits,
             models: BTreeMap::from([("claude-code".into(), "settings-model".into())]),
+            tier_models: BTreeMap::new(),
         }
     }
 
@@ -305,6 +326,7 @@ mod tests {
             description: String::new(),
             version: 1,
             runtime: "claude-code".into(),
+            tier: Default::default(),
             models: BTreeMap::new(),
             fallback_runtime: None,
             autonomy: None,
@@ -390,6 +412,43 @@ mod tests {
         assert_eq!(e.model.as_deref(), Some("r-model"));
         assert_eq!(e.base.as_deref(), Some("r-base"));
         assert_eq!(e.flow, "none");
+    }
+
+    #[test]
+    fn a_tier_comes_after_the_agents_model_and_before_the_profile() {
+        let mut d = defaults();
+        d.tier_models.insert(
+            "claude-code".into(),
+            BTreeMap::from([(Tier::High, "tier-model".into())]),
+        );
+        let mut p = profile();
+        p.models.insert("claude-code".into(), "p-model".into());
+        let mut a = agent();
+        a.tier = Tier::High;
+        let model =
+            |d: &Defaults, a: Option<&AgentDef>, r: &Requested| effective(d, Some(&p), a, r).model;
+        let none = Requested::default();
+        assert_eq!(model(&d, Some(&a), &none).as_deref(), Some("tier-model"));
+        // no agent, no tier
+        assert_eq!(model(&d, None, &none).as_deref(), Some("p-model"));
+        // a tier without a model falls through
+        a.tier = Tier::Low;
+        assert_eq!(model(&d, Some(&a), &none).as_deref(), Some("p-model"));
+        a.tier = Tier::High;
+        a.models.insert("claude-code".into(), "a-model".into());
+        assert_eq!(model(&d, Some(&a), &none).as_deref(), Some("a-model"));
+        let r = Requested {
+            model: Some("r-model".into()),
+            ..Requested::default()
+        };
+        assert_eq!(model(&d, Some(&a), &r).as_deref(), Some("r-model"));
+        // the tier is the chosen runtime's
+        a.models.clear();
+        let r = Requested {
+            runtime: Some("codex".into()),
+            ..Requested::default()
+        };
+        assert_eq!(model(&d, Some(&a), &r), None);
     }
 
     #[test]
