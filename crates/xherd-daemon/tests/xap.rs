@@ -2955,6 +2955,7 @@ async fn a_picked_flows_agents_keep_the_mode_the_job_was_given() {
     let t = setup_tweaked(json!({"freshSessions": true}), None, None, "auto", |j| {
         j.permission_mode = Some(PermissionMode::Auto);
         j.model = Some("opus".into());
+        j.requested_model = Some("opus".into());
     })
     .await;
     let new = |name: &str, mode: Option<&str>| {
@@ -2978,6 +2979,30 @@ async fn a_picked_flows_agents_keep_the_mode_the_job_was_given() {
     assert_eq!(a.agents[&plain].permission_mode, Some(PermissionMode::Auto));
     assert_eq!(a.agents[&plain].model.as_deref(), Some("opus"));
     assert_eq!(a.agents[&own].permission_mode, Some(PermissionMode::Ask));
+}
+
+/// R6, R7: a job model nobody asked for (a tier's) is not passed on: an agent
+/// added later runs its own tier's.
+#[tokio::test]
+async fn a_picked_flows_agent_runs_its_own_tier_when_no_model_was_requested() {
+    let t = setup_tweaked(json!({"freshSessions": true}), None, None, "auto", |j| {
+        j.model = Some("opus".into());
+    })
+    .await;
+    let new = serde_json::from_value(json!({"name": "cheap", "tier": "low"})).unwrap();
+    let cheap = t.d.create_agent(new).await.unwrap().def.id;
+    let rows = vec![xherd_core::resolve::Assignment {
+        stage: "plan".into(),
+        agent_id: cheap.clone(),
+        human: false,
+    }];
+    t.d.set_assignments("xherd", "plan", rows).await.unwrap();
+    xap(&t, "q1", "ask", json!({"text": "how big is it?"}))
+        .await
+        .unwrap();
+    stop(&t, 1).await;
+    let a = t.d.pick_flow("SC-1", "plan", None).await.unwrap();
+    assert_eq!(a.agents[&cheap].model.as_deref(), Some("haiku"));
 }
 
 /// R6, R7, R10: a `FlowPick` gate is confirmed with the same flow (keeping the

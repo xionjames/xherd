@@ -1154,7 +1154,7 @@ impl Daemon {
             permission_mode: old.permission_mode,
             runtime: old.runtime.clone(),
             driver: Some(old.driver),
-            model: old.model.clone(),
+            model: old.requested_model.clone(),
             provider: old.provider.clone(),
             new_project: None,
             by_device: None,
@@ -1310,10 +1310,8 @@ impl Daemon {
             None => true,
             Some(def) => def.as_ref().is_some_and(unset),
         };
-        let runtime = job.runtime.as_deref().unwrap_or(&cfg.default_runtime);
         let keep_mode = left(|d| d.permission_mode.is_none());
         let keep_autonomy = left(|d| d.autonomy.is_none());
-        let keep_model = left(|d| d.models.is_empty());
         let keep_provider = left(|d| d.provider.is_none());
         let job_provider = job
             .agent()
@@ -1328,10 +1326,7 @@ impl Daemon {
             let def = self.usable_agent(id).await?;
             let requested = |runtime_req: Option<String>| xherd_core::resolve::Requested {
                 runtime: runtime_req,
-                model: job
-                    .model
-                    .clone()
-                    .filter(|_| keep_model && !def.models.contains_key(runtime)),
+                model: job.requested_model.clone(),
                 autonomy: (keep_autonomy && def.autonomy.is_none()).then_some(job.autonomy),
                 mode: job
                     .permission_mode

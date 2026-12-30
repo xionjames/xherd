@@ -694,6 +694,12 @@ async fn the_model_comes_from_the_request_then_the_profile_then_settings() {
         .unwrap();
     let a = t.d.set_model("SC-34", Some("haiku")).await.unwrap();
     assert_eq!(a.model.as_deref(), Some("haiku"));
+    assert_eq!(a.requested_model.as_deref(), Some("haiku"));
+    // R7: a continued job is asked for that model too, not for one that the
+    // profile or a tier gave.
+    let profiled = t.d.store.list_jobs().await.unwrap();
+    let profiled = profiled.iter().find(|j| j.name == "sc-33").unwrap();
+    assert_eq!(profiled.requested_model, None);
     assert_eq!(
         line(&a),
         "claude --permission-mode manual --model haiku",

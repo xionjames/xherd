@@ -4486,9 +4486,11 @@ impl Actor {
                 "user.mode"
             }
             UserAction::SetModel { model, launch } => {
-                if self.job.model == *model {
+                // The same name may come from a tier: asking for it still counts.
+                if self.job.model == *model && self.job.requested_model == *model {
                     return Ok(());
                 }
+                self.job.requested_model = model.clone();
                 self.job.model = model.clone();
                 self.job.pinned = true;
                 self.job.launch = Some(launch.clone());

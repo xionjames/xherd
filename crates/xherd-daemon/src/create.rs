@@ -738,6 +738,7 @@ impl Daemon {
         a.autonomy = autonomy;
         a.permission_mode = Some(mode);
         a.model = model;
+        a.requested_model = model_req.clone();
         a.provider = provider;
         a.profile = profile.as_ref().map(|p| p.id.clone());
         // #340: what the profile lists is copied and run before the first
